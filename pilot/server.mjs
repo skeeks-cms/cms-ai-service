@@ -15,8 +15,11 @@ if(defaultEngineId==="claude")throw Error("Claude на стенде требуе
 const defaultEngine=await loadEngine(defaultEngineId);
 const claudeOwner=Number(process.env.SKEEKS_AI_CLAUDE_OWNER);
 const claudeEngine=claudeOwner ? await loadEngine("claude") : null;
+// OpenCode (free models without an HTTP API) runs its CLI on this host; which employees see it decides cmsAi.engines.
+const opencodeEngine=process.env.SKEEKS_AI_OPENCODE_BIN ? await loadEngine("opencode") : null;
 function enginesFor(owner){
-  return claudeEngine && Number(owner)===claudeOwner ? [defaultEngine,claudeEngine] : [defaultEngine];
+  const engines=claudeEngine && Number(owner)===claudeOwner ? [defaultEngine,claudeEngine] : [defaultEngine];
+  return opencodeEngine ? [...engines,opencodeEngine] : engines;
 }
 const bridgeKey = (await readFile(process.env.SKEEKS_AI_STORE_KEY_FILE,"utf8")).trim();
 
@@ -431,8 +434,11 @@ async function agentWork(req){
   try{
     text=await run(s,job.message,{messageId:job.messageId,worker:true,outcome});
   }catch(error){
-    if(!(error instanceof Canceled))throw error;
-    text="Поручение остановлено. Выполненные шаги сохранены в ходе работы.";state={canceled:true};
+    // A provider refusal (a limit, an unavailable model) ends the run with its explanation: a retry of the job
+    // would only repeat it, and the chat never switches to another engine by itself.
+    if(error?.engineFailure===true){text=error.message;state={failed:true};}
+    else if(!(error instanceof Canceled))throw error;
+    else{text="Поручение остановлено. Выполненные шаги сохранены в ходе работы.";state={canceled:true};}
   }
   await s.progress.flush();
   if(s.usage && s.lastCall){

@@ -1,5 +1,8 @@
 """Restart the local SkeekS AI pilot service with the same executable, arguments, cwd and environment.
-Prints only PIDs, statuses and variable names; never values or keys."""
+Prints only PIDs, statuses and variable names; never values or keys.
+
+Arguments SKEEKS_AI_NAME=value add or replace a non-secret SKEEKS_AI_* variable of the new process,
+for example the path of a new engine's CLI: SKEEKS_AI_OPENCODE_BIN=<path of opencode-cli.exe>."""
 import json
 import socket
 import subprocess
@@ -30,6 +33,12 @@ exe, cmd, cwd, env = proc.exe(), proc.cmdline(), proc.cwd(), proc.environ()
 if not exe.lower().endswith("node.exe") or not any(a.lower() == ENTRY.lower() for a in cmd):
     print("port belongs to another process:", proc.name())
     sys.exit(3)
+for arg in sys.argv[1:]:
+    name, sep, value = arg.partition("=")
+    if not sep or not name.startswith("SKEEKS_AI_") or name.endswith(("_KEY", "_KEY_FILE", "_TOKEN", "_SECRET")):
+        print("ignored argument (expected a non-secret SKEEKS_AI_NAME=value):", name)
+        sys.exit(5)
+    env[name] = value
 print("old pid:", pid, "| SKEEKS_AI_* vars:", sorted(k for k in env if k.startswith("SKEEKS_AI_")))
 
 check = subprocess.run([exe, "--check", ENTRY], capture_output=True, text=True)
