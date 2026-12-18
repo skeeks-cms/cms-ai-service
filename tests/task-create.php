@@ -21,9 +21,15 @@ $settings['components']['request']['hostInfo'] = 'http://localhost:8080';
 $settings['components']['user']['enableSession'] = false;
 new yii\web\Application($settings);
 Yii::$app->errorHandler->unregister();
-Yii::setAlias('@skeeks/cms/ai/service', dirname(__DIR__) . '/src');
-Yii::$app->params['cmsMcp']['toolProviders'][] = skeeks\cms\ai\service\TaskToolProvider::class;
+// The package config registers the provider (params cmsMcp.toolProviders['cms-ai-service']);
+// adding it again here was the "Duplicate MCP tool" failure.
+if (!skeeks\cms\ai\service\AiAccess::configured()) {
+    throw new RuntimeException('SkeekS AI is off on this stand: set params cmsAi and the bridge key.');
+}
 Yii::$app->user->setIdentity(skeeks\cms\models\CmsUser::findOne(1));
+if (!Yii::$app->user->can(skeeks\cms\ai\service\AiAccess::PERMISSION)) {
+    throw new RuntimeException('User 1 has no SkeekS AI right: run rbac/init.');
+}
 
 $db = Yii::$app->db;
 if (!$db->schema->getTableSchema('{{%cms_ai_task_request}}')) {

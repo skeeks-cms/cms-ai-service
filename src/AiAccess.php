@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use skeeks\cms\rbac\CmsManager;
+use Yii;
+use yii\web\ForbiddenHttpException;
+use yii\web\NotFoundHttpException;
+
+/**
+ * Whether SkeekS AI works on this installation and who may use it.
+ *
+ * The installation turns SkeekS AI on with project params (none of them is a secret):
+ *
+ *     'cmsAi' => [
+ *         'executorUrl' => 'https://…/agent-turn',     // the executor of this installation
+ *         'engines' => ['codex', 'opencode'],          // engine profiles the executor offers
+ *         'bridgeKeyFile' => '@root/frontend/runtime/skeeks-ai-bridge.key', // default
+ *         'models' => [...], 'engineModels' => [...], 'engineEfforts' => [...], 'engineContext' => [...],
+ *     ]
+ *
+ * The shared key between the site and the executor is read from the environment variable
+ * SKEEKS_AI_BRIDGE_KEY or from bridgeKeyFile; it never lives in params. Without an executor
+ * address, an engine or the key SkeekS AI is off: no panel, no button, no runs, no AI tools.
+ *
+ * Rights (RBAC, registered by this package, given to administrators by rbac/init):
+ * PERMISSION — the panel and every chat operation; enginePermission($engine) — new chats and
+ * runs on that engine profile. Both are required to give an order.
+ */
+final class AiAccess
+{
+    public const PERMISSION = 'cmsAi/use';
+    public const ENGINE_PERMISSION_PREFIX = 'cmsAi/engine/';
+    public const DEFAULT_KEY_FILE = '@root/frontend/runtime/skeeks-ai-bridge.key';
+    public const KEY_ENV = 'SKEEKS_AI_BRIDGE_KEY';
+
+    /**
+     * Engine profiles from params cmsAi.engines: a list ['codex', 'opencode'] or a map
+     * ['codex' => true, 'opencode' => false]; false or null switches a profile off.
+     * The pilot format with user ID lists ['opencode' => [1]] is read as "on": who may use
+     * the engine is decided by its permission now.
+     *
+     * @return string[]
+     */
+    public static function engineKeys(?array $params = null): array
+    {
+        $engines = $params === null ? (Yii::$app->params['cmsAi']['engines'] ?? []) : ($params['cmsAi']['engines'] ?? []);
+        $result = [];
+        foreach ((array)$engines as $key => $value) {
+            $engine = is_int($key) ? $value : $key;
+            if (!is_string($engine) || !preg_match('/^[a-z0-9][a-z0-9-]{0,63}$/D', $engine)) {
+                continue;
+            }
+            if (!is_int($key) && ($value === false || $value === null)) {
+                continue;
+            }
+            $result[] = $engine;
+        }
+        return array_values(array_unique($result));
+    }
+
+    public static function enginePermission(string $engine): string
+    {
+        return self::ENGINE_PERMISSION_PREFIX . $engine;
+    }
+
+    public static function executorUrl(): string
+    {
+        return trim((string)(Yii::$app->params['cmsAi']['executorUrl'] ?? ''));
+    }
+
+    /** The key shared with the executor, or '' when it is not configured. */
+    public static function bridgeKey(): string
+    {
+        $env = getenv(self::KEY_ENV);
+        if (is_string($env) && trim($env) !== '') {
+            return trim($env);
+        }
+        $file = Yii::getAlias((string)(Yii::$app->params['cmsAi']['bridgeKeyFile'] ?? self::DEFAULT_KEY_FILE), false);
+        if (!$file || !is_file($file) || !is_readable($file)) {
+            return '';
+        }
+        return trim((string)file_get_contents($file));
+    }
+
+    /** SkeekS AI is set up on this installation: executor, at least one engine and the key. */
+    public static function configured(): bool
+    {
+        return self::executorUrl() !== '' && self::engineKeys() !== [] && self::bridgeKey() !== '';
+    }
+
+    /** The signed-in user may use SkeekS AI here. */
+    public static function allowed(): bool
+    {
+        $user = Yii::$app->has('user') ? Yii::$app->user : null;
+        return $user !== null && !$user->isGuest && self::configured() && $user->can(self::PERMISSION);
+    }
+
+    /**
+     * For every entry point: 404 while SkeekS AI is off (nothing to find on this site),
+     * 403 for a guest or a user without the permission.
+     */
+    public static function ensure(): void
+    {
+        if (!self::configured()) {
+            throw new NotFoundHttpException();
+        }
+        $user = Yii::$app->user;
+        if ($user->isGuest || !$user->can(self::PERMISSION)) {
+            throw new ForbiddenHttpException('Нет доступа к SkeekS AI.');
+        }
+    }
+
+    /**
+     * Engine profiles the user may choose: configured ones with their permission.
+     *
+     * @return string[]
+     */
+    public static function engines(int $userId): array
+    {
+        if ($userId <= 0 || !self::configured()) {
+            return [];
+        }
+        $auth = Yii::$app->authManager;
+        $current = Yii::$app->has('user') && !Yii::$app->user->isGuest && (int)Yii::$app->user->id === $userId;
+        $result = [];
+        foreach (self::engineKeys() as $engine) {
+            $permission = self::enginePermission($engine);
+            if ($current ? Yii::$app->user->can($permission) : $auth->checkAccess($userId, $permission)) {
+                $result[] = $engine;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * RBAC items for authManager.config (read by rbac/init): the SkeekS AI permission and one
+     * permission per configured engine profile, all given to administrators. Run rbac/init
+     * again after adding an engine to params.
+     */
+    public static function rbacConfig(array $params): array
+    {
+        $permissions = [[
+            'name' => self::PERMISSION,
+            'description' => 'SkeekS AI: открывать панель, вести свои чаты и давать поручения',
+        ]];
+        foreach (self::engineKeys($params) as $engine) {
+            $permissions[] = [
+                'name' => self::enginePermission($engine),
+                'description' => 'SkeekS AI: движок «' . $engine . '» для новых чатов и поручений',
+            ];
+        }
+        return [
+            'roles' => [[
+                'name' => CmsManager::ROLE_ADMIN,
+                'child' => ['permissions' => array_column($permissions, 'name')],
+            ]],
+            'permissions' => $permissions,
+        ];
+    }
+}

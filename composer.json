@@ -17,9 +17,11 @@
     "require": {
         "php": ">=8.2",
         "ext-curl": "*",
-        "skeeks/cms-mcp": "^1.0 || dev-master",
+        "skeeks/cms": "^6.4.9.64 || dev-master",
+        "skeeks/cms-backend": "^2.1 || dev-master",
+        "skeeks/cms-mcp": "^1.0.14 || dev-master",
         "skeeks/cms-job": "^1.4 || dev-master",
-        "skeeks/cms-oauth2-server": "^1.0.2 || dev-master"
+        "skeeks/cms-oauth2-server": "^1.0.1 || dev-master"
     },
     "autoload": {
         "psr-4": {
@@ -29,9 +31,11 @@
     "extra": {
         "config-plugin": {
             "web": [
+                "src/config/common.php",
                 "src/config/web.php"
             ],
             "console": [
+                "src/config/common.php",
                 "src/config/console.php"
             ]
         }

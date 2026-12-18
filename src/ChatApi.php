@@ -28,21 +28,16 @@ final class ChatApi
     public const ACTIVE = ['queued', 'running'];
     public const DEFAULT_TITLE = 'Новый чат';
 
-    /** Engines available to the employee: params cmsAi.engines = [engine => true | [user ids]]. */
+    /** Engine profiles the employee may choose: configured ones with their permission (AiAccess). */
     public static function engines(int $userId): array
     {
-        $config = Yii::$app->params['cmsAi']['engines'] ?? ['codex' => true];
-        $result = [];
-        foreach ($config as $engine => $allowed) {
-            if ($allowed === true || (is_array($allowed) && in_array($userId, array_map('intval', $allowed), true))) {
-                $result[] = (string)$engine;
-            }
-        }
-        return $result;
+        return AiAccess::engines($userId);
     }
 
+    /** Owner and site of the employee's chats; every operation of the API starts here and checks the right. */
     public static function scope(): array
     {
+        AiAccess::ensure();
         return ['owner_id' => (int)Yii::$app->user->id, 'site_id' => (int)Yii::$app->skeeks->site->id];
     }
 
@@ -141,17 +136,28 @@ final class ChatApi
         [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
             if ($chatId) {
+                // Ownership first: a repeated key of another employee's chat reveals nothing.
+                self::find($chatId);
                 self::lock($chatId);
                 $prior = (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'request_key' => $requestKey])->select('id')->scalar();
                 if ($prior) {
                     return [(int)$prior, false];
                 }
                 $chat = self::find($chatId);
+                self::ensureEngine($chat, $scope['owner_id']);
                 self::reconcile($chatId);
                 if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                     throw new ConflictHttpException('В этом чате уже выполняется поручение.');
                 }
             } else {
+                // A repeated first message (the client lost the answer and has no chat ID yet)
+                // returns the run of the chat it created instead of a second chat.
+                $prior = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
+                    ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])
+                    ->select('r.id')->scalar();
+                if ($prior) {
+                    return [(int)$prior, false];
+                }
                 $engine = (string)($data['engine'] ?? '');
                 if (!in_array($engine, self::engines($scope['owner_id']), true)) {
                     throw new ForbiddenHttpException('Движок недоступен для этой учётной записи.');
@@ -218,6 +224,7 @@ final class ChatApi
     {
         $db = Yii::$app->db;
         [$runId, $created] = $db->transaction(function () use ($chatId, $pendingId, $db) {
+            self::find($chatId);
             self::lock($chatId);
             $requestKey = hash('sha256', 'confirm|' . $pendingId);
             $prior = (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'request_key' => $requestKey])->select('id')->scalar();
@@ -225,6 +232,7 @@ final class ChatApi
                 return [(int)$prior, false];
             }
             $chat = self::find($chatId);
+            self::ensureEngine($chat, (int)$chat['owner_id']);
             $pending = json_decode($chat['pending'] ?? 'null', true);
             if (!$pending || ($pending['id'] ?? null) !== $pendingId) {
                 throw new ConflictHttpException('Действие уже обработано.');
@@ -250,6 +258,7 @@ final class ChatApi
     public static function reject(int $chatId, string $pendingId): void
     {
         Yii::$app->db->transaction(function () use ($chatId, $pendingId) {
+            self::find($chatId);
             self::lock($chatId);
             $chat = self::find($chatId);
             $pending = json_decode($chat['pending'] ?? 'null', true);
@@ -264,10 +273,14 @@ final class ChatApi
     public static function cancel(int $chatId, int $runId): array
     {
         Yii::$app->db->transaction(function () use ($chatId, $runId) {
-            self::lock($chatId);
             self::find($chatId);
+            self::lock($chatId);
             $run = (new Query())->from(self::RUN)->where(['id' => $runId, 'chat_id' => $chatId])->one();
-            if (!$run || !in_array($run['status'], self::ACTIVE, true)) {
+            if (!$run) {
+                // A run of another chat is not reported, even its status.
+                throw new NotFoundHttpException();
+            }
+            if (!in_array($run['status'], self::ACTIVE, true)) {
                 return;
             }
             Yii::$app->db->createCommand()->update(self::RUN, ['cancel_requested_at' => time(), 'updated_at' => time()], ['id' => $runId])->execute();
@@ -294,8 +307,8 @@ final class ChatApi
             throw new BadRequestHttpException('Введите сообщение до 1800 символов.');
         }
         return Yii::$app->db->transaction(function () use ($chatId, $runId, $text) {
-            self::lock($chatId);
             self::find($chatId);
+            self::lock($chatId);
             $run = (new Query())->from(self::RUN)->where(['id' => $runId, 'chat_id' => $chatId])->one();
             if (!$run || !in_array($run['status'], self::ACTIVE, true) || $run['cancel_requested_at']) {
                 throw new ConflictHttpException('Поручение уже завершилось. Отправьте сообщение обычным способом.');
@@ -396,8 +409,8 @@ final class ChatApi
     public static function delete(int $chatId): void
     {
         Yii::$app->db->transaction(function () use ($chatId) {
-            self::lock($chatId);
             self::find($chatId);
+            self::lock($chatId);
             self::reconcile($chatId);
             if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                 throw new ConflictHttpException('В чате выполняется поручение. Остановите его и удалите чат.');
@@ -499,6 +512,17 @@ final class ChatApi
             throw new NotFoundHttpException('Чат не найден.');
         }
         return $chat;
+    }
+
+    /**
+     * A chat keeps its engine profile; a run on it needs the profile's permission now. Without it
+     * the chat stays readable (ai-engine.md: no silent switch to another engine).
+     */
+    private static function ensureEngine(array $chat, int $userId): void
+    {
+        if (!in_array((string)$chat['engine'], self::engines($userId), true)) {
+            throw new ForbiddenHttpException('Движок этого чата недоступен для вашей учётной записи.');
+        }
     }
 
     public static function findRun(int $runId): array

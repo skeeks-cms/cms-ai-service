@@ -9,7 +9,6 @@ use skeeks\cms\job\exceptions\JobPermanentException;
 use skeeks\cms\job\exceptions\JobTransientException;
 use skeeks\cms\job\handlers\AbstractJobHandler;
 use skeeks\cms\job\runtime\JobContext;
-use Yii;
 use yii\db\Query;
 
 /**
@@ -33,8 +32,8 @@ final class RunJobHandler extends AbstractJobHandler
         if ($token === null) {
             throw new JobPermanentException('Доступ поручения недоступен.');
         }
-        $url = Yii::$app->params['cmsAi']['executorUrl'] ?? null;
-        if (!$url) {
+        $url = AiAccess::executorUrl();
+        if ($url === '') {
             throw new JobPermanentException('Исполнитель SkeekS AI не настроен.');
         }
         $reporter->setStage('agent', 'Выполнение поручения');

@@ -7,10 +7,20 @@ namespace skeeks\cms\ai\service;
 use skeeks\cms\mcp\tools\CallbackTool;
 use skeeks\cms\mcp\tools\McpToolProviderInterface;
 
+/**
+ * Tools of the SkeekS AI service for its executor (REST with the run's token of the employee).
+ * Absent while SkeekS AI is off; each tool requires AiAccess::PERMISSION (cmsMcp.toolPermissions
+ * in the package config). The site panel package adds its own tools (project files, drafts).
+ */
 final class TaskToolProvider implements McpToolProviderInterface
 {
+    public const TOOLS = ['cms_ai_current_user_get', 'cms_ai_task_create'];
+
     public function getTools(): array
     {
+        if (!AiAccess::configured()) {
+            return [];
+        }
         $profile = new CallbackTool([
             'name' => 'cms_ai_current_user_get',
             'description' => 'Имя и ID текущего пользователя CRM по OAuth.',
@@ -21,7 +31,7 @@ final class TaskToolProvider implements McpToolProviderInterface
                 return ['id' => (int)$user->id, 'name' => (string)$user->displayName];
             },
         ]);
-        return [...\skeeks\cms\ai\ProjectFiles::tools(), $profile, \skeeks\cms\ai\DraftJob::tool(), new CallbackTool([
+        return [$profile, new CallbackTool([
             'name' => 'cms_ai_task_create',
             'description' => 'Создаёт одну задачу по подтверждённому поручению SkeekS AI. Повтор ключа с теми же данными возвращает ту же задачу.',
             'requiredScope' => 'cms.task.write',

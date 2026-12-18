@@ -63,11 +63,10 @@ final class RunCredentials
         return is_string($plain) && $plain !== '' ? $plain : null;
     }
 
-    /** The shared executor key; the same file is read by web and console applications. */
+    /** The key shared with the executor (AiAccess::bridgeKey()); web, console and workers read the same source. */
     public static function key(): string
     {
-        $file = Yii::getAlias('@root/frontend/runtime/skeeks-ai-bridge.key');
-        $key = is_file($file) ? trim((string)file_get_contents($file)) : '';
+        $key = AiAccess::bridgeKey();
         if ($key === '') {
             throw new \RuntimeException('Подключение SkeekS AI не настроено.');
         }
