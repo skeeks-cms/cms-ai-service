@@ -164,6 +164,28 @@ try {
         && in_array('site-content', $skills, true) && str_contains($start['knowledge']['skills'][0]['body'] ?? '', 'description:'),
         'agentStart: message, SkeekS rules and shared skills with texts from the service');
     $check($run($r['id'])['status'] === 'running', 'run is running');
+
+    // --- the executor's report about the chat's folder: project paths only ---
+    $index = ['scope' => 'draft', 'commit' => str_repeat('a', 40), 'head' => str_repeat('a', 40), 'base' => str_repeat('b', 40), 'main' => str_repeat('b', 40),
+        'changed' => 1, 'state' => 'active', 'diverged' => [],
+        'changes' => [['path' => 'site/index.html', 'op' => 'add', 'kind' => 'text', 'size' => 12, 'sha' => str_repeat('c', 40)]]];
+    $check($bridge('workspaceIndex', $r, $lease1, $index) === ['saved' => true], 'workspaceIndex accepted');
+    $event = (new Query())->from(ChatApi::EVENT)->where(['run_id' => $r['id']])->orderBy(['id' => SORT_DESC])->one();
+    $kept = json_decode($run($r['id'])['state'], true)['workspace'] ?? [];
+    $check(str_contains($event['text'], 'site/index.html') && (json_decode((string)$event['data'], true)['workspace']['changes'][0]['sha'] ?? '') === str_repeat('c', 40)
+        && ($kept['files'] ?? 0) === 1 && ($kept['commit'] ?? '') === str_repeat('a', 40), 'workspaceIndex: progress event with the files, the report kept on the run');
+    $refused = 0;
+    foreach (['../x', '/etc/passwd', 'C:/x', 'a\\b', '.git/config', 'a//b', 'a/./b', ''] as $bad) {
+        $wrong = $index;
+        $wrong['changes'][0]['path'] = $bad;
+        try {
+            $bridge('workspaceIndex', $r, $lease1, $wrong);
+        } catch (yii\web\BadRequestHttpException $e) {
+            $refused++;
+        }
+    }
+    $check($refused === 8, 'workspaceIndex: paths outside the project refused (' . $refused . ' of 8)');
+    $check($forbidden(fn() => $bridge('workspaceIndex', $r, 'not-the-lease-' . str_repeat('x', 30), $index)), 'workspaceIndex: another lease — 403');
     $before = count($posts());
     $execute($run($r['id']));
     $check(count($posts()) === $before && $job($run($r['id']))->status === 'queued', 'fresh contact: observation only, no second delivery');

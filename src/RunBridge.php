@@ -18,7 +18,9 @@ use yii\web\ForbiddenHttpException;
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex'];
+    /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
+    private const INDEX_FILES = 500;
     /** Size of a saved checkpoint of a released run (JSON). */
     private const CHECKPOINT_BYTES = 200000;
 
@@ -68,6 +70,49 @@ final class RunBridge
         }
         return json_encode(['lastInput' => max(0, (int)($context['lastInput'] ?? 0)),
             'lastCached' => max(0, (int)($context['lastCached'] ?? 0)), 'parts' => $parts], JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * A report of the executor about the chat's folder (README of skeeks-ai-runner, «Рабочие папки»): only paths
+     * relative to the project, git ids and sizes — the service never learns where the folder lies. Scope
+     * "draft" — the run's commit in the chat's draft, "project" — a change of the project itself.
+     */
+    private static function workspaceIndex(array $data): array
+    {
+        $sha = static fn($v): ?string => is_string($v) && preg_match('/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/D', $v) ? $v : null;
+        $scope = $data['scope'] ?? null;
+        $changes = $data['changes'] ?? [];
+        if (!in_array($scope, ['draft', 'project'], true) || !is_array($changes) || count($changes) > self::INDEX_FILES) {
+            throw new BadRequestHttpException();
+        }
+        $files = [];
+        foreach ($changes as $change) {
+            $path = is_array($change) ? ($change['path'] ?? null) : null;
+            if (!is_string($path) || $path === '' || strlen($path) > 1024 || preg_match('~[\x00-\x1f\\\\]|^/|^[A-Za-z]:|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)|//~i', $path)
+                || !in_array($change['op'] ?? null, ['add', 'modify', 'delete'], true)
+                || !in_array($change['kind'] ?? null, ['text', 'image', 'other', 'link'], true)
+                || !is_int($change['size'] ?? null) || $change['size'] < 0
+                || ($change['op'] !== 'delete' && $sha($change['sha'] ?? null) === null)) {
+                throw new BadRequestHttpException();
+            }
+            $files[] = ['path' => $path, 'op' => $change['op'], 'kind' => $change['kind'], 'size' => $change['size'],
+                'sha' => $change['op'] === 'delete' ? null : $change['sha']];
+        }
+        $diverged = array_values(array_filter((array)($data['diverged'] ?? []), static fn($p) => is_string($p) && strlen($p) <= 1024));
+        return ['scope' => $scope, 'commit' => $sha($data['commit'] ?? null), 'head' => $sha($data['head'] ?? null),
+            'base' => $sha($data['base'] ?? null), 'main' => $sha($data['main'] ?? null),
+            'changed' => max(0, (int)($data['changed'] ?? 0)), 'state' => ($data['state'] ?? '') === 'diverged' ? 'diverged' : 'active',
+            'diverged' => array_slice($diverged, 0, 50), 'truncated' => !empty($data['truncated']), 'changes' => $files];
+    }
+
+    /** «В черновике изменён файл site/index.html» — what the employee sees in the run's progress. */
+    private static function indexText(array $index): string
+    {
+        $paths = array_column($index['changes'], 'path');
+        $shown = implode(', ', array_slice($paths, 0, 5)) . (count($paths) > 5 ? ' и ещё ' . (count($paths) - 5) : '');
+        $where = $index['scope'] === 'draft' ? 'В черновике чата' : 'В проекте';
+        return $where . (count($paths) === 1 ? ' изменён файл ' : ' изменены файлы: ') . $shown
+            . ($index['state'] === 'diverged' ? '. Эти файлы менялись и в проекте — при переносе будет расхождение' : '');
     }
 
     public static function handle(string $op, array $chat, array $data): array
@@ -130,6 +175,15 @@ final class RunBridge
                 ChatApi::event($run, $type, $text);
                 // Only an executor that declares it reads the notes gets them; otherwise they start a follow-up run.
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
+            case 'workspaceIndex':
+                // Until the workspace tables (З1в-5) the latest report is kept on the run and in its event.
+                $index = self::workspaceIndex($data);
+                $state['workspace'] = array_diff_key($index, ['changes' => true]) + ['files' => count($index['changes'])];
+                if ($index['changes']) {
+                    ChatApi::event($run, 'step', self::indexText($index), ['workspace' => $index]);
+                }
+                $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'updated_at' => time()], ['id' => $run['id']])->execute();
+                return ['saved' => true];
             case 'agentClaimWrite':
                 if ($cancel) {
                     return ['claimed' => false, 'cancel' => true];
