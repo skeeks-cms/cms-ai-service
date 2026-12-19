@@ -28,11 +28,13 @@ $config = [
 ];
 
 if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
-    // One run of the executor: up to 15 minutes, 3 deliveries while the executor is unreachable.
+    // One run: the job delivers it to the executor and observes it by requeueing itself (RunJobHandler);
+    // every observation is short, the run itself lasts up to its time limit (60 minutes, up to 120 by project).
+    // 3 attempts only while the executor is unreachable at the first delivery.
     $config['components']['jobRegistry']['types'][ChatApi::JOB_TYPE] = [
         'type' => ChatApi::JOB_TYPE, 'handler' => RunJobHandler::class, 'queue' => 'ai-agent',
         'title' => 'Поручение SkeekS AI', 'maxAttempts' => 3, 'idempotent' => true,
-        'timeout' => 900, 'leaseSeconds' => 930,
+        'timeout' => 120, 'leaseSeconds' => 150,
     ];
     $config['components']['jobQueueFactory']['queues']['ai-agent'] = [];
 }

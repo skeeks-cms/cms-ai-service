@@ -15,7 +15,7 @@ use yii\web\NotFoundHttpException;
  * The installation turns SkeekS AI on with project params (none of them is a secret):
  *
  *     'cmsAi' => [
- *         'executorUrl' => 'https://…/agent-turn',     // the executor of this installation
+ *         'executorUrl' => 'https://…:18764',          // the executor service of this installation
  *         'engines' => ['codex', 'opencode'],          // engine profiles the executor offers
  *         'bridgeKeyFile' => '@root/frontend/runtime/skeeks-ai-bridge.key', // default
  *         'models' => [...], 'engineModels' => [...], 'engineEfforts' => [...], 'engineContext' => [...],
@@ -69,6 +69,16 @@ final class AiAccess
     public static function executorUrl(): string
     {
         return trim((string)(Yii::$app->params['cmsAi']['executorUrl'] ?? ''));
+    }
+
+    /**
+     * Base address of the executor service (its points are /runs, /runs/{id}, /health/ready).
+     * The pilot form ending with /agent-turn is accepted and means the same executor.
+     */
+    public static function executorBase(): string
+    {
+        $url = rtrim(self::executorUrl(), '/');
+        return preg_replace('~/agent-turn$~D', '', $url) ?? $url;
     }
 
     /** The key shared with the executor, or '' when it is not configured. */

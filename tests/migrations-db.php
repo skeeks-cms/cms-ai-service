@@ -89,7 +89,7 @@ try {
     if ($migrate('up') !== 0) {
         $fail("up failed:\n" . $GLOBALS['migrateOutput']);
     }
-    $applied = (int)(new yii\db\Query())->from($history)->where(['like', 'version', 'm2611'])->count('*', $test);
+    $applied = (int)(new yii\db\Query())->from($history)->where(['like', 'version', 'm26'])->count('*', $test);
     $checks++;
     if ($applied !== $count) {
         $fail("Applied $applied of $count migrations.");

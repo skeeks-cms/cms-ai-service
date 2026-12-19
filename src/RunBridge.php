@@ -12,11 +12,15 @@ use yii\web\ForbiddenHttpException;
 
 /**
  * Operations of the executor for one run. The caller has authenticated the run's
- * REST token and holds the chat row lock; every call presents the cms-job lease.
+ * REST token and holds the chat row lock; every call presents the run's lease, the one
+ * of its latest delivery (RunJobHandler): an older delivery is refused (403) and stops.
+ * Every accepted call renews the executor's contact (contact_at) that the observer reads.
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentClaimWrite', 'agentWriteResult', 'agentFinish'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish'];
+    /** Size of a saved checkpoint of a released run (JSON). */
+    private const CHECKPOINT_BYTES = 200000;
 
     /** Messages sent during the run, handed to the executor once; marks them delivered. */
     private static function notes(array $run, array &$state): array
@@ -70,16 +74,19 @@ final class RunBridge
     {
         $run = (new Query())->from(ChatApi::RUN)->where(['id' => (int)($data['run'] ?? 0), 'chat_id' => $chat['id']])->one();
         $job = $run && $run['job_run_id'] ? CmsJobRun::findOne((int)$run['job_run_id']) : null;
-        if (!$run || !$job || $job->job_type !== ChatApi::JOB_TYPE || $job->status !== CmsJobRun::STATUS_RUNNING
-            || !$job->execution_token || !hash_equals((string)$job->execution_token, (string)($data['lease'] ?? ''))
-            || (int)$run['created_by'] !== (int)$chat['owner_id'] || (int)$run['created_by'] !== (int)Yii::$app->user->id
-            || (int)$job->lease_until < time()) {
+        if (!$run || !$job || $job->job_type !== ChatApi::JOB_TYPE
+            || (int)$run['created_by'] !== (int)$chat['owner_id'] || (int)$run['created_by'] !== (int)Yii::$app->user->id) {
             throw new ForbiddenHttpException();
         }
-        if (!in_array($run['status'], ChatApi::ACTIVE, true)) {
+        // A closed run tells any delivery of it to stop; an active one talks only to its latest delivery.
+        if (!in_array($run['status'], ChatApi::ACTIVE, true) || $job->getIsFinished()) {
             return ['done' => true];
         }
+        if (!is_string($run['lease'] ?? null) || $run['lease'] === '' || !hash_equals($run['lease'], (string)($data['lease'] ?? ''))) {
+            throw new ForbiddenHttpException();
+        }
         $db = Yii::$app->db;
+        $db->createCommand()->update(ChatApi::RUN, ['contact_at' => time()], ['id' => $run['id']])->execute();
         $state = json_decode($run['state'], true) ?: [];
         $cancel = (bool)$run['cancel_requested_at'];
         switch ($op) {
@@ -87,13 +94,33 @@ final class RunBridge
                 if ($run['status'] === 'queued') {
                     $db->createCommand()->update(ChatApi::RUN, ['status' => 'running', 'updated_at' => time()], ['id' => $run['id']])->execute();
                     ChatApi::event($run, 'started', 'Начинаю работу.');
+                } elseif ((int)$run['deliveries'] > 1) {
+                    ChatApi::event($run, 'step', 'Продолжаю после перезапуска исполнителя');
                 }
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
                     'confirmed' => json_decode($run['confirmation'] ?? 'null', true), 'state' => (object)$state, 'cancel' => $cancel,
                     'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
+                    // A repeated delivery of a run the executor already started (after a crash or a restart).
+                    'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['site_id']),
                 ];
+            case 'agentHeartbeat':
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
+            case 'agentRelease':
+                // The executor stops gracefully: the next observation hands the run to a new delivery with this checkpoint.
+                $checkpoint = $data['checkpoint'] ?? null;
+                $json = is_array($checkpoint) ? json_encode($checkpoint, JSON_THROW_ON_ERROR) : null;
+                if ($json !== null && strlen($json) <= self::CHECKPOINT_BYTES) {
+                    $state['checkpoint'] = $checkpoint;
+                } else {
+                    unset($state['checkpoint']);
+                }
+                $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'lease' => null, 'updated_at' => time()],
+                    ['id' => $run['id']])->execute();
+                ChatApi::event($run, 'step', 'Исполнитель перезапускается, продолжу после его запуска');
+                return ['released' => true];
             case 'agentEvent':
                 $text = (string)($data['text'] ?? '');
                 $type = (string)($data['type'] ?? 'step');
@@ -130,7 +157,7 @@ final class RunBridge
                     $screenshots[] = ['name' => $file['name'], 'bytes' => $bytes];
                 }
                 $pending = isset($data['pending']) && is_array($data['pending']) ? $data['pending'] : null;
-                $status = !empty($data['canceled']) ? 'canceled' : (!empty($data['failed']) ? 'failed' : 'succeeded');
+                $status = !empty($data['canceled']) ? 'canceled' : (!empty($data['failed']) || !empty($data['expired']) ? 'failed' : 'succeeded');
                 $text = mb_substr((string)($data['text'] ?? ''), 0, 6000) ?: 'Готово.';
                 $record = $data['record'] ?? null;
                 if (is_array($record) && ($link = ChatApi::recordLink((string)($record['tool'] ?? ''), (int)($record['id'] ?? 0)))

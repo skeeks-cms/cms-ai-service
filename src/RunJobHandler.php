@@ -9,14 +9,41 @@ use skeeks\cms\job\exceptions\JobPermanentException;
 use skeeks\cms\job\exceptions\JobTransientException;
 use skeeks\cms\job\handlers\AbstractJobHandler;
 use skeeks\cms\job\runtime\JobContext;
+use Yii;
 use yii\db\Query;
 
 /**
- * cms-ai.run: hands one run to the executor and waits for it. The executor reports
- * progress and the result through the bridge; this handler only owns delivery.
+ * cms-ai.run: hands one run to the executor and observes it without holding a connection.
+ *
+ * The first delivery posts the run to the executor (POST /runs), which accepts it at once; progress and
+ * the result come back through the bridge (RunBridge). The job then requeues itself every
+ * `observeSeconds` (cms-job requestRequeue: no worker is held and no attempt is spent) and reads the
+ * run: finished — done; stop or deadline ignored by the executor — closes the run itself; the executor
+ * silent for `staleSeconds` — asks it about the run and redelivers with a new lease (the old one is fenced
+ * in RunBridge) or closes the run with a reason. A released run (graceful restart of the executor) is
+ * redelivered with its checkpoint. The contract with the executor: skeeks-ai-runner README.
  */
 final class RunJobHandler extends AbstractJobHandler
 {
+    /** Timing of the observer; params cmsAi.runTiming may override any value (tests, tuning). */
+    public const TIMING = [
+        'observeSeconds' => 20,     // pause between two observations
+        'staleSeconds' => 150,      // no call from the executor for this long: ask it (its own limit is 120)
+        'downSeconds' => 300,       // executor unreachable and silent for this long: close the run
+        'cancelGraceSeconds' => 60, // a stop the executor did not act on: close the run
+        'expireGraceSeconds' => 120, // past the deadline the executor did not end the run: close it
+        'busyWaitSeconds' => 600,   // an executor busy or restarting at the first delivery: wait this long
+        'maxDeliveries' => 3,       // the first delivery and two redeliveries after a lost executor
+        'connectSeconds' => 5,
+        'requestSeconds' => 15,
+    ];
+
+    public static function timing(): array
+    {
+        $custom = Yii::$app->params['cmsAi']['runTiming'] ?? [];
+        return array_map('intval', array_intersect_key((is_array($custom) ? $custom : []) + self::TIMING, self::TIMING));
+    }
+
     public function run(JobContext $context, JobReporterInterface $reporter): void
     {
         $job = $context->getRun();
@@ -28,35 +55,191 @@ final class RunJobHandler extends AbstractJobHandler
         if (!in_array($run['status'], ChatApi::ACTIVE, true)) {
             return;
         }
+        $t = self::timing();
+        $now = time();
+        $reporter->setStage('agent', 'Выполнение поручения');
+        if ($run['cancel_requested_at'] && $now - (int)$run['cancel_requested_at'] > $t['cancelGraceSeconds']) {
+            self::close($run, 'canceled', 'Поручение остановлено. Выполненные шаги сохранены в ходе работы.');
+            return;
+        }
+        if ($run['deadline_at'] && $now > (int)$run['deadline_at'] + $t['expireGraceSeconds']) {
+            self::close($run, 'failed', self::expiredText($run));
+            return;
+        }
         $token = RunCredentials::decrypt($run['credential']);
         if ($token === null) {
-            throw new JobPermanentException('Доступ поручения недоступен.');
+            self::close($run, 'failed', 'Доступ поручения истёк, поручение не выполнено. Отправьте его ещё раз.');
+            return;
         }
-        $url = AiAccess::executorUrl();
-        if ($url === '') {
+        $base = AiAccess::executorBase();
+        if ($base === '') {
+            self::close($run, 'failed', 'Исполнитель SkeekS AI не настроен.');
             throw new JobPermanentException('Исполнитель SkeekS AI не настроен.');
         }
-        $reporter->setStage('agent', 'Выполнение поручения');
-        $reporter->heartbeat();
-        $curl = curl_init($url);
-        curl_setopt_array($curl, [
-            CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 850,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $token,
-                'X-Skeeks-AI-Bridge: ' . RunCredentials::key()],
-            CURLOPT_POSTFIELDS => json_encode(['run' => $runId, 'chat' => (int)$run['chat_id'], 'lease' => $job->execution_token]),
-        ]);
-        $body = curl_exec($curl);
-        $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
-        if ($body === false || $status >= 500) {
-            $reason = is_string($body) ? (string)(json_decode($body, true)['error'] ?? '') : '';
-            throw new JobTransientException("Исполнитель временно недоступен ($status)." . ($reason !== '' ? ' ' . mb_substr($reason, 0, 300) : ''));
-        }
-        try {
-            if ($status !== 200 || empty(json_decode((string)$body, true)['done'])) {
-                throw new JobPermanentException("Исполнитель отклонил поручение ($status).");
+
+        if ($run['lease'] === null) {
+            // Not delivered yet, or released by an executor that stops gracefully.
+            $first = (int)$run['deliveries'] === 0;
+            $result = $this->deliver($run, $token, $base, $t);
+            if ($result === 'accepted') {
+                $this->observe($context, $reporter, $t, 'Поручение передано исполнителю');
             }
-        } finally {
-            RunCredentials::revoke($token);
+            if ($result === 'busy') {
+                if ($first && $now - (int)$run['created_at'] > $t['busyWaitSeconds']) {
+                    self::close($run, 'failed', 'Исполнитель SkeekS AI занят другими поручениями. Повторите поручение позже.');
+                    return;
+                }
+                $this->observe($context, $reporter, $t, 'Ждёт свободного исполнителя');
+            }
+            if (!$first) {
+                // A released run waits for the restarted executor, but not forever.
+                if ($now - (int)$run['contact_at'] > $t['downSeconds']) {
+                    self::close($run, 'failed', 'Исполнитель SkeekS AI не вернулся после перезапуска, поручение прервано. Выполненные шаги сохранены в ходе работы.');
+                    return;
+                }
+                $this->observe($context, $reporter, $t, 'Ждёт перезапуска исполнителя');
+            }
+            if ($job->attempt >= $job->max_attempts) {
+                self::close($run, 'failed', 'Исполнитель SkeekS AI сейчас недоступен, поручение не выполнено. Повторите его позже.');
+                throw new JobPermanentException('Исполнитель недоступен: ' . $result);
+            }
+            throw new JobTransientException('Исполнитель недоступен: ' . $result);
         }
+
+        if ($now - (int)$run['contact_at'] <= $t['staleSeconds']) {
+            $this->observe($context, $reporter, $t, 'Исполнитель работает');
+        }
+        // The executor has been silent: ask it whether it still runs this delivery.
+        $status = $this->executorStatus($base, $runId, $t);
+        if ($status === null) {
+            if ($now - (int)$run['contact_at'] > $t['downSeconds']) {
+                self::close($run, 'failed', 'Исполнитель SkeekS AI перестал отвечать, поручение прервано. Выполненные шаги сохранены в ходе работы.');
+                return;
+            }
+            $this->observe($context, $reporter, $t, 'Исполнитель не отвечает');
+        }
+        if (in_array($status['state'] ?? '', ['accepted', 'running'], true) && hash_equals((string)$run['lease'], (string)($status['lease'] ?? ''))) {
+            $this->observe($context, $reporter, $t, 'Исполнитель работает');
+        }
+        // The executor lost the run (restarted, crashed, stopped without contact): fence it and hand the run again.
+        if ((int)$run['deliveries'] >= $t['maxDeliveries']) {
+            self::close($run, 'failed', 'Поручение прервано: исполнитель SkeekS AI несколько раз перезапускался. Выполненные шаги сохранены в ходе работы.');
+            return;
+        }
+        if ($run['deadline_at'] && $now >= (int)$run['deadline_at']) {
+            self::close($run, 'failed', self::expiredText($run));
+            return;
+        }
+        Yii::$app->db->createCommand()->update(ChatApi::RUN, ['lease' => null], ['id' => $runId, 'lease' => $run['lease']])->execute();
+        $result = $this->deliver(ChatApi::findRun($runId), $token, $base, $t);
+        $this->observe($context, $reporter, $t, $result === 'accepted' ? 'Поручение передано исполнителю снова' : 'Исполнитель недоступен');
+    }
+
+    /** Requeues the observer; a fresh contact is reported as remote execution for the job list. */
+    private function observe(JobContext $context, JobReporterInterface $reporter, array $t, string $message): never
+    {
+        $reporter->setResult(['_job_execution' => ['state' => 'running', 'observed_at' => time()]]);
+        $reporter->setStage('agent', $message);
+        $context->requestRequeue($t['observeSeconds']);
+    }
+
+    /**
+     * Posts the run with a new lease. 'accepted' — the executor took it (or answered nothing, but may have:
+     * a lost answer is settled by the next observations); 'busy' — busy or restarting; other — refused.
+     */
+    private function deliver(array $run, string $token, string $base, array $t): string
+    {
+        $lease = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $now = time();
+        $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->one();
+        $limit = max(60, (int)($run['time_limit'] ?: ProjectRulesStore::RUN_MINUTES * 60));
+        $deadline = $run['deadline_at'] ? (int)$run['deadline_at'] : $now + $limit;
+        // The lease is stored before the post: the executor's first call may come before our answer.
+        $stored = Yii::$app->db->createCommand()->update(ChatApi::RUN, [
+            'lease' => $lease, 'deliveries' => (int)$run['deliveries'] + 1, 'delivered_at' => $run['delivered_at'] ?: $now,
+            'deadline_at' => $deadline, 'contact_at' => $now, 'updated_at' => $now,
+        ], ['id' => $run['id'], 'status' => ChatApi::ACTIVE, 'lease' => null])->execute();
+        if (!$stored) {
+            return 'fenced';
+        }
+        $site = (int)$chat['site_id'];
+        $body = [
+            'version' => 1, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
+            'project' => ['kind' => 'site', 'id' => $site],
+            'workspace' => ['project' => $site, 'chat' => (int)$run['chat_id'], 'mode' => 'project'],
+            'target' => ['kind' => 'crm', 'url' => RunCredentials::resourceOrigin($token)],
+            'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
+        ];
+        [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $token);
+        if ($status === 202 || $status === 200) {
+            return 'accepted';
+        }
+        if ($status === 0 && $answer === 'timeout') {
+            return 'accepted';
+        }
+        // Not taken: the delivery did not happen, the lease is withdrawn.
+        Yii::$app->db->createCommand()->update(ChatApi::RUN, ['lease' => null, 'deliveries' => (int)$run['deliveries']],
+            ['id' => $run['id'], 'lease' => $lease])->execute();
+        if ($status === 429 || $status === 503) {
+            return 'busy';
+        }
+        if ($status >= 400 && $status < 500) {
+            $reason = is_array($answer) ? (string)($answer['error'] ?? '') : '';
+            self::close($run, 'failed', 'Исполнитель отклонил поручение' . ($reason !== '' ? ': ' . mb_substr($reason, 0, 300) : '.'));
+            throw new JobPermanentException("Исполнитель отклонил поручение ($status).");
+        }
+        return $status === 0 ? 'unreachable' : 'http ' . $status;
+    }
+
+    /** GET /runs/{id}; null when the executor is unreachable. */
+    private function executorStatus(string $base, int $runId, array $t): ?array
+    {
+        [$status, $answer] = $this->request('GET', $base . '/runs/' . $runId, $t);
+        return $status === 200 && is_array($answer) ? $answer : null;
+    }
+
+    /** @return array{0:int,1:mixed} HTTP status (0 — no answer) and the decoded body (or 'timeout'). */
+    private function request(string $method, string $url, array $t, ?array $body = null, ?string $token = null): array
+    {
+        $headers = ['X-Skeeks-AI-Bridge: ' . RunCredentials::key()];
+        if ($token !== null) {
+            $headers[] = 'Authorization: Bearer ' . $token;
+        }
+        $curl = curl_init($url);
+        $options = [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => $t['connectSeconds'], CURLOPT_TIMEOUT => $t['requestSeconds'],
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => $headers];
+        if ($method === 'POST') {
+            $options[CURLOPT_POSTFIELDS] = json_encode($body, JSON_THROW_ON_ERROR);
+            $options[CURLOPT_HTTPHEADER][] = 'Content-Type: application/json';
+        }
+        curl_setopt_array($curl, $options);
+        $text = curl_exec($curl);
+        $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        $timedOut = curl_errno($curl) === CURLE_OPERATION_TIMEDOUT && $status === 0 && curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0;
+        curl_close($curl);
+        if ($text === false) {
+            return [0, $timedOut ? 'timeout' : null];
+        }
+        return [$status, json_decode((string)$text, true)];
+    }
+
+    private static function expiredText(array $run): string
+    {
+        $minutes = (int)round(max(60, (int)$run['time_limit']) / 60);
+        return "Срок поручения ($minutes мин) истёк, работа остановлена. Выполненные шаги сохранены в ходе работы; напишите в чат, что делать дальше.";
+    }
+
+    /** Ends the run on the service side; the executor's next call gets done and stops. */
+    public static function close(array $run, string $status, string $text): void
+    {
+        Yii::$app->db->transaction(static function () use ($run, $status, $text) {
+            ChatApi::lock((int)$run['chat_id']);
+            $current = ChatApi::findRun((int)$run['id']);
+            if (!in_array($current['status'], ChatApi::ACTIVE, true)) {
+                return;
+            }
+            Yii::$app->db->createCommand()->update(ChatApi::RUN, ['lease' => null], ['id' => $current['id']])->execute();
+            ChatApi::finish($current, $status, $text, null);
+        });
     }
 }

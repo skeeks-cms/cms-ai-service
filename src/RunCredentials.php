@@ -20,8 +20,11 @@ final class RunCredentials
     public const CLIENT_ID = 'skeeks-ai-service';
     public const LIFETIME = 3600;
 
-    /** Issues a token in a web request of the employee; the resource URI needs the request host. */
-    public static function issue(int $userId): string
+    /**
+     * Issues a token in a web request of the employee; the resource URI needs the request host.
+     * A run's token lives for its time limit plus an hour of waiting in the queue (ChatApi::createRun).
+     */
+    public static function issue(int $userId, int $lifetime = self::LIFETIME): string
     {
         // The executor calls the REST API, not the first (MCP) resource of the OAuth server.
         $rest = rtrim(\yii\helpers\Url::to(Yii::$app->cmsMcp->restResourceRoute, true), '/');
@@ -34,12 +37,23 @@ final class RunCredentials
             'token_hash' => CmsOauthAccessToken::hashToken($plain),
             'scopes' => Json::encode(array_values($resource['scopes'])),
             'resource' => $resource['uri'],
-            'expires_at' => time() + self::LIFETIME,
+            'expires_at' => time() + max(60, $lifetime),
         ]);
         if (!$token->save()) {
             throw new \RuntimeException('Не удалось выдать доступ для поручения.');
         }
         return $plain;
+    }
+
+    /** Origin of the REST resource the token was issued for: the target of the run (the executor calls it). */
+    public static function resourceOrigin(string $plain): ?string
+    {
+        $resource = CmsOauthAccessToken::find()->andWhere(['token_hash' => CmsOauthAccessToken::hashToken($plain)])->select('resource')->scalar();
+        $parts = is_string($resource) ? parse_url($resource) : false;
+        if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+        return $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
     }
 
     public static function revoke(string $plain): void

@@ -603,11 +603,14 @@ final class ChatApi
     {
         $db = Yii::$app->db;
         $userId = (int)Yii::$app->user->id;
+        // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
+        $limit = ProjectRulesStore::runMinutes((int)$chat['site_id']) * 60;
         $db->createCommand()->insert(self::RUN, [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
             'engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null, 'status' => 'queued', 'state' => '{}',
-            'credential' => RunCredentials::encrypt(RunCredentials::issue($userId)),
+            'time_limit' => $limit,
+            'credential' => RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)),
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
         ])->execute();
         $runId = (int)$db->lastInsertID;
