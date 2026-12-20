@@ -33,7 +33,7 @@ final class TaskToolProvider implements McpToolProviderInterface
         ]);
         return [$profile, new CallbackTool([
             'name' => 'cms_ai_task_create',
-            'description' => 'Создаёт одну задачу по подтверждённому поручению SkeekS AI. Повтор ключа с теми же данными возвращает ту же задачу.',
+            'description' => 'Создаёт одну задачу по подтверждённому поручению SkeekS AI. Задача привязывается к компании (company_id) или к услуге (service_id, тогда company_id — её компания): хотя бы одно из них больше нуля, без них задача не создаётся — сначала найди компанию. Повтор ключа с теми же данными возвращает ту же задачу.',
             'requiredScope' => 'cms.task.write',
             'callback' => [new TaskCreation(), 'create'],
             'inputSchema' => [
