@@ -296,8 +296,14 @@ try {
     $execute($r);
     $r = $run($r['id']);
     $bridge('agentStart', $r, $r['lease']);
-    $bridge('agentFinish', $r, $r['lease'], ['text' => 'Срок поручения (60 мин) истёк.', 'failed' => true, 'expired' => true]);
-    $check($run($r['id'])['status'] === 'failed', 'agentFinish with expired: the run failed with the executor text');
+    // What the engine spent before it was stopped comes with the failed finish (the executor counts it per model call).
+    $bridge('agentFinish', $r, $r['lease'], ['text' => 'Срок поручения (60 мин) истёк.', 'failed' => true, 'expired' => true,
+        'usage' => ['input' => 5000, 'cached' => 2500, 'output' => 7, 'calls' => 3, 'tools' => 2, 'model' => '', 'costUsd' => 0, 'costKnown' => false]]);
+    $done = $run($r['id']);
+    $check($done['status'] === 'failed', 'agentFinish with expired: the run failed with the executor text');
+    $check((int)$done['tokens_input'] === 5000 && (int)$done['tokens_cached'] === 2500 && (int)$done['tokens_output'] === 7 && (int)$done['model_calls'] === 3
+        && (int)$done['tool_calls'] === 2 && $done['cost_source'] !== 'engine',
+        'a stopped run keeps the usage the executor reported (tokens, calls); without the engine\'s own price — catalog or none');
     $sent = $send('Срок без исполнителя', (int)$r['chat_id']);
     $r = $run($sent['id']);
     $execute($r);

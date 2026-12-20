@@ -146,6 +146,19 @@ final class AiAccess
     }
 
     /**
+     * Engine profiles of params cmsAi.engines whose permission does not exist yet: rbac/init was not run after the
+     * profile was added. Such a profile is in no one's list (engines()); the permission is never created here on the
+     * fly — permissions are written only by rbac/init from rbacConfig(), and who gets them is the administrators' choice.
+     *
+     * @return string[]
+     */
+    public static function enginesWithoutPermission(): array
+    {
+        $auth = Yii::$app->authManager;
+        return array_values(array_filter(self::engineKeys(), static fn(string $engine) => $auth->getPermission(self::enginePermission($engine)) === null));
+    }
+
+    /**
      * RBAC items for authManager.config (read by rbac/init): the SkeekS AI permission and one
      * permission per configured engine profile, all given to administrators. Run rbac/init
      * again after adding an engine to params.

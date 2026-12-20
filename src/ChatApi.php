@@ -34,6 +34,26 @@ final class ChatApi
         return AiAccess::engines($userId);
     }
 
+    /**
+     * A note for an administrator of the installation: engine profiles switched on in params that nobody can choose
+     * because their permission was never created (AiAccess::enginesWithoutPermission). Null for everybody else.
+     */
+    public static function setupNotice(): ?string
+    {
+        if (!Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
+            return null;
+        }
+        $missing = AiAccess::enginesWithoutPermission();
+        if (!$missing) {
+            return null;
+        }
+        $names = ModelCatalog::engineTitles($missing);
+        $list = implode(', ', array_map(static fn(string $e) => '«' . ($names[$e] ?? $e) . '» (' . $e . ')', $missing));
+        return (count($missing) > 1 ? 'Профили движков ' . $list . ' включены' : 'Профиль движка ' . $list . ' включён')
+            . ' в настройках, но право на ' . (count($missing) > 1 ? 'них' : 'него') . ' ещё не создано, поэтому в окне ' . (count($missing) > 1 ? 'их' : 'его')
+            . ' нет. Выполните на сайте php yii rbac/init: право получат администраторы, другим сотрудникам его выдают в правах доступа.';
+    }
+
     /** Owner and site of the employee's chats; every operation of the API starts here and checks the right. */
     public static function scope(): array
     {
@@ -57,7 +77,7 @@ final class ChatApi
         if ($id === null) {
             return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
                 'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
-                'engineTitles' => ModelCatalog::engineTitles($engines),
+                'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
                 'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
                 + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
         }
@@ -94,6 +114,7 @@ final class ChatApi
             'effort' => $chat['effort'] ?? null,
             'engineEfforts' => self::engineEfforts($engines),
             'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
+            'setupNotice' => self::setupNotice(),
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),

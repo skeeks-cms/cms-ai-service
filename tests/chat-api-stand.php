@@ -55,6 +55,18 @@ Yii::$app->set('jobs', $queue);
 
 $db = Yii::$app->db;
 $transaction = $db->beginTransaction();
+// A profile switched on in params without rbac/init: the administrator is told what to run, nobody can choose it.
+$params = &Yii::$app->params['cmsAi'];
+$savedEngines = $params['engines'];
+$params['engines'] = array_merge(AiAccess::engineKeys(), ['zz-no-permission']);
+$notice = (string)ChatApi::setupNotice();
+$offered = ChatApi::engines(1);
+$params['engines'] = $savedEngines;
+if (!str_contains($notice, '(zz-no-permission)') || !str_contains($notice, 'rbac/init') || in_array('zz-no-permission', $offered, true)
+    || ChatApi::setupNotice() !== null || !in_array('setupNotice', array_keys(ChatApi::chat(null, 990000001)), true)) {
+    throw new RuntimeException('FAILED: a profile without its permission is not named to the administrator with rbac/init (or is offered, or a note shows without it).');
+}
+echo "ok — a profile without its permission: the administrator reads «rbac/init», nobody is offered it\n";
 $checks = 0;
 $fail = static function (string $what) {
     throw new RuntimeException($what);
