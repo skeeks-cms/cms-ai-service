@@ -21,8 +21,10 @@ use yii\db\Query;
  *    screenshots not expired). The executor removes an object only when two cleanups at least a day apart did not
  *    list it, so a wrong list removes nothing;
  * 4. usage, quota, the last backup and archived drafts are kept on cms_ai_workspace and cms_ai_chat;
- * 5. life cycle (step З1в-7): a project whose site was deleted or disabled goes to the executor's trash (its chats
- *    «without files»), comes back when the site is active again within the term; trash entries the executor removed
+ * 5. life cycle (step З1в-7): a project whose site was deleted goes to the executor's trash (its chats «without
+ *    files»), comes back when the site exists again within the term. A disabled site (is_active = 0) keeps its files:
+ *    it may stay disabled longer than the trash term and be enabled again (owner decision 20.12.2026); it is
+ *    reconciled like an active one. Trash entries the executor removed
  *    by their term become «purged»; 30 days after a site was deleted (and nothing of it is left in the trash) its
  *    chats and records are removed (owner decision 6: a removed quick site); drafts of chats that no longer exist in
  *    the CRM are given back to the executor (it keeps them a few days, then removes them).
@@ -154,14 +156,18 @@ final class StorageSync
         return array_values(array_filter($sites, static fn(int $s) => $s > 0));
     }
 
-    /** active / site_disabled / site_deleted — the site of the project in cms_site. */
+    /**
+     * active / site_deleted — the site of the project in cms_site. A disabled site (is_active = 0) is «active» here:
+     * its files are never trashed, because the trash term ends in a final removal and a site may stay disabled longer
+     * than that (owner decision 20.12.2026). The state «site_disabled» is only read: entries trashed with it before
+     * this decision come back by siteBack.
+     */
     public static function siteState(int $site): string
     {
-        $active = (new Query())->from('{{%cms_site}}')->where(['id' => $site])->select('is_active')->scalar();
-        return $active === false || $active === null ? 'site_deleted' : ((int)$active ? 'active' : 'site_disabled');
+        return (new Query())->from('{{%cms_site}}')->where(['id' => $site])->exists() ? 'active' : 'site_deleted';
     }
 
-    /** The site is deleted or disabled: its project goes to the trash (or is only marked when it has no folder). */
+    /** The site is deleted: its project goes to the trash (or is only marked when it has no folder). */
     private static function trashForSite(int $site, string $state, callable $say, array &$summary): bool
     {
         try {
@@ -173,13 +179,13 @@ final class StorageSync
                 return false;
             }
             // A busy project (a run is going) is moved at the next pass.
-            $say('warning', 'Файлы проекта удалённого или отключённого сайта не перенесены в корзину', ['site' => $site, 'error' => $e->getMessage()]);
+            $say('warning', 'Файлы проекта удалённого сайта не перенесены в корзину', ['site' => $site, 'error' => $e->getMessage()]);
             $summary['skipped']++;
             return true;
         }
         if ($result['state'] === 'trashed') {
             $summary['trashed']++;
-            $say('warning', ($state === 'site_deleted' ? 'Сайт удалён' : 'Сайт отключён') . ' — файлы проекта перенесены в корзину', ['site' => $site,
+            $say('warning', 'Сайт удалён — файлы проекта перенесены в корзину', ['site' => $site,
                 'until' => date('Y-m-d', $result['trash']['until']), 'chats' => $result['trash']['chats']]);
         }
         return true;

@@ -421,20 +421,27 @@ try {
     $check(!(new Query())->from(ChatApi::CHAT)->where(['id' => $goneChat])->exists() && !(new Query())->from(Workspace::TABLE)->where(['site_id' => $gone])->exists()
         && !(new Query())->from(Workspace::TRASH)->where(['site_id' => $gone])->exists() && $removed['chatsRemoved'] === 1,
         'a deleted site, its files removed by the term and 30 days passed: its chats and records go (owner decision 6)');
-    // A disabled site: the files go to the trash and come back when it is active again.
+    // A disabled site keeps its files (owner decision 20.12.2026): nothing is trashed, it is reconciled as before.
     $db->createCommand()->update('{{%cms_site}}', ['is_active' => 0], ['id' => $otherSite])->execute();
+    $before = count($calls);
+    skeeks\cms\ai\service\StorageSync::run();
+    $sent = array_map(static fn($c) => $c['method'] . ' ' . $c['path'], array_slice($calls, $before));
+    $check(!in_array('POST /workspaces/' . $otherSite . '/trash', $sent, true) && in_array('POST /store/' . $otherSite . '/sweep', $sent, true)
+        && (new Query())->from(Workspace::TABLE)->where(['site_id' => $otherSite])->select('state')->scalar() !== 'site_disabled'
+        && (new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() !== 'removed'
+        && !(new Query())->from(Workspace::TRASH)->where(['site_id' => $otherSite])->exists(),
+        'a disabled site: its files are not trashed, its chats keep their files, its store is still cleaned');
+    // An entry trashed as «site_disabled» before that decision comes back by itself, the site still disabled.
     $offTrash = $otherSite . '-' . $now;
     $answers['~^POST /workspaces/' . $otherSite . '/trash$~'] = [200, ['state' => 'trashed', 'project' => $otherSite, 'trash' => ['id' => $offTrash, 'project' => $otherSite, 'state' => 'trashed',
         'reason' => 'site_disabled', 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$onlyAttachments], 'bytes' => 1]]];
     $answers['~^GET /trash~'] = [200, ['items' => [['id' => $offTrash, 'project' => $otherSite, 'state' => 'trashed', 'bytes' => 1, 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$onlyAttachments]]]]];
-    skeeks\cms\ai\service\StorageSync::run();
-    $check((new Query())->from(Workspace::TABLE)->where(['site_id' => $otherSite])->select('state')->scalar() === 'site_disabled'
-        && (new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() === 'removed', 'a disabled site: its project goes to the trash («site_disabled»), its chats «without files»');
-    $db->createCommand()->update('{{%cms_site}}', ['is_active' => 1], ['id' => $otherSite])->execute();
+    Workspace::moveToTrash($otherSite, 'site_disabled', null);
+    $check((new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() === 'removed', 'an older entry «site_disabled»: its chats are «without files»');
     $answers['~^POST /trash/' . $offTrash . '/restore$~'] = [200, ['state' => 'restored', 'project' => $otherSite, 'trash' => $offTrash, 'chats' => [$onlyAttachments]]];
     $backSummary = skeeks\cms\ai\service\StorageSync::run();
     $check($backSummary['restored'] === 1 && (new Query())->from(Workspace::TABLE)->where(['site_id' => $otherSite])->select('state')->scalar() === 'active'
-        && (new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() === 'active', 'the site active again within the term: the files come back from the trash, the chats have their files');
+        && (new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() === 'active', 'an older entry «site_disabled» comes back from the trash at the next pass, the chats have their files again');
 
     echo "OK: $checks checks — attachments in the executor's store, answer files and the agent's proposal, the draft state, the project pointer, uploads, deletes, transfer with a divergence and decisions per file, paths, a chat without a draft, an unreachable executor; storage: 507 in the window and on a message, usage, screenshot expiry, the daily reconciliation; life cycle: the project's trash (name typed, busy refused, chats without files, restore and its refusal, purged by the term), deleted chats at the executor, orphan drafts, attachments-only projects, deleted and disabled sites.\n";
 } catch (Throwable $error) {
