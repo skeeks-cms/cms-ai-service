@@ -301,7 +301,142 @@ try {
     $schedule = Yii::$app->has('cmsAgent') ? (Yii::$app->cmsAgent->jobs[skeeks\cms\ai\service\StorageSync::JOB_TYPE] ?? null) : null;
     $check($type !== null && $type->queue === 'maintenance' && ($schedule['interval'] ?? 0) === 86400, 'the job type cms-ai.storage is registered on maintenance with a daily system schedule');
 
-    echo "OK: $checks checks — attachments in the executor's store, answer files and the agent's proposal, the draft state, the project pointer, uploads, deletes, transfer with a divergence and decisions per file, paths, a chat without a draft, an unreachable executor; storage: 507 in the window and on a message, usage, screenshot expiry, the daily reconciliation.\n";
+    // --- life cycle (step З1в-7): deleting the project's files into the trash, chats «without files», restore, a deleted chat ---
+    $user = (int)Yii::$app->user->id;
+    $check(Workspace::canAdmin(), 'the administrator may delete the project\'s files and bring them back');
+    $before = count($calls);
+    $check($throws(fn() => Workspace::trashProject('не то название'), yii\web\BadRequestHttpException::class) && count($calls) === $before,
+        'deleting the project\'s files needs the project\'s name typed; a wrong one asks nothing of the executor');
+    $name = Workspace::projectName($site);
+    $busy = ChatApi::send(['message' => 'Поручение идёт', 'clientKey' => 'ws-' . bin2hex(random_bytes(8)), 'engine' => 'codex'], []);
+    $check($throws(fn() => Workspace::trashProject($name), yii\web\ConflictHttpException::class) && count($calls) === $before,
+        'deleting the project\'s files is refused while a run of its chats is going (the executor is not asked)');
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'finished_at' => time()], ['chat_id' => $busy['chatId']])->execute();
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'finished_at' => time()], ['status' => ChatApi::ACTIVE, 'chat_id' => (new Query())->from(ChatApi::CHAT)->where(['site_id' => $site])->select('id')])->execute();
+    $now = (int)(microtime(true) * 1000);
+    $trashId = $site . '-' . $now;
+    $answers['~^POST /workspaces/' . $site . '/trash$~'] = [200, ['state' => 'trashed', 'project' => $site, 'trash' => ['id' => $trashId, 'project' => $site, 'state' => 'trashed',
+        'reason' => 'deleted', 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$chatId, 999999999], 'bytes' => 4096]]];
+    $trashed = Workspace::trashProject(mb_strtoupper($name));
+    $call = end($calls);
+    $row = (new Query())->from(Workspace::TRASH)->where(['trash_id' => $trashId])->one();
+    $check($trashed['state'] === 'trashed' && $call['path'] === '/workspaces/' . $site . '/trash' && json_decode((string)$call['body'], true) === ['reason' => 'deleted', 'user' => $user]
+        && $row && $row['state'] === 'trashed' && json_decode($row['chats'], true) === [$chatId] && (int)$row['purge_at'] - (int)$row['trashed_at'] === 30 * 86400,
+        'the project\'s files go to the executor\'s trash; the record keeps who, when, until when and its chats (only chats of this site)');
+    $check(ChatApi::find($chatId)['workspace_state'] === 'removed' && !(new Query())->from(Workspace::FILE)->where(['site_id' => $site])->exists()
+        && (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->select('main')->scalar() === null,
+        'its chats become «without files», the pointer is emptied');
+    $refused = null;
+    try { ChatApi::send(['chatId' => $chatId, 'message' => 'Ещё', 'clientKey' => 'ws-' . bin2hex(random_bytes(8))], []); } catch (yii\web\ConflictHttpException $e) { $refused = $e->getMessage(); }
+    $check($refused !== null && str_contains($refused, 'Файлы этого чата удалены вместе с файлами проекта') && str_contains($refused, 'до ' . date('d.m.Y', (int)$row['purge_at'])),
+        'a new run in such a chat is refused, saying the files are gone and until when the administrator can bring them back');
+    $list = Workspace::listing($chatId);
+    $check($list['draft'] === false && $list['files'] === [] && ($list['workspace']['removed']['until'] ?? 0) === (int)$row['purge_at'] && Workspace::diff($chatId, null)['draft'] === false,
+        '«Файлы проекта» of such a chat: no draft, the window is told why');
+    $gone = null;
+    $fileRow = (new Query())->from(ChatApi::ATTACHMENT . ' a')->innerJoin(ChatApi::MESSAGE . ' m', 'm.id = a.message_id')->where(['m.chat_id' => $chatId])->andWhere(['not', ['a.store_key' => null]])->select('a.*')->one();
+    $storeBackup = $store;
+    $store = [];
+    try { ChatApi::file($chatId, (int)$fileRow['id']); } catch (yii\web\HttpException $e) { $gone = $e; }
+    $store = $storeBackup;
+    $check($gone !== null && $gone->statusCode === 410, 'an attachment of such a chat, no longer at the executor: «удалён вместе с файлами проекта» (410)');
+    $answers['~^GET /trash~'] = [200, ['items' => [['id' => $trashId, 'project' => $site, 'state' => 'trashed', 'bytes' => 8192, 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$chatId]]]]];
+    $trashList = Workspace::trashList();
+    $check(count($trashList['items']) === 1 && $trashList['items'][0]['until'] === (int)$row['purge_at'] && $trashList['items'][0]['bytes'] === 8192 && $trashList['name'] === $name,
+        'the trash for the window: the entry, until when, its size from the executor');
+    $answers['~^POST /trash/' . $trashId . '/restore$~'] = [409, ['error' => 'После удаления в проекте появились новые файлы или черновики чатов. Чтобы вернуть прежние файлы, сначала удалите текущие файлы проекта в корзину, затем верните нужные.']];
+    $refused = null;
+    try { Workspace::restoreProject((int)$row['id']); } catch (yii\web\ConflictHttpException $e) { $refused = $e->getMessage(); }
+    $check($refused !== null && str_contains($refused, 'появились новые файлы') && ChatApi::find($chatId)['workspace_state'] === 'removed', 'restore refused by the executor (new files): its text as is, nothing changes');
+    $answers['~^POST /trash/' . $trashId . '/restore$~'] = [200, ['state' => 'restored', 'project' => $site, 'trash' => $trashId, 'chats' => [$chatId]]];
+    $back = Workspace::restoreProject((int)$row['id']);
+    $check($back['state'] === 'restored' && ChatApi::find($chatId)['workspace_state'] === 'active' && (new Query())->from(Workspace::TRASH)->where(['id' => $row['id']])->select('state')->scalar() === 'restored',
+        'restore: the chats have their files again, the record says «restored»');
+    $check($throws(fn() => Workspace::restoreProject((int)$row['id']), yii\web\NotFoundHttpException::class), 'a restored entry is no longer in the trash');
+    // Purged by its term at the executor: the record follows at the next look at the trash.
+    $db->createCommand()->update(Workspace::TRASH, ['state' => 'trashed'], ['id' => $row['id']])->execute();
+    $answers['~^GET /trash~'] = [200, ['items' => []]];
+    $check(Workspace::trashList()['items'] === [] && (new Query())->from(Workspace::TRASH)->where(['id' => $row['id']])->select('state')->scalar() === 'purged',
+        'an entry the executor removed by its term becomes «purged» (the service never removes files itself)');
+
+    // A deleted chat: its draft leaves the executor after the records; an unreachable executor does not keep the chat.
+    $deleted = ChatApi::send(['message' => 'Удаляемый чат', 'clientKey' => 'ws-' . bin2hex(random_bytes(8)), 'engine' => 'codex'], []);
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'deliveries' => 1, 'finished_at' => time()], ['chat_id' => $deleted['chatId']])->execute();
+    $answers['~^DELETE /workspaces/' . $site . '/chats/' . $deleted['chatId'] . '$~'] = [200, ['deleted' => true]];
+    $before = count($calls);
+    ChatApi::delete((int)$deleted['chatId']);
+    $sent = array_slice($calls, $before);
+    $check(!(new Query())->from(ChatApi::CHAT)->where(['id' => $deleted['chatId']])->exists() && count($sent) === 1 && $sent[0]['method'] === 'DELETE'
+        && $sent[0]['path'] === '/workspaces/' . $site . '/chats/' . $deleted['chatId'], 'deleting a chat: the records go, then its draft at the executor (DELETE by project and chat)');
+    $quiet = ChatApi::send(['message' => 'Чат без поручений у исполнителя', 'clientKey' => 'ws-' . bin2hex(random_bytes(8)), 'engine' => 'codex'], []);
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'finished_at' => time()], ['chat_id' => $quiet['chatId']])->execute();
+    $before = count($calls);
+    ChatApi::delete((int)$quiet['chatId']);
+    $check(count($calls) === $before, 'a chat no run of which reached the executor is deleted without asking it');
+    $offline = ChatApi::send(['message' => 'Исполнитель недоступен', 'clientKey' => 'ws-' . bin2hex(random_bytes(8)), 'engine' => 'codex'], []);
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'deliveries' => 1, 'finished_at' => time()], ['chat_id' => $offline['chatId']])->execute();
+    $answers['down'] = true;
+    ChatApi::delete((int)$offline['chatId']);
+    $answers['down'] = false;
+    $check(!(new Query())->from(ChatApi::CHAT)->where(['id' => $offline['chatId']])->exists(), 'the executor unreachable: the chat is deleted anyway (its draft goes at the daily reconciliation)');
+
+    // The daily reconciliation: an orphan draft, a site with attachments only, a deleted site, a disabled site coming back.
+    $answers['~^GET /workspaces/' . $site . '/usage~'] = [200, ['project' => $site, 'used' => 5 * 1048576, 'quota' => 2048 * 1048576, 'percent' => 0.2, 'parts' => ['repo' => 100],
+        'measuredAt' => $now, 'chats' => [['chat' => $chatId, 'state' => 'active', 'bytes' => 100], ['chat' => (int)$offline['chatId'], 'state' => 'active', 'bytes' => 50]]]];
+    $answers['~^DELETE /workspaces/' . $site . '/chats/' . $offline['chatId'] . '$~'] = [200, ['deleted' => true]];
+    $otherSite = (int)(new Query())->from('{{%cms_site}}')->where(['!=', 'id', $site])->orderBy('id')->select('id')->scalar();
+    $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => $user, 'site_id' => $otherSite, 'engine' => 'codex', 'title' => 'Только вложение', 'updated_at' => time()])->execute();
+    $onlyAttachments = (int)$db->lastInsertID;
+    $db->createCommand()->insert(ChatApi::MESSAGE, ['chat_id' => $onlyAttachments, 'role' => 'user', 'text' => 'x', 'created_at' => time()])->execute();
+    $db->createCommand()->insert(ChatApi::ATTACHMENT, ['message_id' => (int)$db->lastInsertID, 'name' => 'a.txt', 'size' => 1, 'kind' => 'file',
+        'store_key' => $otherSite . '/' . hash('sha256', 'a'), 'sha256' => hash('sha256', 'a')])->execute();
+    $answers['~^GET /workspaces/' . $otherSite . '/usage~'] = [200, ['project' => $otherSite, 'used' => 1, 'quota' => 2048 * 1048576, 'parts' => ['repo' => 0, 'store' => 1], 'chats' => [], 'measuredAt' => $now]];
+    $answers['~^POST /store/' . $otherSite . '/sweep$~'] = [200, ['project' => $otherSite, 'kept' => 1, 'marked' => 0, 'removed' => 0]];
+    $gone = 999990000 + random_int(0, 9999);
+    $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => $user, 'site_id' => $gone, 'engine' => 'codex', 'title' => 'Чат удалённого сайта', 'updated_at' => time()])->execute();
+    $goneChat = (int)$db->lastInsertID;
+    $goneTrash = $gone . '-' . $now;
+    $answers['~^POST /workspaces/' . $gone . '/trash$~'] = [200, ['state' => 'trashed', 'project' => $gone, 'trash' => ['id' => $goneTrash, 'project' => $gone, 'state' => 'trashed',
+        'reason' => 'site_deleted', 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$goneChat], 'bytes' => 1]]];
+    $answers['~^GET /trash~'] = [200, ['items' => [['id' => $goneTrash, 'project' => $gone, 'state' => 'trashed', 'bytes' => 1, 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$goneChat]]]]];
+    $before = count($calls);
+    $summary = skeeks\cms\ai\service\StorageSync::run();
+    $sent = array_map(static fn($c) => $c['method'] . ' ' . $c['path'], array_slice($calls, $before));
+    $check(in_array('DELETE /workspaces/' . $site . '/chats/' . $offline['chatId'], $sent, true) && $summary['orphanDrafts'] === 1,
+        'reconciliation: a draft of a chat no longer in the CRM is given back to the executor');
+    $check(in_array('POST /store/' . $otherSite . '/sweep', $sent, true) && !in_array('GET /workspaces/' . $otherSite . '/index', $sent, true),
+        'reconciliation: a project with attachments only (no run reached the executor) gets its store cleaned, no folder is opened for it');
+    $goneRow = (new Query())->from(Workspace::TABLE)->where(['site_id' => $gone])->one();
+    $check(in_array('POST /workspaces/' . $gone . '/trash', $sent, true) && ($goneRow['state'] ?? '') === 'site_deleted',
+        'reconciliation: the project of a deleted site goes to the trash, the project marked «site_deleted»');
+    $goneChatRow = (new Query())->from(ChatApi::CHAT)->where(['id' => $goneChat])->one();
+    $check($goneChatRow['workspace_state'] === 'removed' && $summary['trashed'] >= 1, 'its chats are «without files»');
+    $before = count($calls);
+    skeeks\cms\ai\service\StorageSync::run();
+    $check(!in_array('POST /workspaces/' . $gone . '/trash', array_map(static fn($c) => $c['method'] . ' ' . $c['path'], array_slice($calls, $before)), true)
+        && (new Query())->from(ChatApi::CHAT)->where(['id' => $goneChat])->exists(), 'the next pass does not trash again; the chats stay while the files are in the trash');
+    $answers['~^GET /trash~'] = [200, ['items' => []]];
+    $db->createCommand()->update(Workspace::TABLE, ['state_at' => time() - 31 * 86400], ['site_id' => $gone])->execute();
+    $removed = skeeks\cms\ai\service\StorageSync::run();
+    $check(!(new Query())->from(ChatApi::CHAT)->where(['id' => $goneChat])->exists() && !(new Query())->from(Workspace::TABLE)->where(['site_id' => $gone])->exists()
+        && !(new Query())->from(Workspace::TRASH)->where(['site_id' => $gone])->exists() && $removed['chatsRemoved'] === 1,
+        'a deleted site, its files removed by the term and 30 days passed: its chats and records go (owner decision 6)');
+    // A disabled site: the files go to the trash and come back when it is active again.
+    $db->createCommand()->update('{{%cms_site}}', ['is_active' => 0], ['id' => $otherSite])->execute();
+    $offTrash = $otherSite . '-' . $now;
+    $answers['~^POST /workspaces/' . $otherSite . '/trash$~'] = [200, ['state' => 'trashed', 'project' => $otherSite, 'trash' => ['id' => $offTrash, 'project' => $otherSite, 'state' => 'trashed',
+        'reason' => 'site_disabled', 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$onlyAttachments], 'bytes' => 1]]];
+    $answers['~^GET /trash~'] = [200, ['items' => [['id' => $offTrash, 'project' => $otherSite, 'state' => 'trashed', 'bytes' => 1, 'trashedAt' => $now, 'purgeAt' => $now + 30 * 86400000, 'chats' => [$onlyAttachments]]]]];
+    skeeks\cms\ai\service\StorageSync::run();
+    $check((new Query())->from(Workspace::TABLE)->where(['site_id' => $otherSite])->select('state')->scalar() === 'site_disabled'
+        && (new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() === 'removed', 'a disabled site: its project goes to the trash («site_disabled»), its chats «without files»');
+    $db->createCommand()->update('{{%cms_site}}', ['is_active' => 1], ['id' => $otherSite])->execute();
+    $answers['~^POST /trash/' . $offTrash . '/restore$~'] = [200, ['state' => 'restored', 'project' => $otherSite, 'trash' => $offTrash, 'chats' => [$onlyAttachments]]];
+    $backSummary = skeeks\cms\ai\service\StorageSync::run();
+    $check($backSummary['restored'] === 1 && (new Query())->from(Workspace::TABLE)->where(['site_id' => $otherSite])->select('state')->scalar() === 'active'
+        && (new Query())->from(ChatApi::CHAT)->where(['id' => $onlyAttachments])->select('workspace_state')->scalar() === 'active', 'the site active again within the term: the files come back from the trash, the chats have their files');
+
+    echo "OK: $checks checks — attachments in the executor's store, answer files and the agent's proposal, the draft state, the project pointer, uploads, deletes, transfer with a divergence and decisions per file, paths, a chat without a draft, an unreachable executor; storage: 507 in the window and on a message, usage, screenshot expiry, the daily reconciliation; life cycle: the project's trash (name typed, busy refused, chats without files, restore and its refusal, purged by the term), deleted chats at the executor, orphan drafts, attachments-only projects, deleted and disabled sites.\n";
 } catch (Throwable $error) {
     echo get_class($error) . ': ' . $error->getMessage() . ' at ' . basename($error->getFile()) . ':' . $error->getLine() . "\n";
     $exit = 1;

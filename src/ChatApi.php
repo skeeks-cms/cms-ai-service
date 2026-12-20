@@ -98,8 +98,7 @@ final class ChatApi
             'files' => array_map(static fn(array $f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'size' => (int)$f['size'], 'message_id' => (int)$f['message_id'],
                 'kind' => $f['kind'] ?: 'file', 'inline' => Workspace::inline($f['mime'] ?: Workspace::mime($f['name']))] + (self::expired($f) ? ['expired' => true] : []),
                 (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
-                    ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime', 'a.store_key', 'a.expires_at',
-                        'stored' => new \yii\db\Expression('a.content IS NOT NULL')])->orderBy('a.id')->all()),
+                    ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime', 'a.store_key', 'a.expires_at'])->orderBy('a.id')->all()),
             'pending' => self::publicPending(json_decode($chat['pending'] ?? 'null', true)),
             'proposal' => Workspace::publicProposal($chat),
             'run' => $run ? self::runSummary($run) : null,
@@ -165,6 +164,7 @@ final class ChatApi
                     return [(int)$prior, false];
                 }
                 $chat = self::find($chatId);
+                self::ensureFiles($chat);
                 self::ensureEngine($chat, $scope['owner_id']);
                 self::reconcile($chatId);
                 if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
@@ -206,7 +206,7 @@ final class ChatApi
             $messageId = (int)$db->lastInsertID;
             foreach ($files as $file) {
                 $db->createCommand()->insert(self::ATTACHMENT, [
-                    'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'content' => null, 'kind' => 'file',
+                    'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'kind' => 'file',
                     'sha256' => $file['sha256'], 'store_key' => $file['key'], 'mime' => Workspace::mime($file['name']),
                 ])->execute();
             }
@@ -247,6 +247,7 @@ final class ChatApi
                 return [(int)$prior, false];
             }
             $chat = self::find($chatId);
+            self::ensureFiles($chat);
             self::ensureEngine($chat, (int)$chat['owner_id']);
             $pending = json_decode($chat['pending'] ?? 'null', true);
             if (!$pending || ($pending['id'] ?? null) !== $pendingId) {
@@ -420,54 +421,81 @@ final class ChatApi
     /**
      * Permanent removal (owner decision 24.11.2026): messages, attachments, runs, events
      * and engine bindings go with the chat through foreign keys. A working run is stopped first.
+     *
+     * Working folders (step З1в-7): the chat's draft, its engine folder and its archive leave the executor after the
+     * records (kept there deletedChatDays, then removed by the executor); an unreachable executor does not keep the chat
+     * — the daily reconciliation removes such drafts. Attachments go by the store's cleanup: their keys are no longer
+     * listed once the rows are gone.
      */
     public static function delete(int $chatId): void
     {
-        Yii::$app->db->transaction(function () use ($chatId) {
-            self::find($chatId);
+        $chat = Yii::$app->db->transaction(function () use ($chatId) {
+            $chat = self::find($chatId);
             self::lock($chatId);
             self::reconcile($chatId);
             if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                 throw new ConflictHttpException('В чате выполняется поручение. Остановите его и удалите чат.');
             }
-            foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chatId])->andWhere(['not', ['credential' => null]])
-                ->select('credential')->column() as $cipher) {
-                $token = RunCredentials::decrypt($cipher);
-                if ($token !== null) {
-                    RunCredentials::revoke($token);
-                }
-            }
-            Yii::$app->db->createCommand()->delete(self::CHAT, ['id' => $chatId])->execute();
+            $chat['delivered'] = (new Query())->from(self::RUN)->where(['chat_id' => $chatId])->andWhere(['>', 'deliveries', 0])->exists();
+            self::remove($chatId);
+            return $chat;
         });
+        if ($chat['delivered']) {
+            Workspace::forgetChat((int)$chat['site_id'], (int)$chat['id']);
+        }
     }
 
-    /**
-     * An attachment of the employee's own chat: ['name', 'mime', 'inline', 'content']. A new one is read from the
-     * executor's store; one saved before attachments left the database still has its content here (until З1в-7).
-     */
+    /** The records of a chat go (no rights check: the caller checked them, or it is the reconciliation of a deleted site). */
+    public static function remove(int $chatId): void
+    {
+        foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chatId])->andWhere(['not', ['credential' => null]])
+            ->select('credential')->column() as $cipher) {
+            $token = RunCredentials::decrypt($cipher);
+            if ($token !== null) {
+                RunCredentials::revoke($token);
+            }
+        }
+        Yii::$app->db->createCommand()->delete(self::CHAT, ['id' => $chatId])->execute();
+    }
+
+    /** A chat «without files» (its draft went with a trashed project) keeps its history but takes no new runs. */
+    private static function ensureFiles(array $chat): void
+    {
+        if (($chat['workspace_state'] ?? null) === 'removed') {
+            throw new ConflictHttpException(Workspace::removedText($chat));
+        }
+    }
+
     /**
      * A file removed by its retention term (a screenshot after screenshotDays): the daily reconciliation dropped its
      * key (StorageSync), the executor's store cleanup then removed the bytes; the row stays for the chat's history.
      */
     public static function expired(array $f): bool
     {
-        $content = array_key_exists('stored', $f) ? (bool)$f['stored'] : ($f['content'] ?? null) !== null;
-        return ($f['store_key'] ?? null) === null && !$content && !empty($f['expires_at']) && (int)$f['expires_at'] <= time();
+        return ($f['store_key'] ?? null) === null && !empty($f['expires_at']) && (int)$f['expires_at'] <= time();
     }
 
+    /** An attachment of the employee's own chat from the executor's store: ['name', 'mime', 'inline', 'content']. */
     public static function file(int $chatId, int $fileId): array
     {
         $chat = self::find($chatId);
         $file = (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
-            ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.content', 'a.store_key', 'a.mime', 'a.kind', 'a.expires_at'])->one();
+            ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.store_key', 'a.mime', 'a.kind', 'a.expires_at'])->one();
         if (!$file) {
             throw new NotFoundHttpException();
         }
         if (self::expired($file)) {
             throw new \yii\web\HttpException(410, ($file['kind'] === 'screenshot' ? 'Снимок' : 'Файл') . ' удалён по сроку хранения.');
         }
-        $content = $file['store_key'] !== null ? Workspace::stored((int)$chat['site_id'], (string)$file['store_key'])
-            : (is_resource($file['content']) ? stream_get_contents($file['content']) : (string)$file['content']);
+        if ($file['store_key'] === null) {
+            throw new NotFoundHttpException('Файл недоступен.');
+        }
+        try {
+            $content = Workspace::stored((int)$chat['site_id'], (string)$file['store_key']);
+        } catch (NotFoundHttpException $e) {
+            // The chat's project is in the trash (or removed by its term): its attachments went with it.
+            throw ($chat['workspace_state'] ?? null) === 'removed' ? new \yii\web\HttpException(410, 'Файл удалён вместе с файлами проекта.') : $e;
+        }
         $mime = $file['mime'] ?: Workspace::mime((string)$file['name']);
         return ['name' => $file['name'], 'mime' => $mime, 'inline' => Workspace::inline($mime), 'content' => $content];
     }
@@ -586,20 +614,15 @@ final class ChatApi
 
     /**
      * Final state of a run with its answer in the chat; the caller holds the chat lock.
-     * $screenshots — bytes of an executor without a store (kept in the database until З1в-7); $attachments — files and
-     * screenshots in the executor's store (RunBridge checked their keys); $proposal — the agent's proposal to transfer.
+     * $attachments — files and screenshots in the executor's store (RunBridge checked their keys); $proposal — the
+     * agent's proposal to transfer. Bytes are never kept in the database (step З1в-7).
      */
-    public static function finish(array $run, string $status, string $text, ?array $pending, array $screenshots = [], array $attachments = [], ?array $proposal = null): int
+    public static function finish(array $run, string $status, string $text, ?array $pending, array $attachments = [], ?array $proposal = null): int
     {
         $messageId = self::assistant((int)$run['chat_id'], $text, $pending);
-        foreach ($screenshots as $file) {
-            Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
-                'message_id' => $messageId, 'name' => $file['name'], 'size' => strlen($file['bytes']), 'content' => $file['bytes'], 'kind' => 'screenshot', 'mime' => 'image/jpeg',
-            ])->execute();
-        }
         foreach ($attachments as $file) {
             Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
-                'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'content' => null, 'kind' => $file['kind'],
+                'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'kind' => $file['kind'],
                 'sha256' => $file['sha256'], 'store_key' => $file['key'], 'mime' => Workspace::mime($file['name']), 'expires_at' => $file['expires'] ?? null,
             ])->execute();
         }

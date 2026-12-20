@@ -27,11 +27,17 @@ use yii\web\ServerErrorHttpException;
  * right to view the site's sections (`cms/admin-tree/index` on the root section); writing them (upload, delete,
  * transfer from a draft) — also `cms/admin-tree/update`. A draft and the chat's attachments belong to the chat's owner:
  * another employee's chat is not found (404). The project of the pilot is the current site.
+ *
+ * Life cycle (step З1в-7). Deleting the project's files and bringing them back from the trash is the administrator's
+ * right (`PERMISSION_ROLE_ADMIN_ACCESS`); the executor keeps a trashed project for its term (30 days) and removes it
+ * by itself — the service never removes files for good. Chats whose drafts went with a trashed project stay as the
+ * history of work, «without files» (workspace_state = removed): no new runs, the window says the files are gone.
  */
 final class Workspace
 {
     public const FILE = '{{%cms_ai_workspace_file}}';
     public const TABLE = '{{%cms_ai_workspace}}';
+    public const TRASH = '{{%cms_ai_workspace_trash}}';
     /** An attachment of a message: 25 MB a file, 4 files a message (technical project, 3.4). */
     public const MAX_ATTACHMENT = 26214400;
     public const MAX_FILES = 4;
@@ -130,6 +136,8 @@ final class Workspace
             case 403: throw new ForbiddenHttpException($text ?: 'Этот путь не открывается.');
             case 404: throw new NotFoundHttpException($text ?: 'Не найдено.');
             case 409: throw new ConflictHttpException($text ?: 'Файлы сейчас меняются, повторите.');
+            // The chat's files went with a trashed project (step З1в-7).
+            case 410: throw new HttpException(410, $text ?: 'Файлы этого чата удалены вместе с проектом.');
             case 413: throw new HttpException(413, $text ?: 'Файл слишком большой.');
             // A full quota: the executor says what is full and what to do (step З1в-6).
             case 507: throw new HttpException(507, $text ?: 'В проекте закончилось место.');
@@ -159,6 +167,9 @@ final class Workspace
     {
         if ($chatId) {
             $chat = self::chat($chatId);
+            if (($chat['workspace_state'] ?? null) === 'removed') {
+                return ['scope' => 'draft', 'draft' => false, 'files' => []] + self::chatState($chat);
+            }
             if (!self::delivered((int)$chat['id'])) {
                 return ['scope' => 'draft', 'draft' => false, 'files' => []];
             }
@@ -173,11 +184,11 @@ final class Workspace
         $site = self::project();
         [$status, $data] = ExecutorClient::json('GET', self::base($site, null) . '/index');
         if ($status === 0 || ($status === 503 && ($data['reason'] ?? '') !== 'no-workspaces')) {
-            return ['scope' => 'project', 'offline' => true, 'files' => self::pointer($site), 'canWrite' => self::can(true)];
+            return ['scope' => 'project', 'offline' => true, 'files' => self::pointer($site), 'canWrite' => self::can(true), 'canAdmin' => self::canAdmin()];
         }
         $data = self::answer($status, $data, 'Чтение проекта');
         self::reconcile($site, is_array($data['files'] ?? null) ? $data['files'] : [], $data['main'] ?? null);
-        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($site), 'canWrite' => self::can(true), 'usage' => self::usage($site)];
+        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($site), 'canWrite' => self::can(true), 'canAdmin' => self::canAdmin(), 'usage' => self::usage($site)];
     }
 
     /**
@@ -278,8 +289,8 @@ final class Workspace
     public static function diff(int $chatId, ?string $path): array
     {
         $chat = self::chat($chatId);
-        if (!self::delivered((int)$chat['id'])) {
-            return ['draft' => false, 'files' => [], 'diverged' => [], 'projectChanged' => []];
+        if (!self::delivered((int)$chat['id']) || ($chat['workspace_state'] ?? null) === 'removed') {
+            return ['draft' => false, 'files' => [], 'diverged' => [], 'projectChanged' => []] + self::chatState($chat);
         }
         $query = $path !== null && $path !== '' ? '?path=' . rawurlencode(self::path($path)) : '';
         [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['site_id'], (int)$chat['id']) . '/diff' . $query);
@@ -635,8 +646,219 @@ final class Workspace
     /** The draft's state for the chat window. */
     public static function chatState(array $chat): array
     {
+        $removed = ($chat['workspace_state'] ?? null) === 'removed' && !empty($chat['id']) ? self::removedInfo($chat) : null;
         return ['workspace' => ['changed' => $chat['workspace_changed'] === null ? null : (int)$chat['workspace_changed'],
-            'state' => $chat['workspace_state'] ?? null, 'canTransfer' => self::can(true), 'canRead' => self::can()]];
+            'state' => $chat['workspace_state'] ?? null, 'canTransfer' => self::can(true), 'canRead' => self::can(), 'canAdmin' => self::canAdmin()]
+            + ($removed ? ['removed' => $removed] : [])];
+    }
+
+    // ---------- life cycle: deleted chats, the project trash (step З1в-7) ----------
+
+    /** The administrator of the site may delete the project's files into the trash and bring them back. */
+    public static function canAdmin(): bool
+    {
+        return AiAccess::allowed() && Yii::$app->user->can(CmsManager::PERMISSION_ROLE_ADMIN_ACCESS);
+    }
+
+    private static function admin(): int
+    {
+        AiAccess::ensure();
+        if (!self::canAdmin()) {
+            throw new ForbiddenHttpException('Удалять файлы проекта и возвращать их из корзины может только администратор.');
+        }
+        return (int)Yii::$app->skeeks->site->id;
+    }
+
+    /** The project's name as the employee sees it (the site's name): typed to confirm the deletion. */
+    public static function projectName(int $site): string
+    {
+        return (string)((new Query())->from('{{%cms_site}}')->where(['id' => $site])->select('name')->scalar() ?: 'Проект ' . $site);
+    }
+
+    /**
+     * «Удалить файлы проекта»: the project goes to the executor's trash for its term. $confirm — the project's name typed
+     * by the administrator. Refused while a run of the project's chats is going.
+     */
+    public static function trashProject(string $confirm): array
+    {
+        $site = self::admin();
+        $name = self::projectName($site);
+        if (mb_strtolower(trim($confirm)) !== mb_strtolower(trim($name))) {
+            throw new BadRequestHttpException('Для подтверждения введите название проекта: «' . $name . '».');
+        }
+        foreach ((new Query())->from(ChatApi::CHAT)->where(['site_id' => $site])->select('id')->column() as $chatId) {
+            ChatApi::reconcile((int)$chatId);
+        }
+        if ((new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')
+            ->where(['c.site_id' => $site, 'r.status' => ChatApi::ACTIVE])->exists()) {
+            throw new ConflictHttpException('В проекте выполняются поручения. Дождитесь их окончания или остановите их, потом удалите файлы проекта.');
+        }
+        $result = self::moveToTrash($site, 'deleted', self::user());
+        if ($result['state'] !== 'trashed') {
+            throw new ConflictHttpException('У проекта пока нет файлов — удалять нечего.');
+        }
+        return $result;
+    }
+
+    /**
+     * The executor moves the project to its trash; the records follow: the trash entry, its chats «without files», the
+     * pointer emptied. Used by the window (reason «deleted») and the daily reconciliation (the site deleted or disabled).
+     */
+    public static function moveToTrash(int $site, string $reason, ?int $user): array
+    {
+        [$status, $data] = ExecutorClient::json('POST', self::base($site, null) . '/trash', ['reason' => $reason, 'user' => $user]);
+        $data = self::answer($status, $data, 'Удаление файлов проекта');
+        $trash = is_array($data['trash'] ?? null) ? $data['trash'] : null;
+        if (($data['state'] ?? '') !== 'trashed' || !$trash || !preg_match('/^' . $site . '-[0-9]{13}$/D', (string)($trash['id'] ?? ''))) {
+            self::markState($site, $reason);
+            return ['state' => 'nothing'];
+        }
+        $known = array_map('intval', (new Query())->from(ChatApi::CHAT)->where(['site_id' => $site, 'id' => array_map('intval', (array)($trash['chats'] ?? []))])->select('id')->column());
+        $db = Yii::$app->db;
+        $outer = $db->getTransaction() === null ? $db->beginTransaction() : null;
+        try {
+            self::lockRow($site);
+            $db->createCommand()->insert(self::TRASH, ['site_id' => $site, 'trash_id' => (string)$trash['id'], 'reason' => $reason, 'state' => 'trashed',
+                'chats' => json_encode($known), 'bytes' => max(0, (int)($trash['bytes'] ?? 0)), 'trashed_by' => $user,
+                'trashed_at' => (int)floor(((int)$trash['trashedAt']) / 1000), 'purge_at' => (int)floor(((int)$trash['purgeAt']) / 1000), 'updated_at' => time()])->execute();
+            $id = (int)$db->lastInsertID;
+            if ($known) {
+                $db->createCommand()->update(ChatApi::CHAT, ['workspace_state' => 'removed', 'workspace_changed' => null, 'transfer_proposal' => null], ['id' => $known])->execute();
+            }
+            $db->createCommand()->delete(self::FILE, ['site_id' => $site])->execute();
+            $db->createCommand()->update(self::TABLE, ['main' => null, 'files' => 0, 'size_bytes' => 0, 'used_bytes' => null, 'indexed_at' => null, 'updated_at' => time()],
+                ['site_id' => $site])->execute();
+            self::markState($site, $reason);
+            $outer?->commit();
+        } catch (\Throwable $e) {
+            $outer?->rollBack();
+            throw $e;
+        }
+        return ['state' => 'trashed', 'trash' => self::publicTrash((new Query())->from(self::TRASH)->where(['id' => $id])->one())];
+    }
+
+    /** The project's row: «active», or why its files are in the trash without an administrator (site_deleted / site_disabled). */
+    public static function markState(int $site, string $reason): void
+    {
+        $state = in_array($reason, ['site_deleted', 'site_disabled'], true) ? $reason : 'active';
+        Yii::$app->db->createCommand()->upsert(self::TABLE, ['site_id' => $site, 'state' => $state, 'state_at' => time(), 'created_at' => time(), 'updated_at' => time()],
+            ['state' => $state, 'state_at' => time(), 'updated_at' => time()])->execute();
+    }
+
+    /** The trash of the current project for the window (the administrator): what can be brought back and until when. */
+    public static function trashList(): array
+    {
+        $site = self::admin();
+        self::syncTrash($site);
+        $rows = (new Query())->from(['t' => self::TRASH])->leftJoin(['u' => '{{%cms_user}}'], 'u.id = t.trashed_by')
+            ->where(['t.site_id' => $site, 't.state' => 'trashed'])->orderBy(['t.trashed_at' => SORT_DESC])
+            ->select(['t.*', 'user' => "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)"])->all();
+        return ['items' => array_map([self::class, 'publicTrash'], $rows), 'name' => self::projectName($site)];
+    }
+
+    /**
+     * The executor's trash list against the records: an entry the executor no longer has was removed by its term
+     * (purged). Returns false when the executor did not answer (nothing is changed then).
+     */
+    public static function syncTrash(?int $site = null): bool
+    {
+        [$status, $data] = ExecutorClient::json('GET', '/trash' . ($site ? '?project=' . $site : ''));
+        if ($status !== 200 || !is_array($data['items'] ?? null)) {
+            return false;
+        }
+        $live = [];
+        foreach ($data['items'] as $item) {
+            if (is_array($item) && is_string($item['id'] ?? null)) {
+                $live[$item['id']] = $item;
+            }
+        }
+        $rows = (new Query())->from(self::TRASH)->where(['state' => 'trashed'])->andFilterWhere(['site_id' => $site])->all();
+        foreach ($rows as $row) {
+            if (!isset($live[$row['trash_id']])) {
+                Yii::$app->db->createCommand()->update(self::TRASH, ['state' => 'purged', 'updated_at' => time()], ['id' => $row['id'], 'state' => 'trashed'])->execute();
+            } elseif ((int)($live[$row['trash_id']]['bytes'] ?? 0) !== (int)$row['bytes']) {
+                Yii::$app->db->createCommand()->update(self::TRASH, ['bytes' => (int)$live[$row['trash_id']]['bytes']], ['id' => $row['id']])->execute();
+            }
+        }
+        return true;
+    }
+
+    /** «Вернуть» from the trash (the administrator); the executor refuses while the project has new files. */
+    public static function restoreProject(int $id): array
+    {
+        $site = self::admin();
+        $row = (new Query())->from(self::TRASH)->where(['id' => $id, 'site_id' => $site, 'state' => 'trashed'])->one();
+        if (!$row) {
+            throw new NotFoundHttpException('В корзине нет такой записи.');
+        }
+        return self::restoreEntry($row, self::user());
+    }
+
+    /** Brings a trash entry back: the executor's folders, then the records (chats with files again, the pointer rebuilt). */
+    public static function restoreEntry(array $row, ?int $user): array
+    {
+        $site = (int)$row['site_id'];
+        [$status, $data] = ExecutorClient::json('POST', '/trash/' . $row['trash_id'] . '/restore');
+        if ($status === 404) {
+            Yii::$app->db->createCommand()->update(self::TRASH, ['state' => 'purged', 'updated_at' => time()], ['id' => $row['id']])->execute();
+            throw new NotFoundHttpException('Срок хранения в корзине истёк — файлы удалены окончательно.');
+        }
+        self::answer($status, $data, 'Возврат из корзины');
+        $chats = array_map('intval', (array)json_decode((string)$row['chats'], true));
+        $db = Yii::$app->db;
+        $outer = $db->getTransaction() === null ? $db->beginTransaction() : null;
+        try {
+            self::lockRow($site);
+            $db->createCommand()->update(self::TRASH, ['state' => 'restored', 'restored_by' => $user, 'updated_at' => time()], ['id' => $row['id']])->execute();
+            if ($chats) {
+                $db->createCommand()->update(ChatApi::CHAT, ['workspace_state' => 'active'], ['id' => $chats, 'site_id' => $site, 'workspace_state' => 'removed'])->execute();
+            }
+            // The pointer is rebuilt from the executor's list at the next listing or reconciliation.
+            $db->createCommand()->update(self::TABLE, ['main' => null, 'indexed_at' => null, 'updated_at' => time()], ['site_id' => $site])->execute();
+            self::markState($site, 'active');
+            $outer?->commit();
+        } catch (\Throwable $e) {
+            $outer?->rollBack();
+            throw $e;
+        }
+        return ['state' => 'restored', 'chats' => count($chats)];
+    }
+
+    /** The chat is deleted in the CRM: its draft and archive leave the executor (kept there a few days, then removed). */
+    public static function forgetChat(int $site, int $chatId): bool
+    {
+        [$status, $data] = ExecutorClient::json('DELETE', self::base($site, $chatId));
+        if ($status !== 200) {
+            Yii::warning("Draft of the deleted chat $chatId was not removed at the executor ($status): " . mb_substr((string)($data['error'] ?? ''), 0, 200), __METHOD__);
+        }
+        return $status === 200;
+    }
+
+    /** Why a chat has no files: the trash entry its draft went with, and until when it can come back. */
+    public static function removedInfo(array $chat): array
+    {
+        $rows = (new Query())->from(self::TRASH)->where(['site_id' => $chat['site_id']])->orderBy(['id' => SORT_DESC])->all();
+        foreach ($rows as $row) {
+            if (in_array((int)$chat['id'], array_map('intval', (array)json_decode((string)$row['chats'], true)), true)) {
+                return ['at' => (int)$row['trashed_at'], 'until' => $row['state'] === 'trashed' ? (int)$row['purge_at'] : null, 'reason' => $row['reason']];
+            }
+        }
+        return ['at' => null, 'until' => null, 'reason' => 'deleted'];
+    }
+
+    /** The text for a chat «without files» (new runs refused). */
+    public static function removedText(array $chat): string
+    {
+        $info = self::removedInfo($chat);
+        return 'Файлы этого чата удалены вместе с файлами проекта' . ($info['at'] ? ' ' . date('d.m.Y', $info['at']) : '') . '. Переписка сохранена как история работ, '
+            . 'новые поручения в этом чате не выполняются — начните новый чат.'
+            . ($info['until'] ? ' Администратор может вернуть файлы из корзины до ' . date('d.m.Y', $info['until']) . '.' : '');
+    }
+
+    private static function publicTrash(array $row): array
+    {
+        return ['id' => (int)$row['id'], 'reason' => (string)$row['reason'], 'at' => (int)$row['trashed_at'], 'until' => (int)$row['purge_at'],
+            'chats' => count((array)json_decode((string)$row['chats'], true)), 'bytes' => (int)$row['bytes'], 'user' => $row['user'] ?? null];
     }
 
     /** The agent's proposal for the window: files and the note, without internal fields. */

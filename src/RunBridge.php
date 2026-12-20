@@ -255,22 +255,19 @@ final class RunBridge
                 $state['outcome'] = $data['outcome'] ?? null;
                 break;
             case 'agentFinish':
-                $screenshots = [];
+                // Screenshots as bytes come only from an executor without a store: they are not kept (no bytes in the
+                // database since step З1в-7) — the answer says so.
                 $files = $data['screenshots'] ?? [];
                 if (!is_array($files) || count($files) > 4) {
                     throw new BadRequestHttpException();
                 }
-                foreach ($files as $file) {
-                    $bytes = base64_decode((string)($file['base64'] ?? ''), true);
-                    if (!$bytes || strlen($bytes) > 1000000 || substr($bytes, 0, 3) !== "\xff\xd8\xff"
-                        || !preg_match('/^preview-[0-9]+-(phone|desktop)\.jpg$/D', (string)($file['name'] ?? ''))) {
-                        throw new BadRequestHttpException();
-                    }
-                    $screenshots[] = ['name' => $file['name'], 'bytes' => $bytes];
-                }
+                $lost = count($files);
                 $pending = isset($data['pending']) && is_array($data['pending']) ? $data['pending'] : null;
                 $status = !empty($data['canceled']) ? 'canceled' : (!empty($data['failed']) || !empty($data['expired']) ? 'failed' : 'succeeded');
                 $text = mb_substr((string)($data['text'] ?? ''), 0, 6000) ?: 'Готово.';
+                if ($lost) {
+                    $text .= "\n\nСнимки экрана не сохранены: на исполнителе не настроено хранилище файлов.";
+                }
                 $record = $data['record'] ?? null;
                 if (is_array($record) && ($link = ChatApi::recordLink((string)($record['tool'] ?? ''), (int)($record['id'] ?? 0)))
                     && !str_contains($text, $link['url'])) {
@@ -279,7 +276,7 @@ final class RunBridge
                 $attachments = self::answerFiles($chat, $data['attachments'] ?? null);
                 $proposal = self::proposal($data['transferProposal'] ?? null);
                 self::saveUsage($run, $data['usage'] ?? null);
-                ChatApi::finish($run, $status, $text, $pending, $screenshots, $attachments, $status === 'succeeded' ? $proposal : null);
+                ChatApi::finish($run, $status, $text, $pending, $attachments, $status === 'succeeded' ? $proposal : null);
                 // A message sent during the run that the executor never read starts the next run.
                 if ($status === 'succeeded' && !$pending) {
                     ChatApi::followUp(ChatApi::findRun((int)$run['id']));

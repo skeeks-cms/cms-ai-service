@@ -151,7 +151,10 @@ try {
     $chatA = $chat($owner, 'codex');
     $db->createCommand()->insert('{{%cms_ai_chat_message}}', ['chat_id' => $chatA, 'role' => 'user', 'text' => 'Проверка прав', 'created_at' => $now])->execute();
     $messageA = (int)$db->lastInsertID;
-    $db->createCommand()->insert('{{%cms_ai_attachment}}', ['message_id' => $messageA, 'name' => 'access.txt', 'size' => 6, 'content' => 'secret'])->execute();
+    // Attachment bytes live in the executor's store (step З1в-7: no content column); the stand's executor keeps them.
+    $secret = \skeeks\cms\ai\service\Workspace::store($site, 'secret');
+    $db->createCommand()->insert('{{%cms_ai_attachment}}', ['message_id' => $messageA, 'name' => 'access.txt', 'size' => 6, 'kind' => 'file',
+        'store_key' => $secret['key'], 'sha256' => $secret['sha256'], 'mime' => 'text/plain'])->execute();
     $fileA = (int)$db->lastInsertID;
     $db->createCommand()->insert('{{%cms_ai_run}}', [
         'chat_id' => $chatA, 'message_id' => $messageA, 'request_key' => hash('sha256', 'access|' . $now), 'engine' => 'codex',
@@ -275,6 +278,10 @@ try {
     expect('grantee dismiss proposal of other chat', $files('dismiss', ['chat' => $chatA]), 404);
     expect('grantee delete in other draft', $files('delete', ['chat' => $chatA, 'path' => 'a.txt']), 404);
     expect('grantee save other attachment', $files('save', ['chat' => $chatA, 'id' => $fileA, 'path' => 'a.txt']), 404);
+    // The project's trash (step З1в-7): the administrator's right, checked by the service.
+    expect('grantee (not an administrator): the trash list', http('GET', '/ai-panel/files?op=trash', $jar)[0], 403);
+    expect('grantee (not an administrator): delete the project\'s files', $files('removeProject', ['confirm' => 'x']), 403);
+    expect('grantee (not an administrator): restore from the trash', $files('restore', ['id' => 1]), 403);
     expect('grantee save other attachment through own chat', $files('save', ['chat' => $chatB, 'id' => $fileA, 'path' => 'a.txt']), 404);
     [$status, $body] = http('GET', '/ai-panel/files?op=list', $jar);
     $readable = $status === 200;
@@ -289,8 +296,11 @@ try {
     $ownerJar = login($owner);
     [$status, $body] = http('GET', "/ai-panel/files?op=list&chat=$chatA", $ownerJar);
     expect('owner own draft before any run (control): no draft, executor not asked', [$status, json_decode($body, true)['draft'] ?? null], [[200, false]]);
-    expect('owner own older attachment (control)', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $ownerJar), [[200, 'secret']]);
+    expect('owner own attachment (control)', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $ownerJar), [[200, 'secret']]);
     expect('owner project list (control)', http('GET', '/ai-panel/files?op=list', $ownerJar)[0], 200);
+    expect('owner (administrator) trash list (control)', http('GET', '/ai-panel/files?op=trash', $ownerJar)[0], 200);
+    $ownerPost = static fn(string $op, array $body) => http('POST', '/ai-panel/files?op=' . $op, $ownerJar, ['Content-Type: application/json', 'X-CSRF-Token: ' . csrf($ownerJar)], json_encode($body))[0];
+    expect('owner: deleting the project\'s files needs the project\'s name typed (control, nothing deleted)', $ownerPost('removeProject', ['confirm' => 'не то название']), 400);
 
     expect('owner chat untouched', (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => $chatA])->select('title')->scalar(), 'Проверка прав SkeekS AI ' . $now);
     expect('no run was created', (int)(new yii\db\Query())->from('{{%cms_ai_run}}')->where(['chat_id' => $created['chats']])->count(), 1);

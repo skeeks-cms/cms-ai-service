@@ -84,6 +84,14 @@ try {
         $test->createCommand("CREATE TABLE `{$test->tablePrefix}cms_project` LIKE `$standName`.`{$stand->tablePrefix}cms_project`")->execute();
         $createdProject = true;
     }
+    // The sites the legacy drop checks files against (step З1в-7): one site; the stand's pilot folders imported by
+    // m261124_180000 belong to a site absent here and are not «to move».
+    $createdSite = false;
+    if (!$test->getTableSchema('{{%cms_site}}', true)) {
+        $test->createCommand("CREATE TABLE `{$test->tablePrefix}cms_site` LIKE `$standName`.`{$stand->tablePrefix}cms_site`")->execute();
+        $test->createCommand()->insert('{{%cms_site}}', ['id' => 1, 'name' => 'Проверка'])->execute();
+        $createdSite = true;
+    }
 
     // Clean database: all up.
     if ($migrate('up') !== 0) {
@@ -115,6 +123,37 @@ try {
     if ($migrate('up') !== 0 || (int)(new yii\db\Query())->from($history)->count('*', $test) !== $rows) {
         $fail('Repeated up was not empty.');
     }
+    // The removal of the old files in the database (step З1в-7) refuses while anything is not moved to the executor.
+    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
+        || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') === null) {
+        $fail("down of the legacy drop did not bring the structure back:\n" . $GLOBALS['migrateOutput']);
+    }
+    $checks++;
+    $test->createCommand()->insert('{{%cms_ai_chat}}', ['owner_id' => 1, 'site_id' => 1, 'title' => 'Проверка', 'updated_at' => time()])->execute();
+    $testChat = (int)$test->lastInsertID;
+    $test->createCommand()->insert('{{%cms_ai_chat_message}}', ['chat_id' => $testChat, 'role' => 'user', 'text' => 'x', 'created_at' => time()])->execute();
+    $test->createCommand()->insert('{{%cms_ai_attachment}}', ['message_id' => (int)$test->lastInsertID, 'name' => 'old.txt', 'size' => 3, 'content' => 'old'])->execute();
+    $testAttachment = (int)$test->lastInsertID;
+    $checks++;
+    if ($migrate('up') === 0 || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') === null) {
+        $fail('The legacy drop was applied with an attachment not moved to the store.');
+    }
+    $test->createCommand()->update('{{%cms_ai_attachment}}', ['store_key' => '1/' . hash('sha256', 'old'), 'sha256' => hash('sha256', 'old')], ['id' => $testAttachment])->execute();
+    $test->createCommand()->insert('{{%cms_ai_project_blob}}', ['revision' => hash('sha256', 'f'), 'size' => 1, 'content' => 'f', 'created_at' => time()])->execute();
+    $test->createCommand()->insert('{{%cms_ai_project_file}}', ['site_id' => 1, 'path' => 'a.txt', 'revision' => hash('sha256', 'f'), 'size' => 1, 'updated_at' => time()])->execute();
+    $checks++;
+    if ($migrate('up') === 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null) {
+        $fail('The legacy drop was applied with a project file not moved to the executor.');
+    }
+    $test->createCommand()->insert('{{%cms_ai_project_file_log}}', ['site_id' => 1, 'path' => 'a.txt', 'action' => 'moved', 'revision' => hash('sha256', 'f'), 'created_at' => time()])->execute();
+    $checks++;
+    if ($migrate('up') !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) !== null || $test->getTableSchema('{{%cms_ai_project_blob}}', true) !== null
+        || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') !== null || $test->getTableSchema('{{%cms_ai_project_file_log}}', true) === null) {
+        $fail("The legacy drop did not remove the moved data:\n" . $GLOBALS['migrateOutput']);
+    }
+    $test->createCommand()->delete('{{%cms_ai_chat}}', ['id' => $testChat])->execute();
+    $test->createCommand()->delete('{{%cms_ai_project_file_log}}')->execute();
+
     // All down, then up again.
     if ($migrate('down', ['all']) !== 0) {
         $fail("down failed:\n" . $GLOBALS['migrateOutput']);
@@ -137,7 +176,7 @@ try {
         $fail('Pending on the stand: ' . implode(', ', $pending));
     }
     echo "OK: $checks checks — $count migrations up on a clean database, schema of " . count($cleanTables)
-        . " tables equal to the stand, repeated up empty, all down, up again; none pending on the stand.\n";
+        . " tables equal to the stand, repeated up empty, the legacy drop refuses until attachments and files are moved, all down, up again; none pending on the stand.\n";
 } catch (Throwable $error) {
     fwrite(STDERR, get_class($error) . ': ' . $error->getMessage() . "\n");
     $exit = 1;
@@ -145,6 +184,9 @@ try {
     $cleanup();
     if ($createdProject) {
         $test->createCommand()->dropTable('{{%cms_project}}')->execute();
+    }
+    if (!empty($createdSite)) {
+        $test->createCommand()->dropTable('{{%cms_site}}')->execute();
     }
 }
 exit($exit);
