@@ -78,6 +78,7 @@ final class ChatApi
             return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
                 'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
                 'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
+                'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
                 'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
                 + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
         }
@@ -115,6 +116,7 @@ final class ChatApi
             'engineEfforts' => self::engineEfforts($engines),
             'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
             'setupNotice' => self::setupNotice(),
+            'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
@@ -167,6 +169,12 @@ final class ChatApi
             throw new BadRequestHttpException('Введите поручение до 1800 символов.');
         }
         $requestKey = hash('sha256', 'message|' . $clientKey);
+        // Usage limits (UsageLimits) before the bytes go anywhere; a repeat of an accepted message is never refused.
+        $repeat = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
+            ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])->exists();
+        if (!$repeat) {
+            UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
+        }
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
         $stored = [];
         foreach ($files as $file) {
@@ -193,6 +201,7 @@ final class ChatApi
                 if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                     throw new ConflictHttpException('В этом чате уже выполняется поручение.');
                 }
+                UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             } else {
                 // A repeated first message (the client lost the answer and has no chat ID yet)
                 // returns the run of the chat it created instead of a second chat.
@@ -206,6 +215,7 @@ final class ChatApi
                 if (!in_array($engine, self::engines($scope['owner_id']), true)) {
                     throw new ForbiddenHttpException('Движок недоступен для этой учётной записи.');
                 }
+                UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 $company = (int)($data['company'] ?? 0) ?: null;
                 $db->createCommand()->insert(self::CHAT, $scope + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(), 'company_id' => $company,
@@ -421,7 +431,23 @@ final class ChatApi
             $row['title'] = $row['model'] !== '' ? ModelCatalog::title($row['model']) : 'Модель не указана';
         }
         unset($row);
+        // Limits of the employee and of the project with their use (UsageLimits); an administrator also sees every
+        // employee's use against the employee limits.
+        $result['limits'] = UsageLimits::state($scope['site_id'], $scope['owner_id']);
         if (Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
+            $userLimits = UsageLimits::config()['user'] ?? [];
+            if ($userLimits) {
+                $names = (new Query())->from('{{%cms_user}}')->select(["COALESCE(NULLIF(TRIM(CONCAT_WS(' ', last_name, first_name)), ''), username)", 'id'])
+                    ->indexBy('id')->column();
+                $result['limitsByUser'] = [];
+                foreach (UsageLimits::byUser($scope['site_id']) as $user => $used) {
+                    $row = ['user' => $names[$user] ?? (string)$user, 'items' => []];
+                    foreach ($userLimits as $key => $limit) {
+                        $row['items'][] = ['key' => $key, 'used' => (int)($used[$key] ?? 0), 'limit' => $limit, 'spent' => (int)($used[$key] ?? 0) >= $limit];
+                    }
+                    $result['limitsByUser'][] = $row;
+                }
+            }
             $all = $base()->andWhere(['>=', 'r.created_at', $since]);
             $result['account'] = $cast([(clone $all)->select($sum)->one()])[0];
             $result['accountByUser'] = $cast((clone $all)->leftJoin(['u' => '{{%cms_user}}'], 'u.id = r.created_by')
