@@ -78,7 +78,36 @@ final class AiAccess
     public static function executorBase(): string
     {
         $url = rtrim(self::executorUrl(), '/');
+        if ($url !== '' && ($problem = self::executorTransportProblem($url)) !== null) {
+            // The bridge key is never sent this way: runs close with «not set up», the log says why.
+            Yii::error('SkeekS AI: ' . $problem, __METHOD__);
+            return '';
+        }
         return preg_replace('~/agent-turn$~D', '', $url) ?? $url;
+    }
+
+    /**
+     * Why the bridge key must not go to this executor address, or null. The key and the run's access travel as
+     * headers, so an executor on another machine is reached over HTTPS only; its certificate is checked by curl
+     * against the system's CA list (the default, not switched off anywhere). Plain http is accepted for this
+     * machine, Docker's host and private networks: a stand, an SSH tunnel.
+     */
+    public static function executorTransportProblem(string $url): ?string
+    {
+        $parts = parse_url($url);
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        $host = strtolower(trim((string)($parts['host'] ?? ''), '[]'));
+        if ($host === '' || !in_array($scheme, ['http', 'https'], true)) {
+            return 'адрес исполнителя cmsAi.executorUrl должен иметь вид https://узел:порт';
+        }
+        if ($scheme === 'https' || in_array($host, ['localhost', 'host.docker.internal'], true)) {
+            return null;
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false
+            && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return null;
+        }
+        return 'исполнитель ' . $host . ' не на этой машине и не во внутренней сети: ключ связи по открытому http не отправляется, нужен https://';
     }
 
     /** The key shared with the executor, or '' when it is not configured. */
