@@ -177,7 +177,8 @@ try {
     $gets = [
         '/ai-panel/api?op=history', '/ai-panel/api?op=history&chat={A}', '/ai-panel/api?op=events&chat={A}&after=0',
         '/ai-panel/api?op=file&chat={A}&id={F}', '/ai-panel/api?op=settings', '/ai-panel/api?op=usage&chat={A}',
-        '/ai-panel/sidebar', '/ai-panel/project-files', '/ai-panel/project-tree', '/ai-panel/project-download?path=a.txt',
+        '/ai-panel/sidebar', '/ai-panel/files?op=list', '/ai-panel/files?op=list&chat={A}', '/ai-panel/files?op=read&path=a.txt',
+        '/ai-panel/files?op=read&path=a.txt&chat={A}', '/ai-panel/files?op=archive', '/ai-panel/files?op=diff&chat={A}',
     ];
     $posts = [
         '/ai-panel/api?op=message' => ['message' => 'Проверка', 'clientKey' => 'access-check-0000000001', 'engine' => 'codex'],
@@ -189,9 +190,12 @@ try {
         '/ai-panel/api?op=rename' => ['chatId' => '{A}', 'title' => 'x'],
         '/ai-panel/api?op=delete' => ['chatId' => '{A}'],
         '/ai-panel/sidebar' => ['id' => '{A}', 'pin' => true],
-        '/ai-panel/project-save' => ['files' => [['path' => 'a.txt', 'text' => 'x']]],
-        '/ai-panel/project-upload' => ['path' => 'a.txt'],
-        '/ai-panel/project-change' => ['op' => 'folder', 'path' => 'x'],
+        '/ai-panel/files?op=upload' => ['path' => 'a.txt'],
+        '/ai-panel/files?op=delete' => ['path' => 'a.txt'],
+        '/ai-panel/files?op=transfer' => ['chat' => '{A}'],
+        '/ai-panel/files?op=refresh' => ['chat' => '{A}'],
+        '/ai-panel/files?op=dismiss' => ['chat' => '{A}'],
+        '/ai-panel/files?op=save' => ['chat' => '{A}', 'id' => '{F}', 'path' => 'a.txt'],
     ];
     $fill = static function ($value) use ($chatA, $fileA, $runA) {
         $map = ['{A}' => $chatA, '{F}' => $fileA, '{R}' => $runA];
@@ -258,10 +262,40 @@ try {
     expect('grantee settings save (administrators only)', $post('settings', ['instructions' => '', 'skills' => '', 'revision' => 0]), 403);
     expect('bridge grantee other chat', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatA]), 404);
     expect('bridge grantee own chat (control)', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatB]), 200);
+    // 4. Files of the project and of chats (step З1в-5): another employee's draft, its changes, transfer and attachments
+    //    are not found; without the right on the site's sections the project's files are refused (403).
+    $files = static fn(string $op, array $data) => http('POST', '/ai-panel/files?op=' . $op, $jar,
+        ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode($data))[0];
+    foreach (['list', 'diff', 'archive'] as $op) {
+        expect("grantee files $op of other chat", http('GET', "/ai-panel/files?op=$op&chat=$chatA", $jar)[0], 404);
+    }
+    expect('grantee files read in other draft', http('GET', "/ai-panel/files?op=read&path=a.txt&chat=$chatA", $jar)[0], 404);
+    expect('grantee transfer other chat', $files('transfer', ['chat' => $chatA]), 404);
+    expect('grantee refresh other chat', $files('refresh', ['chat' => $chatA]), 404);
+    expect('grantee dismiss proposal of other chat', $files('dismiss', ['chat' => $chatA]), 404);
+    expect('grantee delete in other draft', $files('delete', ['chat' => $chatA, 'path' => 'a.txt']), 404);
+    expect('grantee save other attachment', $files('save', ['chat' => $chatA, 'id' => $fileA, 'path' => 'a.txt']), 404);
+    expect('grantee save other attachment through own chat', $files('save', ['chat' => $chatB, 'id' => $fileA, 'path' => 'a.txt']), 404);
+    [$status, $body] = http('GET', '/ai-panel/files?op=list', $jar);
+    $readable = $status === 200;
+    $writable = $readable && !empty(json_decode($body, true)['canWrite']);
+    expect('grantee project list: allowed only with the right on the site sections', $status, $readable ? 200 : 403);
+    expect('grantee own draft before any run', http('GET', "/ai-panel/files?op=list&chat=$chatB", $jar)[0], $readable ? 200 : 403);
+    if (!$writable) {
+        expect('grantee without the write right: delete in the project', $files('delete', ['path' => 'a.txt']), 403);
+        expect('grantee without the write right: transfer of own chat', $files('transfer', ['chat' => $chatB]), 403);
+        expect('grantee without the write right: save own attachment', $files('save', ['chat' => $chatB, 'id' => $fileA, 'path' => 'a.txt']), [403, 404]);
+    }
+    $ownerJar = login($owner);
+    [$status, $body] = http('GET', "/ai-panel/files?op=list&chat=$chatA", $ownerJar);
+    expect('owner own draft before any run (control): no draft, executor not asked', [$status, json_decode($body, true)['draft'] ?? null], [[200, false]]);
+    expect('owner own older attachment (control)', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $ownerJar), [[200, 'secret']]);
+    expect('owner project list (control)', http('GET', '/ai-panel/files?op=list', $ownerJar)[0], 200);
+
     expect('owner chat untouched', (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => $chatA])->select('title')->scalar(), 'Проверка прав SkeekS AI ' . $now);
     expect('no run was created', (int)(new yii\db\Query())->from('{{%cms_ai_run}}')->where(['chat_id' => $created['chats']])->count(), 1);
 
-    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights.\n";
+    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights, files of the project and of another employee's draft (grantee: " . ($readable ? 'reads' : 'cannot read') . ' the project, ' . ($writable ? 'writes' : 'cannot write') . ").\n";
     if ($failures) {
         fwrite(STDERR, implode("\n", $failures) . "\nFAILED: " . count($failures) . " of $checks\n");
         $exit = 1;

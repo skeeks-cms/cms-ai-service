@@ -88,7 +88,7 @@ final class RunBridge
         $files = [];
         foreach ($changes as $change) {
             $path = is_array($change) ? ($change['path'] ?? null) : null;
-            if (!is_string($path) || $path === '' || strlen($path) > 1024 || preg_match('~[\x00-\x1f\\\\]|^/|^[A-Za-z]:|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)|//~i', $path)
+            if (!self::validPath($path)
                 || !in_array($change['op'] ?? null, ['add', 'modify', 'delete'], true)
                 || !in_array($change['kind'] ?? null, ['text', 'image', 'other', 'link'], true)
                 || !is_int($change['size'] ?? null) || $change['size'] < 0
@@ -103,6 +103,58 @@ final class RunBridge
             'base' => $sha($data['base'] ?? null), 'main' => $sha($data['main'] ?? null),
             'changed' => max(0, (int)($data['changed'] ?? 0)), 'state' => ($data['state'] ?? '') === 'diverged' ? 'diverged' : 'active',
             'diverged' => array_slice($diverged, 0, 50), 'truncated' => !empty($data['truncated']), 'changes' => $files];
+    }
+
+    /** A path relative to the project, as the executor reports it. */
+    private static function validPath($path): bool
+    {
+        return is_string($path) && $path !== '' && strlen($path) <= 1024 && !preg_match('~[\x00-\x1f\\\\]|^/|^[A-Za-z]:|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)|//~i', $path);
+    }
+
+    /**
+     * Files of the answer in the executor's store (agentFinish.attachments): screenshots and files the agent attached
+     * from the draft. Only a key of the chat's project, its sha256 and a plain name are accepted.
+     */
+    private static function answerFiles(array $chat, $files): array
+    {
+        if ($files === null) {
+            return [];
+        }
+        if (!is_array($files) || count($files) > Workspace::MAX_ANSWER_FILES) {
+            throw new BadRequestHttpException();
+        }
+        $result = [];
+        foreach ($files as $file) {
+            $key = is_array($file) ? (string)($file['key'] ?? '') : '';
+            $name = is_array($file) ? (string)($file['name'] ?? '') : '';
+            $kind = is_array($file) ? ($file['kind'] ?? null) : null;
+            if (!Workspace::validKey((int)$chat['site_id'], $key) || ($file['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1)
+                || !is_int($file['size'] ?? null) || $file['size'] < 0 || $file['size'] > Workspace::MAX_ATTACHMENT
+                || !in_array($kind, ['file', 'screenshot'], true) || trim($name) === '' || mb_strlen($name) > 200 || preg_match('~[[:cntrl:]/\\\\]~', $name)
+                || ($kind === 'screenshot' && !preg_match('/^preview-[0-9]+-(phone|desktop)\.jpg$/D', $name))) {
+                throw new BadRequestHttpException();
+            }
+            $result[] = ['name' => $name, 'key' => $key, 'sha256' => $file['sha256'], 'size' => $file['size'], 'kind' => $kind];
+        }
+        return $result;
+    }
+
+    /** The agent's proposal to transfer files (project_transfer_propose): paths of the project and a short note. */
+    private static function proposal($proposal): ?array
+    {
+        if ($proposal === null) {
+            return null;
+        }
+        $files = is_array($proposal) ? ($proposal['files'] ?? []) : null;
+        if (!is_array($files) || count($files) > 200) {
+            throw new BadRequestHttpException();
+        }
+        foreach ($files as $path) {
+            if (!self::validPath($path)) {
+                throw new BadRequestHttpException();
+            }
+        }
+        return ['files' => array_values(array_unique($files)), 'note' => mb_substr(trim((string)($proposal['note'] ?? '')), 0, 500)];
     }
 
     /** «В черновике изменён файл site/index.html» — what the employee sees in the run's progress. */
@@ -176,8 +228,9 @@ final class RunBridge
                 // Only an executor that declares it reads the notes gets them; otherwise they start a follow-up run.
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
             case 'workspaceIndex':
-                // Until the workspace tables (З1в-5) the latest report is kept on the run and in its event.
+                // The draft's state goes to the chat, a change of the project to the pointer; the last report stays on the run.
                 $index = self::workspaceIndex($data);
+                Workspace::report($run, $chat, $index);
                 $state['workspace'] = array_diff_key($index, ['changes' => true]) + ['files' => count($index['changes'])];
                 if ($index['changes']) {
                     ChatApi::event($run, 'step', self::indexText($index), ['workspace' => $index]);
@@ -218,8 +271,10 @@ final class RunBridge
                     && !str_contains($text, $link['url'])) {
                     $text .= "\n\n[" . $link['label'] . '](' . $link['url'] . ')';
                 }
+                $attachments = self::answerFiles($chat, $data['attachments'] ?? null);
+                $proposal = self::proposal($data['transferProposal'] ?? null);
                 self::saveUsage($run, $data['usage'] ?? null);
-                ChatApi::finish($run, $status, $text, $pending, $screenshots);
+                ChatApi::finish($run, $status, $text, $pending, $screenshots, $attachments, $status === 'succeeded' ? $proposal : null);
                 // A message sent during the run that the executor never read starts the next run.
                 if ($status === 'succeeded' && !$pending) {
                     ChatApi::followUp(ChatApi::findRun((int)$run['id']));

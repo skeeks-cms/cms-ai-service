@@ -57,7 +57,8 @@ final class ChatApi
         if ($id === null) {
             return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
                 'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
-                'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'run' => null, 'events' => [], 'lastEventId' => 0];
+                'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
+                + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
         }
         $chat = self::find((int)$id);
         self::reconcile((int)$chat['id']);
@@ -94,21 +95,27 @@ final class ChatApi
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
-            'files' => (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
-                ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id'])->orderBy('a.id')->all(),
+            'files' => array_map(static fn(array $f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'size' => (int)$f['size'], 'message_id' => (int)$f['message_id'],
+                'kind' => $f['kind'] ?: 'file', 'inline' => Workspace::inline($f['mime'] ?: Workspace::mime($f['name']))],
+                (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
+                    ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime'])->orderBy('a.id')->all()),
             'pending' => self::publicPending(json_decode($chat['pending'] ?? 'null', true)),
+            'proposal' => Workspace::publicProposal($chat),
             'run' => $run ? self::runSummary($run) : null,
             'events' => $events,
             'steps' => (object)$steps,
             'runStats' => (object)$runStats,
             'context' => self::contextOf((int)$chat['id'], (string)$chat['engine']),
             'lastEventId' => (int)((new Query())->from(self::EVENT)->where(['chat_id' => $chat['id']])->max('id') ?: 0),
-        ];
+        ] + Workspace::chatState($chat);
     }
 
     /**
      * Stores the employee's message and queues its run. A repeated clientKey returns the
      * same run; a chat is created only together with its first message.
+     *
+     * Attachments go to the executor's store before the message is written (Workspace::store): the database keeps
+     * their name, size, fingerprint and key. Up to 4 files of 25 MB each.
      *
      * @param array $files [['name' => string, 'bytes' => string]]
      */
@@ -120,8 +127,15 @@ final class ChatApi
         if (!preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $clientKey)) {
             throw new BadRequestHttpException('Некорректный ключ сообщения.');
         }
-        if (count($files) > 4) {
+        if (count($files) > Workspace::MAX_FILES) {
             throw new BadRequestHttpException('Можно прикрепить до четырёх файлов.');
+        }
+        foreach ($files as $file) {
+            $name = (string)($file['name'] ?? '');
+            if (trim($name) === '' || mb_strlen($name) > 200 || preg_match('~[[:cntrl:]/\\\\]~', $name)
+                || strlen((string)($file['bytes'] ?? '')) > Workspace::MAX_ATTACHMENT) {
+                throw new BadRequestHttpException('Некорректное вложение: до 4 файлов, каждый до 25 МБ.');
+            }
         }
         if ($text === '' && $files) {
             $text = 'Изучи приложенные файлы.';
@@ -130,6 +144,12 @@ final class ChatApi
             throw new BadRequestHttpException('Введите поручение до 1800 символов.');
         }
         $requestKey = hash('sha256', 'message|' . $clientKey);
+        // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
+        $stored = [];
+        foreach ($files as $file) {
+            $stored[] = ['name' => (string)$file['name']] + Workspace::store($scope['site_id'], (string)$file['bytes']);
+        }
+        $files = $stored;
         $model = trim((string)($data['model'] ?? ''));
         $effort = trim((string)($data['effort'] ?? ''));
         $db = Yii::$app->db;
@@ -183,16 +203,10 @@ final class ChatApi
                 'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(),
             ])->execute();
             $messageId = (int)$db->lastInsertID;
-            $size = 0;
             foreach ($files as $file) {
-                $name = (string)($file['name'] ?? '');
-                $bytes = (string)($file['bytes'] ?? '');
-                if (trim($name) === '' || mb_strlen($name) > 200 || preg_match('~[[:cntrl:]/\\\\]~', $name)
-                    || ($size += strlen($bytes)) > 4194304) {
-                    throw new BadRequestHttpException('Некорректное вложение.');
-                }
                 $db->createCommand()->insert(self::ATTACHMENT, [
-                    'message_id' => $messageId, 'name' => $name, 'size' => strlen($bytes), 'content' => $bytes,
+                    'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'content' => null, 'kind' => 'file',
+                    'sha256' => $file['sha256'], 'store_key' => $file['key'], 'mime' => Workspace::mime($file['name']),
                 ])->execute();
             }
             $changes = ['updated_at' => time(), 'pending' => null];
@@ -426,15 +440,22 @@ final class ChatApi
         });
     }
 
+    /**
+     * An attachment of the employee's own chat: ['name', 'mime', 'inline', 'content']. A new one is read from the
+     * executor's store; one saved before attachments left the database still has its content here (until З1в-7).
+     */
     public static function file(int $chatId, int $fileId): array
     {
-        self::find($chatId);
+        $chat = self::find($chatId);
         $file = (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
-            ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.content'])->one();
+            ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.content', 'a.store_key', 'a.mime'])->one();
         if (!$file) {
             throw new NotFoundHttpException();
         }
-        return $file;
+        $content = $file['store_key'] !== null ? Workspace::stored((int)$chat['site_id'], (string)$file['store_key'])
+            : (is_resource($file['content']) ? stream_get_contents($file['content']) : (string)$file['content']);
+        $mime = $file['mime'] ?: Workspace::mime((string)$file['name']);
+        return ['name' => $file['name'], 'mime' => $mime, 'inline' => Workspace::inline($mime), 'content' => $content];
     }
 
     /**
@@ -549,14 +570,28 @@ final class ChatApi
         return (int)$db->lastInsertID;
     }
 
-    /** Final state of a run with its answer in the chat; the caller holds the chat lock. */
-    public static function finish(array $run, string $status, string $text, ?array $pending, array $screenshots = []): int
+    /**
+     * Final state of a run with its answer in the chat; the caller holds the chat lock.
+     * $screenshots — bytes of an executor without a store (kept in the database until З1в-7); $attachments — files and
+     * screenshots in the executor's store (RunBridge checked their keys); $proposal — the agent's proposal to transfer.
+     */
+    public static function finish(array $run, string $status, string $text, ?array $pending, array $screenshots = [], array $attachments = [], ?array $proposal = null): int
     {
         $messageId = self::assistant((int)$run['chat_id'], $text, $pending);
         foreach ($screenshots as $file) {
             Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
-                'message_id' => $messageId, 'name' => $file['name'], 'size' => strlen($file['bytes']), 'content' => $file['bytes'],
+                'message_id' => $messageId, 'name' => $file['name'], 'size' => strlen($file['bytes']), 'content' => $file['bytes'], 'kind' => 'screenshot', 'mime' => 'image/jpeg',
             ])->execute();
+        }
+        foreach ($attachments as $file) {
+            Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
+                'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'content' => null, 'kind' => $file['kind'],
+                'sha256' => $file['sha256'], 'store_key' => $file['key'], 'mime' => Workspace::mime($file['name']),
+            ])->execute();
+        }
+        if ($proposal !== null) {
+            Yii::$app->db->createCommand()->update(self::CHAT, ['transfer_proposal' => json_encode($proposal + ['messageId' => $messageId, 'run' => (int)$run['id'],
+                'id' => bin2hex(random_bytes(8))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)], ['id' => $run['chat_id']])->execute();
         }
         $token = RunCredentials::decrypt($run['credential'] ?? null);
         if ($token !== null) {

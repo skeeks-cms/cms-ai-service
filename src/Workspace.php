@@ -1,0 +1,571 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use skeeks\cms\rbac\CmsManager;
+use Yii;
+use yii\db\Query;
+use yii\web\BadRequestHttpException;
+use yii\web\ConflictHttpException;
+use yii\web\ForbiddenHttpException;
+use yii\web\HttpException;
+use yii\web\NotFoundHttpException;
+use yii\web\ServerErrorHttpException;
+
+/**
+ * Working folders of SkeekS AI on the CRM side (technical project crm/ai-workspaces.md, sections 2.4–2.5 and 4; step
+ * З1в-5). The files of a project and of its chats live in real folders of the executor; this class
+ *
+ * - checks the rights of the employee for every file operation before it asks the executor;
+ * - forwards the operation by project and chat (the service never knows a path of the machine);
+ * - keeps the pointer of the project's files (cms_ai_workspace_file) and the draft state of chats;
+ * - keeps attachments and screenshots in the executor's store (only their key, size and fingerprint in the database).
+ *
+ * Rights. Reading the project's files (and a draft, which holds the project's files too) — the SkeekS AI right and the
+ * right to view the site's sections (`cms/admin-tree/index` on the root section); writing them (upload, delete,
+ * transfer from a draft) — also `cms/admin-tree/update`. A draft and the chat's attachments belong to the chat's owner:
+ * another employee's chat is not found (404). The project of the pilot is the current site.
+ */
+final class Workspace
+{
+    public const FILE = '{{%cms_ai_workspace_file}}';
+    public const TABLE = '{{%cms_ai_workspace}}';
+    /** An attachment of a message: 25 MB a file, 4 files a message (technical project, 3.4). */
+    public const MAX_ATTACHMENT = 26214400;
+    public const MAX_FILES = 4;
+    /** Attachments of one answer: up to 4 screenshots and 4 files of the draft. */
+    public const MAX_ANSWER_FILES = 8;
+    /** Pointer paths are kept up to this length (a longer path is listed by the executor, not kept here). */
+    private const PATH_LENGTH = 700;
+    private const INLINE = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif'];
+    private const TYPES = ['pdf' => 'application/pdf', 'txt' => 'text/plain', 'csv' => 'text/csv', 'json' => 'application/json', 'html' => 'text/html',
+        'htm' => 'text/html', 'css' => 'text/css', 'js' => 'text/javascript', 'md' => 'text/markdown', 'xml' => 'application/xml', 'svg' => 'image/svg+xml',
+        'zip' => 'application/zip', 'doc' => 'application/msword', 'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls' => 'application/vnd.ms-excel', 'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
+
+    // ---------- rights ----------
+
+    /** The current employee may read (write) the files of the current site's project. */
+    public static function can(bool $write = false): bool
+    {
+        if (!AiAccess::allowed()) {
+            return false;
+        }
+        $site = Yii::$app->skeeks->site;
+        $user = Yii::$app->user;
+        $params = ['model' => $site->rootCmsTree];
+        $sameSite = (int)$user->identity->cms_site_id === (int)$site->id || $user->can(CmsManager::ROLE_ADMIN, [], false);
+        return $site->id && $sameSite && $user->can('cms/admin-tree/index', $params, false)
+            && (!$write || $user->can('cms/admin-tree/update', $params, false));
+    }
+
+    /** The project of the current site, after the right check: 404 while SkeekS AI is off, 403 without the right. */
+    public static function project(bool $write = false): int
+    {
+        AiAccess::ensure();
+        if (!self::can($write)) {
+            throw new ForbiddenHttpException($write ? 'Нет права менять файлы проекта.' : 'Нет права на файлы проекта.');
+        }
+        return (int)Yii::$app->skeeks->site->id;
+    }
+
+    /** The employee's own chat of this site with the right on the project (a draft holds the project's files). */
+    private static function chat(int $chatId, bool $write = false): array
+    {
+        $chat = ChatApi::find($chatId);
+        self::project($write);
+        return $chat;
+    }
+
+    private static function user(): int
+    {
+        return (int)Yii::$app->user->id;
+    }
+
+    /** A relative path of the project («site/index.html»), the same rules as the executor's; '' only with $root. */
+    public static function path($value, bool $root = false): string
+    {
+        $path = is_string($value) ? rtrim(trim($value), '/') : null;
+        if ($path === '' && $root) {
+            return '';
+        }
+        if (!is_string($path) || $path === '' || strlen($path) > 1024
+            || preg_match('~[\x00-\x1f\x7f\\\\<>:"|?*]|^/|^[A-Za-z]:|(^|/)\.{1,2}(/|$)|(^|/)\.git(/|$)|//|[. ](/|$)~i', $path)) {
+            throw new BadRequestHttpException('Некорректный путь файла.');
+        }
+        return $path;
+    }
+
+    /** The content type of a file by its name; only raster images are shown inline. */
+    public static function mime(string $name): string
+    {
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        return self::INLINE[$ext] ?? self::TYPES[$ext] ?? 'application/octet-stream';
+    }
+
+    public static function inline(string $mime): bool
+    {
+        return in_array($mime, self::INLINE, true);
+    }
+
+    // ---------- executor answers ----------
+
+    /** Turns an executor answer into the result or an HTTP error with the executor's text. */
+    private static function answer(int $status, ?array $data, string $what = 'Файловая операция')
+    {
+        if ($status === 200) {
+            return $data ?? [];
+        }
+        $text = is_array($data) && is_string($data['error'] ?? null) ? mb_substr($data['error'], 0, 300) : '';
+        if ($status === 0 || ($status === 503 && ($data['reason'] ?? '') !== 'no-workspaces')) {
+            throw new HttpException(503, 'Исполнитель SkeekS AI сейчас недоступен. ' . $what . ' не выполнена, повторите позже.');
+        }
+        if ($status === 503) {
+            throw new HttpException(503, 'Рабочие папки не настроены на исполнителе SkeekS AI.');
+        }
+        switch ($status) {
+            case 400: throw new BadRequestHttpException($text ?: 'Некорректный запрос.');
+            case 403: throw new ForbiddenHttpException($text ?: 'Этот путь не открывается.');
+            case 404: throw new NotFoundHttpException($text ?: 'Не найдено.');
+            case 409: throw new ConflictHttpException($text ?: 'Файлы сейчас меняются, повторите.');
+            case 413: throw new HttpException(413, $text ?: 'Файл слишком большой.');
+        }
+        Yii::warning("Executor answered $status: $text", __METHOD__);
+        throw new ServerErrorHttpException('Исполнитель SkeekS AI не выполнил операцию.');
+    }
+
+    private static function base(int $site, ?int $chat): string
+    {
+        return '/workspaces/' . $site . ($chat ? '/chats/' . $chat : '');
+    }
+
+    /** A draft that does not exist yet (no run of the chat reached the executor) — not an error for listings. */
+    private static function noDraft(int $status, ?array $data): bool
+    {
+        return $status === 404 && str_contains((string)($data['error'] ?? ''), 'Черновика');
+    }
+
+    // ---------- the project and the drafts ----------
+
+    /**
+     * Files of the project (main) or of the chat's draft: [{path, name, size, sha, kind}]. The project's list also
+     * reconciles the pointer; with the executor unreachable the pointer is given with `offline`.
+     */
+    public static function listing(?int $chatId): array
+    {
+        if ($chatId) {
+            $chat = self::chat($chatId);
+            if (!self::delivered((int)$chat['id'])) {
+                return ['scope' => 'draft', 'draft' => false, 'files' => []];
+            }
+            [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['site_id'], (int)$chat['id']) . '/index');
+            if (self::noDraft($status, $data)) {
+                return ['scope' => 'draft', 'draft' => false, 'files' => []];
+            }
+            $data = self::answer($status, $data, 'Чтение черновика');
+            return ['scope' => 'draft', 'draft' => true, 'head' => $data['head'] ?? null, 'files' => self::files($data['files'] ?? [])]
+                + self::chatState($chat);
+        }
+        $site = self::project();
+        [$status, $data] = ExecutorClient::json('GET', self::base($site, null) . '/index');
+        if ($status === 0 || ($status === 503 && ($data['reason'] ?? '') !== 'no-workspaces')) {
+            return ['scope' => 'project', 'offline' => true, 'files' => self::pointer($site), 'canWrite' => self::can(true)];
+        }
+        $data = self::answer($status, $data, 'Чтение проекта');
+        self::reconcile($site, is_array($data['files'] ?? null) ? $data['files'] : [], $data['main'] ?? null);
+        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($site), 'canWrite' => self::can(true)];
+    }
+
+    /** A file of the project or of the draft: [name, content, sha, kind]. */
+    public static function read(?int $chatId, string $path): array
+    {
+        $path = self::path($path);
+        $site = $chatId ? (int)self::chat($chatId)['site_id'] : self::project();
+        [$status, $headers, $body] = ExecutorClient::fetch(self::base($site, $chatId) . '/files?path=' . rawurlencode($path));
+        if ($status !== 200) {
+            self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение файла');
+        }
+        if (str_starts_with((string)($headers['content-type'] ?? ''), 'application/json')) {
+            throw new BadRequestHttpException('Это папка.');
+        }
+        return ['name' => basename($path), 'content' => (string)$body, 'sha' => $headers['x-skeeks-ai-sha'] ?? null, 'kind' => $headers['x-skeeks-ai-kind'] ?? 'other'];
+    }
+
+    /** A ZIP of the project (a folder of it) or of the draft, written to $file; returns the download name. */
+    public static function archive(?int $chatId, string $path, string $file): string
+    {
+        $path = self::path($path, true);
+        $site = $chatId ? (int)self::chat($chatId)['site_id'] : self::project();
+        [$status, , $body] = ExecutorClient::fetch(self::base($site, $chatId) . '/archive?path=' . rawurlencode($path), $file);
+        if ($status !== 200) {
+            self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Архив');
+        }
+        return ($path !== '' ? basename($path) : ($chatId ? 'chat-' . $chatId : 'project-' . $site)) . '.zip';
+    }
+
+    /**
+     * An upload into the project (commit «Загружено: …» from the employee) or into the chat's draft. $expect — the git
+     * id of the version the employee replaces, '' when the file must not exist yet, null without a check.
+     */
+    public static function upload(?int $chatId, string $path, string $bytes, ?string $expect): array
+    {
+        $path = self::path($path);
+        if ($expect !== null && $expect !== '' && !preg_match('/^[0-9a-f]{40,64}$/D', $expect)) {
+            throw new BadRequestHttpException('Некорректная версия файла.');
+        }
+        $site = $chatId ? (int)self::chat($chatId)['site_id'] : self::project(true);
+        $headers = ['X-Skeeks-AI-User' => (string)self::user()];
+        if ($expect !== null) {
+            $headers['X-Skeeks-AI-Expect'] = $expect === '' ? 'none' : $expect;
+        }
+        [$status, $data] = ExecutorClient::put(self::base($site, $chatId) . '/files?path=' . rawurlencode($path), $bytes, $headers);
+        if ($status === 409 && array_key_exists('sha', (array)$data)) {
+            throw new ConflictHttpException($data['sha'] === null ? 'Файл удалён, пока вы его редактировали.' : 'Файл изменился, пока вы его редактировали. Откройте его заново.');
+        }
+        $data = self::answer($status, $data, 'Загрузка');
+        self::changed($site, $chatId, $data);
+        return self::summary($data);
+    }
+
+    /** Deletes a file or a folder of the project (commit «Удалено: …») or of the draft. */
+    public static function delete(?int $chatId, string $path): array
+    {
+        $path = self::path($path);
+        $site = $chatId ? (int)self::chat($chatId)['site_id'] : self::project(true);
+        [$status, $data] = ExecutorClient::json('DELETE', self::base($site, $chatId) . '/files?path=' . rawurlencode($path), null,
+            ['X-Skeeks-AI-User' => (string)self::user()]);
+        $data = self::answer($status, $data, 'Удаление');
+        self::changed($site, $chatId, $data);
+        return self::summary($data);
+    }
+
+    /** The draft against the project: changed files, what changed in the project meanwhile, divergence; with a path — its text diff. */
+    public static function diff(int $chatId, ?string $path): array
+    {
+        $chat = self::chat($chatId);
+        if (!self::delivered((int)$chat['id'])) {
+            return ['draft' => false, 'files' => [], 'diverged' => [], 'projectChanged' => []];
+        }
+        $query = $path !== null && $path !== '' ? '?path=' . rawurlencode(self::path($path)) : '';
+        [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['site_id'], (int)$chat['id']) . '/diff' . $query);
+        if (self::noDraft($status, $data)) {
+            return ['draft' => false, 'files' => [], 'diverged' => [], 'projectChanged' => []];
+        }
+        $data = self::answer($status, $data, 'Сравнение');
+        $files = [];
+        foreach ((array)($data['files'] ?? []) as $file) {
+            if (is_array($file) && is_string($file['path'] ?? null) && !str_starts_with($file['path'], '.attachments/')) {
+                $files[] = ['path' => $file['path'], 'op' => (string)($file['op'] ?? 'modify'), 'size' => (int)($file['size'] ?? 0),
+                    'kind' => (string)($file['kind'] ?? 'other'), 'same' => !empty($file['same'])];
+            }
+        }
+        return ['draft' => true, 'files' => $files, 'diverged' => array_values(array_filter((array)($data['diverged'] ?? []), 'is_string')),
+            'projectChanged' => count((array)($data['projectChanged'] ?? [])), 'uncommitted' => !empty($data['uncommitted']),
+            'patch' => isset($data['patch']) && is_string($data['patch']) ? mb_substr($data['patch'], 0, 200000) : null,
+            'proposal' => self::publicProposal($chat)] + self::chatState($chat);
+    }
+
+    /**
+     * «Перенести в проект»: the draft (or the chosen files of it) into the project. A divergence comes back with the files
+     * and who changed them in the project; the employee repeats with a decision per file (mine / project).
+     *
+     * @param string[] $files
+     * @param array<string,string> $resolutions
+     */
+    public static function transfer(int $chatId, array $files, array $resolutions): array
+    {
+        $chat = self::chat($chatId, true);
+        self::idle($chat);
+        $body = ['user' => self::user()];
+        if ($files) {
+            if (count($files) > 500) {
+                throw new BadRequestHttpException('Не больше 500 файлов за один перенос.');
+            }
+            $body['files'] = array_values(array_unique(array_map([self::class, 'path'], $files)));
+        }
+        if ($resolutions) {
+            $body['resolutions'] = self::resolutions($resolutions, ['mine', 'project']);
+        }
+        [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['site_id'], (int)$chat['id']) . '/transfer', $body);
+        $data = self::answer($status, $data, 'Перенос в проект');
+        $result = self::merged($chat, $data);
+        if (($data['state'] ?? '') === 'transferred') {
+            self::applyChanges((int)$chat['site_id'], (array)($data['changes'] ?? []), self::user(), (int)$chat['id'], null, $data['main'] ?? null);
+            self::clearProposal((int)$chat['id']);
+        }
+        return $result;
+    }
+
+    /** «Обновить из проекта»: the project into the draft, with a decision per diverged file (mine / project / agent). */
+    public static function refresh(int $chatId, array $resolutions): array
+    {
+        $chat = self::chat($chatId);
+        self::idle($chat);
+        $body = ['user' => self::user()];
+        if ($resolutions) {
+            $body['resolutions'] = self::resolutions($resolutions, ['mine', 'project', 'agent']);
+        }
+        [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['site_id'], (int)$chat['id']) . '/refresh', $body);
+        return self::merged($chat, self::answer($status, $data, 'Обновление из проекта'));
+    }
+
+    /** The agent's proposal to transfer is declined: the button goes away, nothing changes in the files. */
+    public static function dismissProposal(int $chatId): void
+    {
+        ChatApi::find($chatId);
+        self::clearProposal($chatId);
+    }
+
+    /** «Сохранить в проект» of a chat attachment: a new file of the project (an existing one is not replaced). */
+    public static function saveAttachment(int $chatId, int $attachmentId, string $path): array
+    {
+        $file = ChatApi::file($chatId, $attachmentId);
+        return self::upload(null, $path, $file['content'], '');
+    }
+
+    // ---------- the store of attachments ----------
+
+    /** Keeps bytes in the executor's store for the project: ['key' => …, 'sha256' => …, 'size' => …]. */
+    public static function store(int $site, string $bytes): array
+    {
+        [$status, $data] = ExecutorClient::put('/store/' . $site, $bytes);
+        $data = self::answer($status, $data, 'Сохранение вложения');
+        $key = (string)($data['key'] ?? '');
+        if (!self::validKey($site, $key) || ($data['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1) || (int)($data['size'] ?? -1) !== strlen($bytes)) {
+            throw new ServerErrorHttpException('Исполнитель вернул некорректный ключ вложения.');
+        }
+        return ['key' => $key, 'sha256' => $data['sha256'], 'size' => strlen($bytes)];
+    }
+
+    /** The bytes of a stored attachment of the project; the caller checked the rights on the attachment. */
+    public static function stored(int $site, string $key): string
+    {
+        if (!self::validKey($site, $key)) {
+            throw new NotFoundHttpException();
+        }
+        [$status, , $body] = ExecutorClient::fetch('/store/' . $key);
+        if ($status !== 200) {
+            self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение вложения');
+        }
+        return (string)$body;
+    }
+
+    public static function validKey(int $site, string $key): bool
+    {
+        return (bool)preg_match('~^' . $site . '/[0-9a-f]{64}$~D', $key);
+    }
+
+    // ---------- reports of runs (RunBridge) ----------
+
+    /** workspaceIndex of a run: the draft's state on the chat, a change of the project in the pointer. */
+    public static function report(array $run, array $chat, array $index): void
+    {
+        if ($index['scope'] === 'draft') {
+            Yii::$app->db->createCommand()->update(ChatApi::CHAT, [
+                'workspace_base' => $index['base'], 'workspace_head' => $index['head'], 'workspace_changed' => $index['changed'],
+                'workspace_state' => $index['state'],
+            ], ['id' => $chat['id']])->execute();
+            return;
+        }
+        self::applyChanges((int)$chat['site_id'], $index['changes'], (int)$run['created_by'], (int)$chat['id'], (int)$run['id'], $index['main']);
+    }
+
+    // ---------- the pointer ----------
+
+    /** Changes of the project from an executor answer (`changes` of an upload, a delete or a transfer). */
+    public static function applyChanges(int $site, array $changes, ?int $user, ?int $chat, ?int $run, ?string $main): void
+    {
+        $db = Yii::$app->db;
+        $now = time();
+        foreach ($changes as $change) {
+            $path = is_array($change) ? (string)($change['path'] ?? '') : '';
+            if ($path === '' || mb_strlen($path) > self::PATH_LENGTH) {
+                continue;
+            }
+            if (($change['op'] ?? '') === 'delete') {
+                $db->createCommand()->delete(self::FILE, ['site_id' => $site, 'path' => $path])->execute();
+                continue;
+            }
+            $values = ['size' => max(0, (int)($change['size'] ?? 0)), 'kind' => self::kind($change['kind'] ?? null), 'sha' => self::sha($change['sha'] ?? null),
+                'changed_by' => $user, 'chat_id' => $chat, 'run_id' => $run, 'updated_at' => $now];
+            $db->createCommand()->upsert(self::FILE, ['site_id' => $site, 'path' => $path] + $values, $values)->execute();
+        }
+        self::totals($site, $main, false);
+    }
+
+    /** The full list of the project from the executor: the pointer becomes equal to it (who changed a file is kept while its git id is the same). */
+    public static function reconcile(int $site, array $files, ?string $main): void
+    {
+        $db = Yii::$app->db;
+        $known = (new Query())->from(self::FILE)->where(['site_id' => $site])->select(['sha', 'path'])->indexBy('path')->column();
+        $seen = [];
+        foreach ($files as $file) {
+            $path = is_array($file) ? (string)($file['path'] ?? '') : '';
+            if ($path === '' || mb_strlen($path) > self::PATH_LENGTH || ($file['type'] ?? 'file') !== 'file') {
+                continue;
+            }
+            $seen[$path] = true;
+            $sha = self::sha($file['sha'] ?? null);
+            if (array_key_exists($path, $known) && $known[$path] === $sha) {
+                continue;
+            }
+            $values = ['size' => max(0, (int)($file['size'] ?? 0)), 'kind' => self::kind($file['kind'] ?? null), 'sha' => $sha, 'updated_at' => time()]
+                + (array_key_exists($path, $known) ? ['changed_by' => null, 'chat_id' => null, 'run_id' => null] : []);
+            $db->createCommand()->upsert(self::FILE, ['site_id' => $site, 'path' => $path] + $values, $values)->execute();
+        }
+        $gone = array_values(array_diff(array_keys($known), array_keys($seen)));
+        foreach (array_chunk($gone, 200) as $chunk) {
+            $db->createCommand()->delete(self::FILE, ['site_id' => $site, 'path' => $chunk])->execute();
+        }
+        self::totals($site, $main, true);
+    }
+
+    /** The pointer of the project for the window: who changed each file and when. */
+    public static function pointer(int $site): array
+    {
+        $rows = (new Query())->from(['f' => self::FILE])->leftJoin(['u' => '{{%cms_user}}'], 'u.id = f.changed_by')->where(['f.site_id' => $site])
+            ->select(['f.path', 'f.size', 'f.kind', 'f.sha', 'f.chat_id', 'f.updated_at', 'f.changed_by',
+                'user' => "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.username)"])
+            ->orderBy(['f.path' => SORT_ASC])->all();
+        return array_map(static fn(array $r) => ['path' => $r['path'], 'name' => basename($r['path']), 'size' => (int)$r['size'], 'kind' => $r['kind'],
+            'sha' => $r['sha'], 'updated_at' => (int)$r['updated_at'], 'user' => $r['user'] ?: null], $rows);
+    }
+
+    private static function totals(int $site, ?string $main, bool $indexed): void
+    {
+        $db = Yii::$app->db;
+        $sum = (new Query())->from(self::FILE)->where(['site_id' => $site])->select(['files' => 'COUNT(*)', 'size' => 'COALESCE(SUM(size), 0)'])->one();
+        $values = ['files' => (int)$sum['files'], 'size_bytes' => (int)$sum['size'], 'updated_at' => time()]
+            + (self::sha($main) !== null ? ['main' => self::sha($main)] : []) + ($indexed ? ['indexed_at' => time()] : []);
+        $db->createCommand()->upsert(self::TABLE, ['site_id' => $site, 'state' => 'active', 'created_at' => time()] + $values, $values)->execute();
+    }
+
+    // ---------- helpers ----------
+
+    private static function files(array $files): array
+    {
+        $result = [];
+        foreach ($files as $file) {
+            if (is_array($file) && is_string($file['path'] ?? null) && ($file['type'] ?? 'file') === 'file' && !str_starts_with($file['path'], '.attachments/')) {
+                $result[] = ['path' => $file['path'], 'name' => basename($file['path']), 'size' => (int)($file['size'] ?? 0),
+                    'kind' => self::kind($file['kind'] ?? null), 'sha' => self::sha($file['sha'] ?? null)];
+            }
+        }
+        return $result;
+    }
+
+    private static function kind($kind): string
+    {
+        return in_array($kind, ['text', 'image', 'other', 'link'], true) ? $kind : 'other';
+    }
+
+    private static function sha($sha): ?string
+    {
+        return is_string($sha) && preg_match('/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/D', $sha) ? $sha : null;
+    }
+
+    /** A run of the chat reached the executor at least once (only then a draft may exist). */
+    private static function delivered(int $chatId): bool
+    {
+        return (new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId])->andWhere(['>', 'deliveries', 0])->exists();
+    }
+
+    /** No transfer or refresh while the chat runs (the executor refuses too, this gives the clear text first). */
+    private static function idle(array $chat): void
+    {
+        ChatApi::reconcile((int)$chat['id']);
+        if ((new Query())->from(ChatApi::RUN)->where(['chat_id' => $chat['id'], 'status' => ChatApi::ACTIVE])->exists()) {
+            throw new ConflictHttpException('В этом чате выполняется поручение — дождитесь его окончания.');
+        }
+    }
+
+    private static function resolutions(array $resolutions, array $allowed): array
+    {
+        $result = [];
+        foreach ($resolutions as $path => $value) {
+            if (!in_array($value, $allowed, true) || count($result) >= 500) {
+                throw new BadRequestHttpException('Неизвестное решение по файлу.');
+            }
+            $result[self::path((string)$path)] = $value;
+        }
+        return $result;
+    }
+
+    /** An upload or a delete changed the project's pointer (or a draft, then only the chat's state is stale). */
+    private static function changed(int $site, ?int $chatId, array $data): void
+    {
+        if (!$chatId && ($data['scope'] ?? '') === 'project') {
+            self::applyChanges($site, (array)($data['changes'] ?? []), self::user(), null, null, $data['main'] ?? null);
+        }
+    }
+
+    private static function summary(array $data): array
+    {
+        $changes = [];
+        foreach ((array)($data['changes'] ?? []) as $c) {
+            if (is_array($c) && is_string($c['path'] ?? null)) {
+                $changes[] = ['path' => $c['path'], 'op' => (string)($c['op'] ?? ''), 'size' => (int)($c['size'] ?? 0)];
+            }
+        }
+        return ['changes' => $changes];
+    }
+
+    /** Transfer and refresh answers for the window: who changed diverged files in the project, the draft's state stored on the chat. */
+    private static function merged(array $chat, array $data): array
+    {
+        if (is_array($data['draft'] ?? null)) {
+            $d = $data['draft'];
+            Yii::$app->db->createCommand()->update(ChatApi::CHAT, [
+                'workspace_base' => self::sha($d['base'] ?? null), 'workspace_head' => self::sha($d['head'] ?? null),
+                'workspace_changed' => max(0, (int)($d['changed'] ?? 0)), 'workspace_state' => ($d['state'] ?? '') === 'diverged' ? 'diverged' : 'active',
+            ], ['id' => $chat['id']])->execute();
+        }
+        $result = ['state' => (string)($data['state'] ?? ''), 'changes' => self::summary($data)['changes'], 'partial' => !empty($data['partial'])];
+        if (($data['state'] ?? '') === 'diverged') {
+            $result['files'] = self::divergedFiles((array)($data['files'] ?? []));
+            $result['unresolved'] = array_values(array_filter((array)($data['unresolved'] ?? []), 'is_string'));
+        }
+        return $result + self::chatState(ChatApi::find((int)$chat['id']));
+    }
+
+    /** «Изменён в проекте: Светлана, 14:20, в другом чате» — names instead of ids; another employee's chat stays unnamed. */
+    private static function divergedFiles(array $files): array
+    {
+        $result = [];
+        $owner = self::user();
+        foreach ($files as $file) {
+            if (!is_array($file) || !is_string($file['path'] ?? null)) {
+                continue;
+            }
+            $p = is_array($file['project'] ?? null) ? $file['project'] : [];
+            $user = !empty($p['user']) ? (new Query())->from('{{%cms_user}}')->where(['id' => (int)$p['user']])
+                ->select(["COALESCE(NULLIF(TRIM(CONCAT_WS(' ', first_name, last_name)), ''), username)"])->scalar() : null;
+            $chat = !empty($p['chat']) ? (new Query())->from(ChatApi::CHAT)->where(['id' => (int)$p['chat'], 'owner_id' => $owner])->select('title')->scalar() : null;
+            $result[] = ['path' => $file['path'], 'user' => $user ?: null, 'at' => !empty($p['at']) ? (int)$p['at'] : null,
+                'chat' => $chat ?: null, 'otherChat' => !empty($p['chat']) && !$chat];
+        }
+        return $result;
+    }
+
+    /** The draft's state for the chat window. */
+    public static function chatState(array $chat): array
+    {
+        return ['workspace' => ['changed' => $chat['workspace_changed'] === null ? null : (int)$chat['workspace_changed'],
+            'state' => $chat['workspace_state'] ?? null, 'canTransfer' => self::can(true), 'canRead' => self::can()]];
+    }
+
+    /** The agent's proposal for the window: files and the note, without internal fields. */
+    public static function publicProposal(array $chat): ?array
+    {
+        $proposal = json_decode((string)($chat['transfer_proposal'] ?? ''), true);
+        return is_array($proposal) ? ['id' => (string)($proposal['id'] ?? ''), 'files' => array_values((array)($proposal['files'] ?? [])),
+            'note' => (string)($proposal['note'] ?? ''), 'messageId' => (int)($proposal['messageId'] ?? 0)] : null;
+    }
+
+    private static function clearProposal(int $chatId): void
+    {
+        Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['transfer_proposal' => null], ['id' => $chatId])->execute();
+    }
+}
