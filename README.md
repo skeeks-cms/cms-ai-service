@@ -38,6 +38,10 @@ php yii rbac/init       # права SkeekS AI, выдаются админис�
         'claude-sonnet-5-5' => ['title' => 'Claude Sonnet 5.5', 'engine' => 'claude', 'efforts' => ['low', 'medium', 'high'],
             'context' => 1000000, 'input' => 2.0, 'cached' => 0.10, 'output' => 10.0],
     ],
+    // Модель записывается за движком ('codex', 'claude') или за целым профилем ('claude-kimi'). Профиль, у которого
+    // есть свои модели, предлагает только их: модели семейства другой поставщик не примет. engineModels,
+    // engineEfforts и engineContext читаются сначала по профилю, потом по движку.
+    'engineTitles' => ['claude-kimi' => 'Kimi'],                   // название профиля в окне чата
     'engineModels' => ['opencode' => 'deepseek-v4.1-flash-free'], // модель, если движок её не сообщил
     'engineEfforts' => ['codex' => ['low', 'medium', 'high']],     // глубина рассуждений по умолчанию
     'engineContext' => ['codex' => 272000],                         // окно контекста модели по умолчанию

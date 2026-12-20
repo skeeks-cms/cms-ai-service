@@ -57,6 +57,7 @@ final class ChatApi
         if ($id === null) {
             return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
                 'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
+                'engineTitles' => ModelCatalog::engineTitles($engines),
                 'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
                 + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
         }
@@ -92,6 +93,7 @@ final class ChatApi
             'model' => $chat['model'] ?? null,
             'effort' => $chat['effort'] ?? null,
             'engineEfforts' => self::engineEfforts($engines),
+            'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
