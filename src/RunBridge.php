@@ -134,7 +134,12 @@ final class RunBridge
                 || ($kind === 'screenshot' && !preg_match('/^preview-[0-9]+-(phone|desktop)\.jpg$/D', $name))) {
                 throw new BadRequestHttpException();
             }
-            $result[] = ['name' => $name, 'key' => $key, 'sha256' => $file['sha256'], 'size' => $file['size'], 'kind' => $kind];
+            // A screenshot's expiry date comes from the executor's retention setting (screenshotDays); up to ten years.
+            $expires = $file['expiresAt'] ?? null;
+            if ($expires !== null && (!is_int($expires) || $kind !== 'screenshot' || $expires <= time() || $expires > time() + 3650 * 86400)) {
+                throw new BadRequestHttpException();
+            }
+            $result[] = ['name' => $name, 'key' => $key, 'sha256' => $file['sha256'], 'size' => $file['size'], 'kind' => $kind, 'expires' => $expires];
         }
         return $result;
     }

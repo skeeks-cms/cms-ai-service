@@ -59,7 +59,7 @@ file_put_contents("$dir/log.jsonl", json_encode(['method' => $_SERVER['REQUEST_M
 header('Content-Type: application/json');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $uri === '/runs') {
     $mode = $state['mode'] ?? 'accept';
-    $codes = ['accept' => 202, 'busy' => 429, 'draining' => 503, 'reject' => 400];
+    $codes = ['accept' => 202, 'busy' => 429, 'draining' => 503, 'reject' => 400, 'disk' => 507];
     http_response_code($codes[$mode] ?? 500);
     echo json_encode($mode === 'accept' ? ['accepted' => true] : ['error' => 'Неподдерживаемая версия договора: 9']);
     return true;
@@ -279,6 +279,15 @@ try {
     $execute($r);
     $r = $run($r['id']);
     $check($r['status'] === 'failed' && str_contains($last($r), 'отклонил поручение: Неподдерживаемая версия'), 'executor refusal shown with its reason');
+
+    // --- the executor's disk is full (507): the run is closed at once with a clear text, not retried ---
+    $fake(['mode' => 'disk']);
+    $sent = $send('Диск переполнен', (int)$r['chat_id']);
+    $r = $run($sent['id']);
+    $execute($r);
+    $r = $run($r['id']);
+    $check($r['status'] === 'failed' && str_contains($last($r), 'временно не принимает поручения') && $r['lease'] === null,
+        'executor without disk space (507): the run is closed with «Сервис SkeekS AI временно не принимает поручения»');
     $fake(['mode' => 'accept']);
 
     // --- deadline: the executor ends it itself; if not, the observer does ---
@@ -325,7 +334,7 @@ try {
         $check(true, 'limit above 120 minutes refused');
     }
 
-    echo "OK: $checks checks — delivery without a held connection, run lease in the bridge, observation, stop and deadline closed by the observer, lost and released executor, unreachable, busy and refusing executor, project time limit.\n";
+    echo "OK: $checks checks — delivery without a held connection, run lease in the bridge, observation, stop and deadline closed by the observer, lost and released executor, unreachable, busy, refusing and full executor, project time limit.\n";
 } catch (Throwable $error) {
     echo get_class($error) . ': ' . $error->getMessage() . ' at ' . basename($error->getFile()) . ':' . $error->getLine() . "\n";
     $exit = 1;

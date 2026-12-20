@@ -96,9 +96,10 @@ final class ChatApi
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
             'files' => array_map(static fn(array $f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'size' => (int)$f['size'], 'message_id' => (int)$f['message_id'],
-                'kind' => $f['kind'] ?: 'file', 'inline' => Workspace::inline($f['mime'] ?: Workspace::mime($f['name']))],
+                'kind' => $f['kind'] ?: 'file', 'inline' => Workspace::inline($f['mime'] ?: Workspace::mime($f['name']))] + (self::expired($f) ? ['expired' => true] : []),
                 (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
-                    ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime'])->orderBy('a.id')->all()),
+                    ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime', 'a.store_key', 'a.expires_at',
+                        'stored' => new \yii\db\Expression('a.content IS NOT NULL')])->orderBy('a.id')->all()),
             'pending' => self::publicPending(json_decode($chat['pending'] ?? 'null', true)),
             'proposal' => Workspace::publicProposal($chat),
             'run' => $run ? self::runSummary($run) : null,
@@ -444,13 +445,26 @@ final class ChatApi
      * An attachment of the employee's own chat: ['name', 'mime', 'inline', 'content']. A new one is read from the
      * executor's store; one saved before attachments left the database still has its content here (until З1в-7).
      */
+    /**
+     * A file removed by its retention term (a screenshot after screenshotDays): the daily reconciliation dropped its
+     * key (StorageSync), the executor's store cleanup then removed the bytes; the row stays for the chat's history.
+     */
+    public static function expired(array $f): bool
+    {
+        $content = array_key_exists('stored', $f) ? (bool)$f['stored'] : ($f['content'] ?? null) !== null;
+        return ($f['store_key'] ?? null) === null && !$content && !empty($f['expires_at']) && (int)$f['expires_at'] <= time();
+    }
+
     public static function file(int $chatId, int $fileId): array
     {
         $chat = self::find($chatId);
         $file = (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
-            ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.content', 'a.store_key', 'a.mime'])->one();
+            ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.content', 'a.store_key', 'a.mime', 'a.kind', 'a.expires_at'])->one();
         if (!$file) {
             throw new NotFoundHttpException();
+        }
+        if (self::expired($file)) {
+            throw new \yii\web\HttpException(410, ($file['kind'] === 'screenshot' ? 'Снимок' : 'Файл') . ' удалён по сроку хранения.');
         }
         $content = $file['store_key'] !== null ? Workspace::stored((int)$chat['site_id'], (string)$file['store_key'])
             : (is_resource($file['content']) ? stream_get_contents($file['content']) : (string)$file['content']);
@@ -586,7 +600,7 @@ final class ChatApi
         foreach ($attachments as $file) {
             Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
                 'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'content' => null, 'kind' => $file['kind'],
-                'sha256' => $file['sha256'], 'store_key' => $file['key'], 'mime' => Workspace::mime($file['name']),
+                'sha256' => $file['sha256'], 'store_key' => $file['key'], 'mime' => Workspace::mime($file['name']), 'expires_at' => $file['expires'] ?? null,
             ])->execute();
         }
         if ($proposal !== null) {

@@ -131,6 +131,8 @@ final class Workspace
             case 404: throw new NotFoundHttpException($text ?: 'Не найдено.');
             case 409: throw new ConflictHttpException($text ?: 'Файлы сейчас меняются, повторите.');
             case 413: throw new HttpException(413, $text ?: 'Файл слишком большой.');
+            // A full quota: the executor says what is full and what to do (step З1в-6).
+            case 507: throw new HttpException(507, $text ?: 'В проекте закончилось место.');
         }
         Yii::warning("Executor answered $status: $text", __METHOD__);
         throw new ServerErrorHttpException('Исполнитель SkeekS AI не выполнил операцию.');
@@ -175,7 +177,38 @@ final class Workspace
         }
         $data = self::answer($status, $data, 'Чтение проекта');
         self::reconcile($site, is_array($data['files'] ?? null) ? $data['files'] : [], $data['main'] ?? null);
-        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($site), 'canWrite' => self::can(true)];
+        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($site), 'canWrite' => self::can(true), 'usage' => self::usage($site)];
+    }
+
+    /**
+     * How much the project takes at the executor and its quota, for the window («занято / всего»): asked from the
+     * executor (it measures with a short cache) and kept on cms_ai_workspace; the kept value when it does not answer.
+     *
+     * @return array{used:int,quota:int,percent:float,measuredAt:int,stale?:bool}|null
+     */
+    public static function usage(int $site): ?array
+    {
+        [$status, $data] = ExecutorClient::json('GET', self::base($site, null) . '/usage');
+        if ($status === 200 && is_array($data) && isset($data['used'], $data['quota'])) {
+            self::keepUsage($site, $data);
+            return ['used' => (int)$data['used'], 'quota' => (int)$data['quota'], 'percent' => (float)($data['percent'] ?? 0), 'measuredAt' => (int)floor(($data['measuredAt'] ?? 0) / 1000)];
+        }
+        $row = (new Query())->from(self::TABLE)->where(['site_id' => $site])->select(['used_bytes', 'quota_bytes', 'usage_at'])->one();
+        if (!$row || $row['used_bytes'] === null || !$row['quota_bytes']) {
+            return null;
+        }
+        return ['used' => (int)$row['used_bytes'], 'quota' => (int)$row['quota_bytes'], 'percent' => round((int)$row['used_bytes'] / (int)$row['quota_bytes'] * 100, 1),
+            'measuredAt' => (int)$row['usage_at'], 'stale' => true];
+    }
+
+    /** The executor's usage answer on cms_ai_workspace: used, quota, when measured, when the last backup was made. */
+    public static function keepUsage(int $site, array $data): void
+    {
+        $values = ['used_bytes' => max(0, (int)$data['used']), 'quota_bytes' => max(0, (int)$data['quota']), 'usage_at' => time(), 'updated_at' => time()];
+        if (is_array($data['backup'] ?? null) && !empty($data['backup']['ok']) && (int)($data['backup']['at'] ?? 0) > 0) {
+            $values['backup_at'] = (int)$data['backup']['at'];
+        }
+        Yii::$app->db->createCommand()->upsert(self::TABLE, ['site_id' => $site, 'state' => 'active', 'created_at' => time()] + $values, $values)->execute();
     }
 
     /** A file of the project or of the draft: [name, content, sha, kind]. */
@@ -378,6 +411,21 @@ final class Workspace
     public static function applyChanges(int $site, array $changes, ?int $user, ?int $chat, ?int $run, ?string $main): void
     {
         $db = Yii::$app->db;
+        $outer = $db->getTransaction() === null ? $db->beginTransaction() : null;
+        try {
+            // The same row lock as the reconciliation: a list read before this change is not applied over it.
+            self::lockRow($site);
+            self::applyLocked($site, $changes, $user, $chat, $run, $main);
+            $outer?->commit();
+        } catch (\Throwable $e) {
+            $outer?->rollBack();
+            throw $e;
+        }
+    }
+
+    private static function applyLocked(int $site, array $changes, ?int $user, ?int $chat, ?int $run, ?string $main): void
+    {
+        $db = Yii::$app->db;
         $now = time();
         foreach ($changes as $change) {
             $path = is_array($change) ? (string)($change['path'] ?? '') : '';
@@ -395,12 +443,44 @@ final class Workspace
         self::totals($site, $main, false);
     }
 
-    /** The full list of the project from the executor: the pointer becomes equal to it (who changed a file is kept while its git id is the same). */
-    public static function reconcile(int $site, array $files, ?string $main): void
+    /**
+     * The full list of the project from the executor: the pointer becomes equal to it (who changed a file is kept while
+     * its git id is the same). Returns what differed: ['added' => paths, 'changed' => paths, 'removed' => paths], or
+     * null when $before (the project's row read before the list was asked) is no longer current: a run or a transfer
+     * changed the project meanwhile and the list is older than the pointer.
+     */
+    public static function reconcile(int $site, array $files, ?string $main, ?array $before = null): ?array
     {
         $db = Yii::$app->db;
+        $outer = $db->getTransaction() === null ? $db->beginTransaction() : null;
+        try {
+            $result = self::reconcileLocked($site, $files, $main, $before);
+            $outer?->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            $outer?->rollBack();
+            throw $e;
+        }
+    }
+
+    /** The project's row locked: applyChanges of a run or a transfer waits, a list older than them is not applied. */
+    private static function lockRow(int $site): ?array
+    {
+        $db = Yii::$app->db;
+        $db->createCommand()->upsert(self::TABLE, ['site_id' => $site, 'state' => 'active', 'created_at' => time(), 'updated_at' => time()], false)->execute();
+        return $db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE site_id = :s FOR UPDATE', [':s' => $site])->queryOne() ?: null;
+    }
+
+    private static function reconcileLocked(int $site, array $files, ?string $main, ?array $before): ?array
+    {
+        $db = Yii::$app->db;
+        $row = self::lockRow($site);
+        if ($before !== null && ($row['main'] ?? null) !== ($before['main'] ?? null)) {
+            return null;
+        }
         $known = (new Query())->from(self::FILE)->where(['site_id' => $site])->select(['sha', 'path'])->indexBy('path')->column();
         $seen = [];
+        $diff = ['added' => [], 'changed' => [], 'removed' => []];
         foreach ($files as $file) {
             $path = is_array($file) ? (string)($file['path'] ?? '') : '';
             if ($path === '' || mb_strlen($path) > self::PATH_LENGTH || ($file['type'] ?? 'file') !== 'file') {
@@ -413,13 +493,16 @@ final class Workspace
             }
             $values = ['size' => max(0, (int)($file['size'] ?? 0)), 'kind' => self::kind($file['kind'] ?? null), 'sha' => $sha, 'updated_at' => time()]
                 + (array_key_exists($path, $known) ? ['changed_by' => null, 'chat_id' => null, 'run_id' => null] : []);
+            $diff[array_key_exists($path, $known) ? 'changed' : 'added'][] = $path;
             $db->createCommand()->upsert(self::FILE, ['site_id' => $site, 'path' => $path] + $values, $values)->execute();
         }
         $gone = array_values(array_diff(array_keys($known), array_keys($seen)));
         foreach (array_chunk($gone, 200) as $chunk) {
             $db->createCommand()->delete(self::FILE, ['site_id' => $site, 'path' => $chunk])->execute();
         }
+        $diff['removed'] = $gone;
         self::totals($site, $main, true);
+        return $diff;
     }
 
     /** The pointer of the project for the window: who changed each file and when. */

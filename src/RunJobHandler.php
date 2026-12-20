@@ -183,6 +183,11 @@ final class RunJobHandler extends AbstractJobHandler
         if ($status === 429 || $status === 503) {
             return 'busy';
         }
+        if ($status === 507) {
+            // The machine's disk is above the executor's limit (quota.diskFullPercent): no new runs until it is freed.
+            self::close($run, 'failed', 'Сервис SkeekS AI временно не принимает поручения: на машине исполнения заканчивается место. Повторите поручение позже или сообщите администратору.');
+            throw new JobPermanentException('Исполнитель не принимает поручения: на машине мало места (507).');
+        }
         if ($status >= 400 && $status < 500) {
             $reason = is_array($answer) ? (string)($answer['error'] ?? '') : '';
             self::close($run, 'failed', 'Исполнитель отклонил поручение' . ($reason !== '' ? ': ' . mb_substr($reason, 0, 300) : '.'));

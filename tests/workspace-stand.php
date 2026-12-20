@@ -54,7 +54,7 @@ ExecutorClient::$transport = static function (string $method, string $path, arra
     if (($answers['down'] ?? false) === true) {
         return [0, [], null];
     }
-    if ($method === 'PUT' && preg_match('~^/store/(\d+)$~', $path, $m)) {
+    if ($method === 'PUT' && !isset($answers['~^PUT /store/~']) && preg_match('~^/store/(\d+)$~', $path, $m)) {
         $sha = hash('sha256', (string)$body);
         $store["$m[1]/$sha"] = $body;
         return $json(200, ['key' => "$m[1]/$sha", 'sha256' => $sha, 'size' => strlen((string)$body)]);
@@ -222,7 +222,86 @@ try {
     $answers['~^POST /workspaces/' . $site . '/chats/' . (int)$fresh['chatId'] . '/transfer$~'] = [200, ['state' => 'nothing']];
     $check($throws(fn() => Workspace::transfer((int)$fresh['chatId'], [], []), yii\web\ConflictHttpException::class), 'transfer while the chat has a run in the queue — conflict');
 
-    echo "OK: $checks checks — attachments in the executor's store, answer files and the agent's proposal, the draft state, the project pointer, uploads, deletes, transfer with a divergence and decisions per file, paths, a chat without a draft, an unreachable executor.\n";
+    // --- storage (З1в-6): a full quota, usage in the window, screenshot expiry, the daily reconciliation ---
+    unset($answers['~^PUT /workspaces/~']);
+    $answers['~^PUT /workspaces/' . $site . '/files~'] = [507, ['error' => 'В проекте занято 2 ГБ из 2 ГБ — места для файла 5 КБ нет. Удалите ненужные файлы в «Файлах проекта».',
+        'reason' => 'quota', 'scope' => 'project', 'used' => 2147483648, 'quota' => 2147483648]];
+    $full = null;
+    try { Workspace::upload(null, 'docs/big.txt', 'x', ''); } catch (yii\web\HttpException $e) { $full = $e; }
+    $check($full !== null && $full->statusCode === 507 && str_starts_with($full->getMessage(), 'В проекте занято 2 ГБ из 2 ГБ'), 'a full quota: the upload ends with 507 and the executor\'s text for the window');
+    unset($answers['~^PUT /workspaces/' . $site . '/files~']);
+    $answers['~^PUT /store/~'] = [507, ['error' => 'В проекте занято 2 ГБ из 2 ГБ — места для файла 1 КБ нет.', 'reason' => 'quota']];
+    $full = null;
+    try { ChatApi::send(['message' => 'x', 'clientKey' => 'ws-' . bin2hex(random_bytes(8)), 'engine' => 'codex'], [['name' => 'b.txt', 'bytes' => 'b']]); }
+    catch (yii\web\HttpException $e) { $full = $e; }
+    $check($full !== null && $full->statusCode === 507 && str_contains($full->getMessage(), 'В проекте занято'), 'a full quota: a message with an attachment is refused with what is full');
+    $answers['~^GET /workspaces/' . $site . '/usage~'] = [200, ['project' => $site, 'used' => 3 * 1048576, 'quota' => 2048 * 1048576, 'percent' => 0.1,
+        'measuredAt' => (int)(microtime(true) * 1000), 'chats' => [], 'backup' => ['ok' => true, 'at' => 1797000000, 'snapshot' => 'abc']]];
+    $withUsage = Workspace::listing(null);
+    $ws = (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->one();
+    $check($withUsage['usage']['used'] === 3 * 1048576 && $withUsage['usage']['quota'] === 2048 * 1048576 && empty($withUsage['usage']['stale'])
+        && (int)$ws['used_bytes'] === 3 * 1048576 && (int)$ws['quota_bytes'] === 2048 * 1048576 && (int)$ws['backup_at'] === 1797000000, 'the project list carries «used / quota», kept on the workspace with the last backup');
+    unset($answers['~^GET /workspaces/' . $site . '/usage~']);
+    $check(Workspace::usage($site)['stale'] === true && Workspace::usage($site)['used'] === 3 * 1048576, 'usage without an answer of the executor: the kept value, marked stale');
+
+    unset($answers['~^PUT /store/~']);
+    $shotRun = ChatApi::send(['message' => 'Сними страницу', 'clientKey' => 'ws-' . bin2hex(random_bytes(8)), 'engine' => 'codex'], []);
+    $db->createCommand()->update(ChatApi::RUN, ['lease' => str_repeat('S', 43)], ['id' => $shotRun['id']])->execute();
+    $shotRun = ChatApi::findRun((int)$shotRun['id']);
+    $bridge('agentStart', $shotRun);
+    $jpg = Workspace::store($site, "\xFF\xD8\xFFснимок");
+    $shot = ['name' => 'preview-1-phone.jpg', 'kind' => 'screenshot'] + $jpg;
+    $check($throws(fn() => $bridge('agentFinish', $shotRun, ['text' => 'x', 'attachments' => [$shot + ['expiresAt' => time() - 5]]]), yii\web\BadRequestHttpException::class)
+        && $throws(fn() => $bridge('agentFinish', $shotRun, ['text' => 'x', 'attachments' => [['name' => 'r.txt', 'kind' => 'file', 'expiresAt' => time() + 60] + $report]]), yii\web\BadRequestHttpException::class),
+        'agentFinish: an expiry in the past, or on a file that is not a screenshot, is refused');
+    $bridge('agentFinish', $shotRun, ['text' => 'Снимок готов', 'usage' => null, 'attachments' => [$shot + ['expiresAt' => time() + 90 * 86400]]]);
+    $shotRow = (new Query())->from(ChatApi::ATTACHMENT . ' a')->innerJoin(ChatApi::MESSAGE . ' m', 'm.id = a.message_id')
+        ->where(['m.chat_id' => $shotRun['chat_id'], 'a.kind' => 'screenshot'])->select('a.*')->one();
+    $check(abs((int)$shotRow['expires_at'] - (time() + 90 * 86400)) < 60 && $shotRow['store_key'] === $jpg['key'], 'a screenshot keeps its expiry date from the executor (90 days)');
+    $db->createCommand()->update(ChatApi::ATTACHMENT, ['expires_at' => time() - 1], ['id' => $shotRow['id']])->execute();
+
+    // The daily reconciliation: the pointer differs from the executor's list, the store gets the live keys, usage and archived drafts.
+    $db->createCommand()->insert(Workspace::FILE, ['site_id' => $site, 'path' => 'ghost/old.txt', 'size' => 1, 'kind' => 'text', 'sha' => $sha('8'), 'updated_at' => time()])->execute();
+    $answers['~^GET /workspaces/' . $site . '/index$~'] = [200, ['scope' => 'project', 'main' => $sha('6'), 'files' => [
+        ['path' => 'site/index.html', 'name' => 'index.html', 'type' => 'file', 'size' => 20, 'sha' => $sha('7'), 'kind' => 'text'],
+        ['path' => 'site/new.css', 'name' => 'new.css', 'type' => 'file', 'size' => 4, 'sha' => $sha('4'), 'kind' => 'text']]]];
+    $answers['~^POST /store/' . $site . '/sweep$~'] = [200, ['project' => $site, 'kept' => 3, 'marked' => 1, 'removed' => 2, 'young' => 0, 'freedBytes' => 1234]];
+    $answers['~^GET /workspaces/' . $site . '/usage~'] = [200, ['project' => $site, 'used' => 5 * 1048576, 'quota' => 2048 * 1048576, 'percent' => 0.2,
+        'measuredAt' => (int)(microtime(true) * 1000), 'chats' => [['chat' => $chatId, 'state' => 'archived', 'bytes' => 100]]]];
+    $journal = [];
+    $before = count($calls);
+    $summary = skeeks\cms\ai\service\StorageSync::run(static function (string $level, string $message, array $data) use (&$journal): void { $journal[] = [$level, $message, $data]; });
+    $pointer = (new Query())->from(Workspace::FILE)->where(['site_id' => $site])->select('path')->column();
+    $sweep = array_values(array_filter(array_slice($calls, $before), static fn($c) => $c['method'] === 'POST' && str_ends_with($c['path'], '/sweep')))[0] ?? null;
+    $keep = $sweep ? json_decode((string)$sweep['body'], true)['keep'] : [];
+    $check(in_array('site/new.css', $pointer, true) && !in_array('ghost/old.txt', $pointer, true) && !in_array('img/logo.png', $pointer, true),
+        'reconciliation: the pointer is brought to the executor\'s list (a missing file added, gone ones removed)');
+    $check((bool)array_filter($journal, static fn($j) => $j[0] === 'warning' && str_contains($j[1], 'расходился') && $j[2]['added'] === 1 && in_array('ghost/old.txt', $j[2]['paths'], true)),
+        'reconciliation: what differed is written to the journal as a warning, with paths');
+    $check($sweep !== null && in_array($report['sha256'], $keep, true) && in_array(hash('sha256', $brief), $keep, true) && !in_array($jpg['sha256'], $keep, true)
+        && count(array_filter($keep, static fn($k) => !preg_match('/^[0-9a-f]{64}$/', $k))) === 0, 'store cleanup: the executor gets every live key of the project, an expired screenshot is not among them');
+    $expiredRow = (new Query())->from(ChatApi::ATTACHMENT)->where(['id' => $shotRow['id']])->one();
+    $gone = null;
+    try { ChatApi::file((int)$shotRun['chat_id'], (int)$shotRow['id']); } catch (yii\web\HttpException $e) { $gone = $e; }
+    $listed = array_values(array_filter(ChatApi::chat((int)$shotRun['chat_id'])['files'], static fn($f) => $f['id'] === (int)$shotRow['id']))[0] ?? [];
+    $check($expiredRow['store_key'] === null && $gone !== null && $gone->statusCode === 410 && $gone->getMessage() === 'Снимок удалён по сроку хранения.' && ($listed['expired'] ?? false) === true,
+        'an expired screenshot: its key dropped, the chat shows «Снимок удалён по сроку хранения»');
+    $ws = (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->one();
+    $check((int)$ws['used_bytes'] === 5 * 1048576 && (int)$ws['swept_at'] > 0 && ChatApi::find($chatId)['workspace_state'] === 'archived' && $summary['removed'] >= 2 && $summary['expired'] >= 1,
+        'reconciliation: usage and the time of the cleanup kept, the archived draft marked on its chat, the summary for the job');
+    $db->createCommand()->update(Workspace::TABLE, ['main' => $sha('9'), 'updated_at' => time()], ['site_id' => $site])->execute();
+    $check(Workspace::reconcile($site, [], $sha('6'), ['main' => $sha('6')]) === null && (new Query())->from(Workspace::FILE)->where(['site_id' => $site])->exists(),
+        'a list read before a newer change of the project is not applied (the pointer is not emptied)');
+    $answers['down'] = true;
+    $before = count($calls);
+    $down = skeeks\cms\ai\service\StorageSync::run();
+    $answers['down'] = false;
+    $check(!empty($down['unavailable']) && !array_filter(array_slice($calls, $before), static fn($c) => str_ends_with($c['path'], '/sweep')), 'executor unreachable: the reconciliation stops, nothing is cleaned');
+    $type = Yii::$app->jobRegistry->get(skeeks\cms\ai\service\StorageSync::JOB_TYPE) ?? null;
+    $schedule = Yii::$app->has('cmsAgent') ? (Yii::$app->cmsAgent->jobs[skeeks\cms\ai\service\StorageSync::JOB_TYPE] ?? null) : null;
+    $check($type !== null && $type->queue === 'maintenance' && ($schedule['interval'] ?? 0) === 86400, 'the job type cms-ai.storage is registered on maintenance with a daily system schedule');
+
+    echo "OK: $checks checks — attachments in the executor's store, answer files and the agent's proposal, the draft state, the project pointer, uploads, deletes, transfer with a divergence and decisions per file, paths, a chat without a draft, an unreachable executor; storage: 507 in the window and on a message, usage, screenshot expiry, the daily reconciliation.\n";
 } catch (Throwable $error) {
     echo get_class($error) . ': ' . $error->getMessage() . ' at ' . basename($error->getFile()) . ':' . $error->getLine() . "\n";
     $exit = 1;
