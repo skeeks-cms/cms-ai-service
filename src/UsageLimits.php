@@ -16,8 +16,8 @@ use yii\web\TooManyRequestsHttpException;
  * Project params, all optional; a missing, zero or empty value means "no limit" (the default: everything off):
  *
  *     'cmsAi' => ['limits' => [
- *         'user'    => ['runsPerDay' => 60, 'tokensPerDay' => 8000000, 'runsPerMonth' => 800, 'tokensPerMonth' => 100000000, 'parallel' => 2],
- *         'project' => ['runsPerDay' => 150, 'tokensPerDay' => 20000000, 'runsPerMonth' => 2000, 'tokensPerMonth' => 250000000, 'parallel' => 3],
+ *         'user'    => ['runsPerDay' => 100, 'tokensPerDay' => 5000000, 'runsPerMonth' => 1500, 'tokensPerMonth' => 60000000, 'parallel' => 2],
+ *         'project' => ['runsPerDay' => 250, 'tokensPerDay' => 12000000, 'runsPerMonth' => 4000, 'tokensPerMonth' => 150000000, 'parallel' => 3],
  *     ]]
  *
  * The check runs only before a new order (ChatApi::send). A confirmation of an action shown in the chat and the
