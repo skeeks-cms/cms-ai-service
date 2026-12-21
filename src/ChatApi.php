@@ -81,7 +81,7 @@ final class ChatApi
                 'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
                 'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
                 // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
-                'units' => UnitGate::state($scope['site_id'], null, (string)($engines[0] ?? ''), ''),
+                'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), ''),
                 'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
                 + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
         }
@@ -91,14 +91,27 @@ final class ChatApi
         $run = self::latestRun((int)$chat['id']);
         $events = $run && in_array($run['status'], self::ACTIVE, true) ? self::runEvents((int)$run['id']) : [];
         $runStats = [];
+        // With accounting on: units of the answer for everybody (unitsEstimated — counted by time, unitsUnknown — a run
+        // without units: no rate for its model); tokens, the model and the price only to those who may see them.
+        $units = UnitGate::enabled();
+        $tokens = self::showTokens();
         foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id']])->andWhere(['not in', 'status', self::ACTIVE])
-            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at'])->all() as $row) {
+            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis'])->all() as $row) {
             $stat = &$runStats[$row['message_id']];
-            $stat['tokens'] = ($stat['tokens'] ?? 0) + (int)$row['tokens_input'] + (int)$row['tokens_output'];
-            $stat['cached'] = ($stat['cached'] ?? 0) + (int)$row['tokens_cached'];
+            if ($tokens) {
+                $stat['tokens'] = ($stat['tokens'] ?? 0) + (int)$row['tokens_input'] + (int)$row['tokens_output'];
+                $stat['cached'] = ($stat['cached'] ?? 0) + (int)$row['tokens_cached'];
+            }
             $stat['seconds'] = ($stat['seconds'] ?? 0) + max(0, (int)$row['finished_at'] - (int)$row['created_at']);
-            $stat['cost'] = $row['cost_usd'] === null ? ($stat['cost'] ?? null) : (($stat['cost'] ?? 0) + (float)$row['cost_usd']);
-            $stat['model'] = $row['model'] ? ModelCatalog::title((string)$row['model']) : ($stat['model'] ?? null);
+            if ($tokens) {
+                $stat['cost'] = $row['cost_usd'] === null ? ($stat['cost'] ?? null) : (($stat['cost'] ?? 0) + (float)$row['cost_usd']);
+                $stat['model'] = $row['model'] ? ModelCatalog::title((string)$row['model']) : ($stat['model'] ?? null);
+            }
+            if ($units) {
+                $stat['units'] = ($stat['units'] ?? 0) + (int)$row['units'];
+                $stat['unitsEstimated'] = ($stat['unitsEstimated'] ?? false) || $row['units_basis'] === 'time';
+                $stat['unitsUnknown'] = ($stat['unitsUnknown'] ?? false) || $row['units'] === null;
+            }
             unset($stat);
         }
         $steps = [];
@@ -120,7 +133,7 @@ final class ChatApi
             'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
             'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
-            'units' => UnitGate::state($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
+            'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
@@ -134,7 +147,7 @@ final class ChatApi
             'events' => $events,
             'steps' => (object)$steps,
             'runStats' => (object)$runStats,
-            'context' => self::contextOf((int)$chat['id'], (string)$chat['engine']),
+            'context' => self::contextOf((int)$chat['id'], (string)$chat['engine'], self::showTokens()),
             'lastEventId' => (int)((new Query())->from(self::EVENT)->where(['chat_id' => $chat['id']])->max('id') ?: 0),
         ] + Workspace::chatState($chat);
     }
@@ -429,14 +442,27 @@ final class ChatApi
             // closed before units were counted and not recalculated yet).
             'units' => 'SUM(r.units)', 'unitsUnknown' => "SUM(r.units IS NULL AND r.status NOT IN ('queued', 'running'))",
             'seconds' => 'SUM(GREATEST(0, COALESCE(r.finished_at, r.updated_at) - r.created_at))'];
+        // With accounting on, tokens, models and the price reach only those who may see them (showTokens): the rest get
+        // runs, time and units; unitsEstimated — runs counted by time.
+        $units = UnitGate::enabled();
+        $tokens = self::showTokens();
+        if ($units) {
+            $sum['unitsEstimated'] = "SUM(r.units_basis = 'time')";
+        }
+        $order = $units ? ['units' => SORT_DESC] : ['input' => SORT_DESC];
         $base = static fn() => (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
             ->where(['c.site_id' => $scope['site_id']]);
-        $cast = static function (array $rows): array {
+        $cast = static function (array $rows) use ($units, $tokens): array {
             foreach ($rows as &$row) {
-                foreach (['runs', 'input', 'cached', 'output', 'unpriced', 'seconds', 'units', 'unitsUnknown'] as $k) {
-                    $row[$k] = (int)($row[$k] ?? 0);
+                foreach (['runs', 'input', 'cached', 'output', 'unpriced', 'seconds', 'units', 'unitsUnknown', 'unitsEstimated'] as $k) {
+                    if (array_key_exists($k, $row)) {
+                        $row[$k] = (int)($row[$k] ?? 0);
+                    }
                 }
                 $row['cost'] = $row['cost'] === null ? null : round((float)$row['cost'], 4);
+                if (!$tokens) {
+                    unset($row['input'], $row['cached'], $row['output'], $row['cost'], $row['unpriced'], $row['model']);
+                }
             }
             return $rows;
         };
@@ -447,14 +473,16 @@ final class ChatApi
         }
         $mine = $base()->andWhere(['r.created_by' => $scope['owner_id']])->andWhere(['>=', 'r.created_at', $since]);
         $result['mine'] = $cast([(clone $mine)->select($sum)->one()])[0];
-        $result['mineByModel'] = $cast((clone $mine)->select(['model' => "COALESCE(r.model, '')"] + $sum)->groupBy('r.model')->orderBy(['output' => SORT_DESC])->all());
-        $result['mineByChat'] = $cast((clone $mine)->select(['chat' => 'c.id', 'title' => 'c.title'] + $sum)->groupBy('c.id')->orderBy(['input' => SORT_DESC])->limit(10)->all());
-        $result['mineByProject'] = $cast((clone $mine)->leftJoin(['p' => '{{%cms_project}}'], 'p.id = c.project_id')
-            ->select(['project' => "COALESCE(p.name, '')"] + $sum)->groupBy('c.project_id')->orderBy(['input' => SORT_DESC])->all());
-        foreach ($result['mineByModel'] as &$row) {
+        // Titles come before the cast: it drops the model's code for those who may not see tokens.
+        $byModel = (clone $mine)->select(['model' => "COALESCE(r.model, '')"] + $sum)->groupBy('r.model')->orderBy($units ? $order : ['output' => SORT_DESC])->all();
+        foreach ($byModel as &$row) {
             $row['title'] = $row['model'] !== '' ? ModelCatalog::title($row['model']) : 'Модель не указана';
         }
         unset($row);
+        $result['mineByModel'] = $cast($byModel);
+        $result['mineByChat'] = $cast((clone $mine)->select(['chat' => 'c.id', 'title' => 'c.title'] + $sum)->groupBy('c.id')->orderBy($order)->limit(10)->all());
+        $result['mineByProject'] = $cast((clone $mine)->leftJoin(['p' => '{{%cms_project}}'], 'p.id = c.project_id')
+            ->select(['project' => "COALESCE(p.name, '')"] + $sum)->groupBy('c.project_id')->orderBy($order)->all());
         // Limits of the employee and of the project with their use (UsageLimits); an administrator also sees every
         // employee's use against the employee limits.
         $result['limits'] = UsageLimits::state($scope['site_id'], $scope['owner_id']);
@@ -462,6 +490,11 @@ final class ChatApi
         // null with accounting off or without a service.
         $account = UnitGate::enabled() ? UnitGate::projectAccount($scope['site_id']) : null;
         $result['units'] = $account === null ? null : UnitGate::summary($account);
+        if ($units) {
+            // The window shows units instead of tokens; tokens (and the price) only next to them for those who may see them.
+            $result['unitsEnabled'] = true;
+            $result['tokens'] = $tokens;
+        }
         if (Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
             $userLimits = UsageLimits::config()['user'] ?? [];
             if ($userLimits) {
@@ -480,7 +513,7 @@ final class ChatApi
             $result['account'] = $cast([(clone $all)->select($sum)->one()])[0];
             $result['accountByUser'] = $cast((clone $all)->leftJoin(['u' => '{{%cms_user}}'], 'u.id = r.created_by')
                 ->select(['user' => "COALESCE(NULLIF(TRIM(CONCAT_WS(' ', u.last_name, u.first_name)), ''), u.username, r.created_by)"] + $sum)
-                ->groupBy('r.created_by')->orderBy(['input' => SORT_DESC])->all());
+                ->groupBy('r.created_by')->orderBy($order)->all());
         }
         return $result;
     }
@@ -582,7 +615,7 @@ final class ChatApi
      * size of the last model call against the model window; the service's own parts estimated from
      * characters (~3 per token), the rest is the engine's own prompt and the session history.
      */
-    private static function contextOf(int $chatId, string $engine): ?array
+    private static function contextOf(int $chatId, string $engine, bool $showTokens = true): ?array
     {
         $run = (new Query())->from(self::RUN)->where(['chat_id' => $chatId])->andWhere(['not', ['context' => null]])
             ->orderBy(['id' => SORT_DESC])->select(['context', 'model'])->one();
@@ -609,6 +642,13 @@ final class ChatApi
         $windowSource = $window ? 'catalog' : null;
         if (!$window && ($reported = (int)($context['window'] ?? 0)) > 0) {
             [$window, $windowSource] = [$reported, 'engine'];
+        }
+        if (!$showTokens) {
+            // Without tokens (accounting on, not an administrator): how full the context is and of what, in shares only.
+            return ['hidden' => true, 'known' => $used > 0, 'percent' => $window && $used ? min(100, (int)round($used * 100 / $window)) : null,
+                'compacting' => $window && $used >= (int)floor($window * 0.95),
+                'parts' => array_map(static fn(array $p) => ['key' => $p['key'], 'title' => $p['title'],
+                    'share' => $used > 0 ? round(min($p['tokens'], $used) * 100 / $used, 1) : null], $used > 0 ? $parts : array_slice($parts, 0, -1))];
         }
         return ['used' => $used, 'cached' => (int)($context['lastCached'] ?? 0), 'window' => $window, 'windowSource' => $windowSource,
             'compactAt' => $window ? (int)floor($window * 0.95) : 0, 'model' => $model !== '' ? ModelCatalog::title($model) : null,
@@ -831,6 +871,36 @@ final class ChatApi
     private static function runSummary(array $run): array
     {
         return ['id' => (int)$run['id'], 'status' => $run['status'], 'cancelRequested' => (bool)$run['cancel_requested_at']];
+    }
+
+    /**
+     * Who sees tokens, the model and the price of runs (platform-plan crm/ai-units.md 6.1, owner 21.12.2026): with
+     * accounting off — everybody, as before; on — only an administrator (PERMISSION_ROLE_ADMIN_ACCESS). The rest see units.
+     * The service decides: the fields never reach the window of those who may not see them.
+     */
+    public static function showTokens(): bool
+    {
+        return !UnitGate::enabled() || Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS);
+    }
+
+    /**
+     * The unit account for the window (UnitGate::state) with the warning line (UnitNotice) while orders are accepted and,
+     * for an administrator, the link to the service card where units are granted. Null with accounting off.
+     */
+    private static function unitsState(int $siteId, ?array $chat, string $engine, string $model): ?array
+    {
+        $state = UnitGate::state($siteId, $chat, $engine, $model);
+        if ($state === null) {
+            return null;
+        }
+        $state['warning'] = $state['refusal'] === null && $state['connected'] ? UnitNotice::warning($state) : null;
+        $state['serviceLink'] = null;
+        $account = $state['connected'] ? UnitGate::accountFor($siteId, $chat) : null;
+        if ($account !== null && Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
+            $deal = (int)(UnitAccount::find($account)['cms_deal_id'] ?? 0);
+            $state['serviceLink'] = self::recordLink('cms_deal_', $deal);
+        }
+        return $state;
     }
 
     /** The executor's internal fields stay on the server; the client needs the tool and arguments to show. */
