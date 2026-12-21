@@ -8,7 +8,7 @@
  *
  * Part one works on services, accounts, chats and runs it creates in one transaction that is rolled back. Part two
  * (parallel debits) needs committed rows: it creates its own service and account and removes them at the end.
- * Needs the migration m261221_180000 on the stand database.
+ * Needs the migrations m261221_180000 and m261221_200000 on the stand database.
  *
  *   SKEEKS_AI_TEST=local php /shared-vendor/skeeks/cms-ai-service/tests/wallet-stand.php
  */
@@ -220,13 +220,19 @@ if ($exit === 0) {
         $chat = (int)$db->lastInsertID;
         $db->createCommand()->insert(ChatApi::MESSAGE, ['chat_id' => $chat, 'role' => 'user', 'text' => 'x', 'created_at' => $now])->execute();
         $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chat, 'message_id' => (int)$db->lastInsertID, 'request_key' => str_repeat('b', 64),
-            'engine' => 'codex', 'status' => 'running', 'state' => '{}', 'created_by' => 1, 'created_at' => $now, 'updated_at' => $now])->execute();
+            'engine' => 'codex', 'status' => 'running', 'state' => '{}', 'created_by' => 1, 'created_at' => $now, 'updated_at' => $now,
+            'account_id' => $account])->execute();
         $run = (int)$db->lastInsertID;
+        // A working run of the same project accepted without accounting (no account_id) does not hold the burn.
+        $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chat, 'message_id' => (int)(new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat])->max('id'),
+            'request_key' => str_repeat('c', 64), 'engine' => 'codex', 'status' => 'running', 'state' => '{}', 'created_by' => 1,
+            'created_at' => $now, 'updated_at' => $now])->execute();
         $after = $termEnd + 60;
         $ok(UnitAccount::activeRuns($account) === 1 && UnitAccount::burn($account, $after)['status'] === 'active' && $balance($account) === 1000000,
             'the burn skips an account while its run is working');
         UnitAccount::debit($account, ['site_id' => $site] + ChatApi::findRun($run), $fakeUnits(250000));
         $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'finished_at' => $after], ['id' => $run])->execute();
+        $ok(UnitAccount::activeRuns($account) === 0, 'runs of the account are found by their account_id, not by the project');
         $burn = UnitAccount::burn($account, $after + 60);
         $ok($burn['status'] === 'burned' && (int)$burn['entry']['amount'] === -750000 && $burn['entry']['source'] === 'burn:' . date('Y-m-d', $termEnd)
             && $balance($account) === 0, 'after the run is debited from this term the rest burns: burn:<end>');

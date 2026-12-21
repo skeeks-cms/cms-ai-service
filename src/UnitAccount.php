@@ -29,7 +29,8 @@ use yii\db\Query;
  *   burnt by a renewal, `bill:<payment event>` an automatic grant later. An operation repeated with a key already in
  *   the journal changes nothing and returns the entry written the first time (`repeated` = true).
  *
- * Not wired to runs yet (step У2-3): the debit is called by ChatApi::finish only then.
+ * Wired to runs by UnitGate (step У2-3): with params cmsAi.units.enabled a run copies its chat's account and
+ * ChatApi::finish debits it; the acceptance check of a new order reads the balance under the account lock.
  */
 final class UnitAccount
 {
@@ -272,7 +273,7 @@ final class UnitAccount
 
     /**
      * The burn of a term that is over: one entry `burn:<Y-m-d of the end>` for the whole positive balance. Skips an
-     * account with a run still working on its projects (it finishes and is debited from this term; the next call burns),
+     * account with a run of it still working (it finishes and is debited from this term; the next call burns),
      * a debt (never burnt) and a term not over.
      *
      * @return array{status:string, entry:?array} status: burned, repeated, not_due, nothing, active
@@ -301,12 +302,13 @@ final class UnitAccount
         });
     }
 
-    /** Runs working now in the account's projects (chats of its sites). */
+    /**
+     * Runs spending from the account that are working now (cms_ai_run.account_id, step У2-3): a run is debited from the
+     * account it was accepted with, whatever project the account serves later.
+     */
     public static function activeRuns(int $accountId): int
     {
-        return (int)(new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')
-            ->innerJoin(['p' => self::PROJECT], 'p.site_id = c.site_id')
-            ->where(['p.account_id' => $accountId, 'r.status' => ChatApi::ACTIVE])->count();
+        return (int)(new Query())->from(ChatApi::RUN)->where(['account_id' => $accountId, 'status' => ChatApi::ACTIVE])->count();
     }
 
     /**

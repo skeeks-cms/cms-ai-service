@@ -7,6 +7,7 @@ namespace skeeks\cms\ai\service;
 use skeeks\cms\job\models\CmsJobRun;
 use Yii;
 use yii\db\Query;
+use yii\db\Transaction;
 use yii\web\BadRequestHttpException;
 use yii\web\ConflictHttpException;
 use yii\web\ForbiddenHttpException;
@@ -79,6 +80,8 @@ final class ChatApi
                 'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
                 'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
                 'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
+                // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
+                'units' => UnitGate::state($scope['site_id'], null, (string)($engines[0] ?? ''), ''),
                 'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
                 + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
         }
@@ -117,6 +120,7 @@ final class ChatApi
             'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
             'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
+            'units' => UnitGate::state($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
@@ -169,11 +173,20 @@ final class ChatApi
             throw new BadRequestHttpException('Введите поручение до 1800 символов.');
         }
         $requestKey = hash('sha256', 'message|' . $clientKey);
-        // Usage limits (UsageLimits) before the bytes go anywhere; a repeat of an accepted message is never refused.
+        $model = trim((string)($data['model'] ?? ''));
+        $effort = trim((string)($data['effort'] ?? ''));
+        // Usage limits (UsageLimits), then the unit balance (UnitGate) before the bytes go anywhere; a repeat of an
+        // accepted message is never refused. Both are checked again in the transaction (the balance under its lock).
         $repeat = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
             ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])->exists();
         if (!$repeat) {
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
+            $known = UnitGate::enabled() && !empty($data['chatId']) ? self::find((int)$data['chatId']) : null;
+            $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
+            // An engine the employee may not use is refused by the transaction with its own answer (403).
+            if (UnitGate::enabled() && in_array($engine, self::engines($scope['owner_id']), true)) {
+                UnitGate::accept($scope['site_id'], $known, $engine, $model, false);
+            }
         }
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
         $stored = [];
@@ -181,8 +194,6 @@ final class ChatApi
             $stored[] = ['name' => (string)$file['name']] + Workspace::store($scope['site_id'], (string)$file['bytes']);
         }
         $files = $stored;
-        $model = trim((string)($data['model'] ?? ''));
-        $effort = trim((string)($data['effort'] ?? ''));
         $db = Yii::$app->db;
         [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
@@ -202,6 +213,12 @@ final class ChatApi
                     throw new ConflictHttpException('В этом чате уже выполняется поручение.');
                 }
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
+                // Locks: the chat (above), then the account. A chat created before accounting gets its project's account now.
+                $account = UnitGate::accept($scope['site_id'], $chat, (string)$chat['engine'], $model, true);
+                if ($account !== null && (int)($chat['account_id'] ?? 0) !== $account) {
+                    $db->createCommand()->update(self::CHAT, ['account_id' => $account], ['id' => $chatId])->execute();
+                    $chat['account_id'] = $account;
+                }
             } else {
                 // A repeated first message (the client lost the answer and has no chat ID yet)
                 // returns the run of the chat it created instead of a second chat.
@@ -216,10 +233,12 @@ final class ChatApi
                     throw new ForbiddenHttpException('Движок недоступен для этой учётной записи.');
                 }
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
+                // The new chat gets the account of its project (nobody else can lock a chat not written yet).
+                $account = UnitGate::accept($scope['site_id'], null, $engine, $model, true);
                 $company = (int)($data['company'] ?? 0) ?: null;
                 $db->createCommand()->insert(self::CHAT, $scope + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(), 'company_id' => $company,
-                ])->execute();
+                ] + ($account !== null ? ['account_id' => $account] : []))->execute();
                 $chatId = (int)$db->lastInsertID;
                 $chat = self::find($chatId);
             }
@@ -249,7 +268,9 @@ final class ChatApi
             }
             $db->createCommand()->update(self::CHAT, $changes, ['id' => $chatId])->execute();
             return [self::createRun($chat, $messageId, $requestKey, null), true];
-        });
+        // With accounting on, READ COMMITTED: the balance check, taken after the account lock, sees the runs another
+        // request committed while this one waited (REPEATABLE READ would read them from a snapshot taken before).
+        }, UnitGate::enabled() ? Transaction::READ_COMMITTED : null);
         if ($created) {
             self::queue($runId);
         }
@@ -437,6 +458,10 @@ final class ChatApi
         // Limits of the employee and of the project with their use (UsageLimits); an administrator also sees every
         // employee's use against the employee limits.
         $result['limits'] = UsageLimits::state($scope['site_id'], $scope['owner_id']);
+        // The unit account of the project (UnitGate::summary): balance, granted and spent in the current term, its end;
+        // null with accounting off or without a service.
+        $account = UnitGate::enabled() ? UnitGate::projectAccount($scope['site_id']) : null;
+        $result['units'] = $account === null ? null : UnitGate::summary($account);
         if (Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
             $userLimits = UsageLimits::config()['user'] ?? [];
             if ($userLimits) {
@@ -694,8 +719,11 @@ final class ChatApi
         Yii::$app->db->createCommand()->update(self::RUN, [
             'status' => $status, 'credential' => null, 'updated_at' => time(), 'finished_at' => time(),
         ], ['id' => $run['id']])->execute();
-        // Units of the run by the usage saved with it (RunUnits; an unsaved answer costs nothing).
-        RunUnits::settle((int)$run['id'], $text === RunBridge::ANSWER_UNSAVED);
+        // Units of the run by the usage saved with it (RunUnits; an unsaved answer costs nothing), then the debit of the
+        // run's account in this same transaction (UnitGate::debit, `run:<run>` — a run is debited once; locks: the chat
+        // held by the caller, then the account).
+        $units = RunUnits::settle((int)$run['id'], $text === RunBridge::ANSWER_UNSAVED);
+        UnitGate::debit(self::findRun((int)$run['id']), $units);
         self::event($run, $status === 'succeeded' && $pending ? 'waiting' : $status,
             $pending ? 'Ждёт подтверждения.' : ['succeeded' => 'Готово.', 'failed' => 'Ошибка.', 'canceled' => 'Остановлено.'][$status] ?? $status);
         return $messageId;
@@ -736,7 +764,9 @@ final class ChatApi
         $userId = (int)Yii::$app->user->id;
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
         $limit = ProjectRulesStore::runMinutes((int)$chat['site_id']) * 60;
-        $db->createCommand()->insert(self::RUN, [
+        // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
+        $account = UnitGate::enabled() ? UnitGate::accountFor((int)$chat['site_id'], $chat) : null;
+        $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
             'engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null, 'status' => 'queued', 'state' => '{}',
@@ -745,6 +775,9 @@ final class ChatApi
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
         ])->execute();
         $runId = (int)$db->lastInsertID;
+        if ($account !== null && empty($chat['account_id'])) {
+            $db->createCommand()->update(self::CHAT, ['account_id' => $account], ['id' => $chat['id']])->execute();
+        }
         self::event(self::findRun($runId), 'queued', $confirmation ? 'Выполняю подтверждённое действие.' : 'Поручение принято.');
         return $runId;
     }
