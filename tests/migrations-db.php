@@ -6,7 +6,8 @@
  * gets only the table the migrations refer to (cms_project, structure copied from the stand), then
  * all migrations of the package up, a repeated up with nothing to do, all down, and up again. The
  * schema of every cms_ai_* table after a clean run must equal the stand's (the stand got the same
- * migrations one by one since November 2026). Stand database: no pending migration of the package.
+ * migrations one by one since November 2026). The units (m261221_180000): the down refuses while an account holds rows,
+ * an up stopped after its first statement is finished by the next one. Stand database: no pending migration of the package.
  * The test removes the tables it created in the separate database; the stand database is only read.
  * The migrate tool prints its progress to STDOUT; the verdict is the last line.
  *
@@ -143,8 +144,9 @@ $utf8Database = static function () use ($stand, $test, $testName, $migrate, $cle
         }
 
         // The state the old migrations left: the tables they created without options are utf8 except the columns
-        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions).
-        if ($migrate('down', [1]) !== 0) {
+        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions). Down 2: the units (m261221_180000, its
+        // tables did not exist then), then the conversion.
+        if ($migrate('down', [2]) !== 0) {
             $fail("utf8 database: down of the conversion failed:\n" . $GLOBALS['migrateOutput']);
         }
         $old = ['cms_ai_task_request', 'cms_ai_chat', 'cms_ai_chat_message', 'cms_ai_project', 'cms_ai_attachment',
@@ -197,7 +199,7 @@ $utf8Database = static function () use ($stand, $test, $testName, $migrate, $cle
 
         // Fixed by hand or converted already: the migration does nothing.
         $snapshot = array_map(static fn($t) => $schemaOf($db, $t), $aiTables($db));
-        if ($migrate('down', [1]) !== 0 || $migrate('up') !== 0) {
+        if ($migrate('down', [2]) !== 0 || $migrate('up') !== 0) {
             $fail("utf8 database: the repeated conversion failed:\n" . $GLOBALS['migrateOutput']);
         }
         $checks++;
@@ -260,9 +262,34 @@ try {
     if ($migrate('up') !== 0 || (int)(new yii\db\Query())->from($history)->count('*', $test) !== $rows) {
         $fail('Repeated up was not empty.');
     }
+    // Units (m261221_180000): the down refuses while an account holds rows; a run stopped after its first statements
+    // (the units column added, the tables not yet) is finished by the next up to the stand's schema.
+    $test->createCommand()->insert('{{%cms_ai_account}}', ['cms_deal_id' => 1, 'balance' => 5, 'created_at' => time(), 'updated_at' => time()])->execute();
+    $checks++;
+    if ($migrate('down', [1]) === 0 || $test->getTableSchema('{{%cms_ai_account}}', true) === null
+        || !str_contains((string)$GLOBALS['migrateOutput'], 'Откат невозможен')) {
+        $fail("The units down did not refuse with an account:\n" . $GLOBALS['migrateOutput']);
+    }
+    $test->createCommand()->delete('{{%cms_ai_account}}')->execute();
+    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_account}}', true) !== null
+        || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('units') !== null) {
+        $fail("The units down did not remove its tables and columns:\n" . $GLOBALS['migrateOutput']);
+    }
+    $test->createCommand()->addColumn('{{%cms_ai_run}}', 'units', 'bigint')->execute();
+    $checks++;
+    if ($migrate('up') !== 0) {
+        $fail("The units up after an interrupted run failed:\n" . $GLOBALS['migrateOutput']);
+    }
+    foreach (['cms_ai_run', 'cms_ai_account', 'cms_ai_unit_entry', 'cms_ai_account_project'] as $table) {
+        $checks++;
+        if ($schemaOf($test, $table) !== $schemaOf($stand, $table)) {
+            $fail("Units after an interrupted run: schema of $table differs from the stand.\nclean: " . $schemaOf($test, $table));
+        }
+    }
+
     // The removal of the old files in the database (step З1в-7) refuses while anything is not moved to the executor
-    // (down 2: the utf8mb4 conversion after it, then the removal itself).
-    if ($migrate('down', [2]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
+    // (down 3: the units and the utf8mb4 conversion after it, then the removal itself).
+    if ($migrate('down', [3]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
         || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') === null) {
         $fail("down of the legacy drop did not bring the structure back:\n" . $GLOBALS['migrateOutput']);
     }
@@ -317,7 +344,7 @@ try {
         $fail('Pending on the stand: ' . implode(', ', $pending));
     }
     echo "OK: $checks checks — $count migrations up on a clean database, schema of " . count($cleanTables)
-        . " tables equal to the stand, repeated up empty, the legacy drop refuses until attachments and files are moved, all down, up again; on a utf8 database a fresh install and the conversion of the old tables keep emoji, a second conversion does nothing; none pending on the stand.\n";
+        . " tables equal to the stand, repeated up empty, the units down refuses with an account and an interrupted up is finished, the legacy drop refuses until attachments and files are moved, all down, up again; on a utf8 database a fresh install and the conversion of the old tables keep emoji, a second conversion does nothing; none pending on the stand.\n";
 } catch (Throwable $error) {
     fwrite(STDERR, get_class($error) . ': ' . $error->getMessage() . "\n");
     $exit = 1;

@@ -9,5 +9,9 @@ return [
         'cms-ai-files' => [
             'class' => \skeeks\cms\ai\service\console\FilesController::class,
         ],
+        // Units of runs and unit accounts (steps У2-1, У2-2): recalc [--apply] [--all], check.
+        'cms-ai-units' => [
+            'class' => \skeeks\cms\ai\service\console\UnitsController::class,
+        ],
     ],
 ];

@@ -404,12 +404,15 @@ final class ChatApi
         $since = (int)strtotime(date('Y-m-01 00:00:00'));
         $sum = ['runs' => 'COUNT(*)', 'input' => 'SUM(r.tokens_input)', 'cached' => 'SUM(r.tokens_cached)',
             'output' => 'SUM(r.tokens_output)', 'cost' => 'SUM(r.cost_usd)', 'unpriced' => 'SUM(r.cost_usd IS NULL)',
+            // Units (RunUnits): of closed runs; unitsUnknown — closed runs without units (no rate for the model, or
+            // closed before units were counted and not recalculated yet).
+            'units' => 'SUM(r.units)', 'unitsUnknown' => "SUM(r.units IS NULL AND r.status NOT IN ('queued', 'running'))",
             'seconds' => 'SUM(GREATEST(0, COALESCE(r.finished_at, r.updated_at) - r.created_at))'];
         $base = static fn() => (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
             ->where(['c.site_id' => $scope['site_id']]);
         $cast = static function (array $rows): array {
             foreach ($rows as &$row) {
-                foreach (['runs', 'input', 'cached', 'output', 'unpriced', 'seconds'] as $k) {
+                foreach (['runs', 'input', 'cached', 'output', 'unpriced', 'seconds', 'units', 'unitsUnknown'] as $k) {
                     $row[$k] = (int)($row[$k] ?? 0);
                 }
                 $row['cost'] = $row['cost'] === null ? null : round((float)$row['cost'], 4);
@@ -691,6 +694,8 @@ final class ChatApi
         Yii::$app->db->createCommand()->update(self::RUN, [
             'status' => $status, 'credential' => null, 'updated_at' => time(), 'finished_at' => time(),
         ], ['id' => $run['id']])->execute();
+        // Units of the run by the usage saved with it (RunUnits; an unsaved answer costs nothing).
+        RunUnits::settle((int)$run['id'], $text === RunBridge::ANSWER_UNSAVED);
         self::event($run, $status === 'succeeded' && $pending ? 'waiting' : $status,
             $pending ? 'Ждёт подтверждения.' : ['succeeded' => 'Готово.', 'failed' => 'Ошибка.', 'canceled' => 'Остановлено.'][$status] ?? $status);
         return $messageId;
