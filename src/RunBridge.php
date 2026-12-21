@@ -25,6 +25,11 @@ final class RunBridge
     private const INDEX_FILES = 500;
     /** Size of a saved checkpoint of a released run (JSON). */
     private const CHECKPOINT_BYTES = 200000;
+    /**
+     * Pictures of one run kept at most (agentFinish.usage.images, clamped, never refused): one picture takes the shared
+     * generator about a minute and a run lasts up to two hours, so a larger number is a fault, not work.
+     */
+    public const MAX_IMAGES = 1000;
     /** Refusals of one run's answer (agentFinish) before the service closes the run without it. */
     public const ANSWER_REFUSALS = 3;
     /** The employee's text of a run whose answer the CRM could not save: the run is closed, never done again. */
@@ -56,13 +61,20 @@ final class RunBridge
         $model = ModelCatalog::resolve((string)$run['engine'], $reported !== '' ? $reported : (string)($run['model'] ?? ''));
         $engineCost = !empty($usage['costKnown']) && is_numeric($usage['costUsd'] ?? null) ? (float)$usage['costUsd'] : null;
         [$usd, $source] = ModelCatalog::estimate($model, $input, $cached, $output, $engineCost);
-        Yii::$app->db->createCommand()->update(ChatApi::RUN, [
+        $row = [
             'model' => $model !== '' ? $model : null,
             'tokens_input' => $input, 'tokens_cached' => $cached, 'tokens_output' => $output,
             'model_calls' => $int($usage['calls'] ?? 0), 'tool_calls' => $int($usage['tools'] ?? 0),
             'cost_usd' => $usd, 'cost_source' => $source,
             'context' => self::context($usage['context'] ?? null),
-        ], ['id' => $run['id']])->execute();
+        ];
+        // Pictures the executor's shared generator made for the run (skeeks-ai-runner, README «Договор с сервисом»): its
+        // tokens are not the engine's, units count them by number (RunUnits). An executor that does not send the field
+        // (1.0.1 and older) — 0. Code installed before its migration (m261221_220000) still saves the usage.
+        if (array_key_exists('images', $run)) {
+            $row['images'] = min(self::MAX_IMAGES, $int(is_numeric($usage['images'] ?? null) ? $usage['images'] : 0));
+        }
+        Yii::$app->db->createCommand()->update(ChatApi::RUN, $row, ['id' => $run['id']])->execute();
     }
 
     /** Context of the last model call, kept as JSON with integer fields only. */

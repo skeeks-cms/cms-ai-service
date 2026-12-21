@@ -389,6 +389,47 @@ try {
     $ok($work((int)$sent['id'], ['text' => 'Ответ', 'usage' => $usage(1000, 0, 100)]) === ['done' => true] && $run($sent['id'])['status'] === 'succeeded',
         'a run whose account is gone: the answer is saved, nothing debited');
     $adds($account);
+
+    // Pictures of the executor's shared generator (agentFinish.usage.images, cms_ai_run.images): units by tokens plus
+    // pictures × perImage (100 000 by default), the number in the journal; without the field (an older executor) — 0.
+    $setBalance($account, 2000000);
+    $pictures = static fn(array $answer) => $work((int)$send('Картинки', $chat)['id'], $answer) === ['done' => true]
+        ? (new Query())->from(ChatApi::RUN)->where(['chat_id' => $chat])->orderBy(['id' => SORT_DESC])->one() : null;
+    $r = $pictures(['text' => 'Две картинки', 'usage' => ['images' => 2] + $usage(10000, 0, 1000)]);
+    $debit = $debitOf($account, (int)$r['id']);
+    $ok((int)$r['images'] === 2 && (int)$r['units'] === 30000 + 200000 && $r['units_basis'] === 'tokens'
+        && (int)$debit['amount'] === -230000 && (int)$debit['images'] === 2, 'two pictures: 30 000 by tokens + 2 × 100 000, the journal keeps images = 2');
+    $sent = $send('Картинка и остановка', $chat);
+    $bridge('agentStart', (int)$sent['id']);
+    ChatApi::cancel($chat, (int)$sent['id']);
+    $ok($bridge('agentFinish', (int)$sent['id'], ['text' => 'Остановлено.', 'canceled' => true, 'usage' => ['images' => 1] + $usage(10000, 0, 1000)]) === ['done' => true]
+        && (int)$run((int)$sent['id'])['images'] === 1 && (int)$debitOf($account, (int)$sent['id'])['amount'] === -130000,
+        'a run stopped after a picture: the picture is debited with its tokens (130 000)');
+    $ok($bridge('agentFinish', (int)$sent['id'], ['text' => 'Остановлено.', 'canceled' => true, 'usage' => ['images' => 1] + $usage(10000, 0, 1000)]) === ['done' => true]
+        && count(array_filter($entries($account), static fn($e) => $e['source'] === 'run:' . $sent['id'])) === 1,
+        'the same answer handed over again: no second debit of the picture');
+    $r = $pictures(['text' => 'Без поля', 'usage' => $usage(10000, 0, 1000)]);
+    $ok((int)$r['images'] === 0 && (int)$r['units'] === 30000 && (int)$debitOf($account, (int)$r['id'])['images'] === 0,
+        'an executor without the field: 0 pictures, units by tokens only');
+    $r = $pictures(['text' => 'Странное число', 'usage' => ['images' => 10 ** 9] + $usage(10000, 0, 1000)]);
+    $setBalance($account, 2000000);
+    $odd = $pictures(['text' => 'Не число', 'usage' => ['images' => 'много'] + $usage(10000, 0, 1000)]);
+    $negative = $pictures(['text' => 'Меньше нуля', 'usage' => ['images' => -3] + $usage(10000, 0, 1000)]);
+    $ok((int)$r['images'] === RunBridge::MAX_IMAGES && (int)$odd['images'] === 0 && (int)$negative['images'] === 0 && $odd['status'] === 'succeeded',
+        'the number is an integer up to ' . RunBridge::MAX_IMAGES . ' (clamped, the answer is never refused); not a number or below zero — 0');
+    // The recalculation reads the saved number: the same units as at closing.
+    $withPictures = (new Query())->from(ChatApi::RUN)->where(['chat_id' => $chat])->andWhere(['>', 'images', 0])->select('id')->column();
+    $before = (new Query())->from(ChatApi::RUN)->where(['id' => $withPictures])->select('units')->indexBy('id')->column();
+    $db->createCommand()->update(ChatApi::RUN, ['units' => null, 'units_basis' => null], ['id' => $withPictures])->execute();
+    $controller = new skeeks\cms\ai\service\console\UnitsController('cms-ai-units', Yii::$app);
+    $controller->apply = true;
+    ob_start();
+    $controller->actionRecalc();
+    ob_end_clean();
+    $after = (new Query())->from(ChatApi::RUN)->where(['id' => $withPictures])->select('units')->indexBy('id')->column();
+    $ok(count($withPictures) === 3 && $after == $before && (int)$after[array_key_first($after)] === 230000,
+        'cms-ai-units/recalc counts the saved pictures: the same units as at closing (' . implode(', ', $after) . ')');
+    $adds($account);
     echo "part one: $checks checks\n";
 } catch (Throwable $error) {
     fwrite(STDERR, get_class($error) . ': ' . $error->getMessage() . "\n" . $error->getTraceAsString() . "\n");

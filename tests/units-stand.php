@@ -154,9 +154,11 @@ try {
     $r = RunUnits::calculate($zero + $row, $started);
     $ok($r['units'] === 290000, 'perMinute from params');
     $r = RunUnits::calculate($row, ['images' => 2] + $started);
-    $ok($r['units'] === 33100 + 500000 && $r['images'] === 2, 'pictures are added at perImage each (the executor reports none yet)');
+    $ok($r['units'] === 33100 + 500000 && $r['images'] === 2, 'pictures are added at perImage each');
     $params['units'] = [];
-    $ok(RunUnits::facts(['id' => 0, 'chat_id' => 0, 'created_at' => 0, 'finished_at' => null])['images'] === 0, 'the executor reports no pictures yet: 0');
+    $ok(RunUnits::facts(['id' => 0, 'chat_id' => 0, 'created_at' => 0, 'finished_at' => null])['images'] === 0
+        && RunUnits::facts(['id' => 0, 'chat_id' => 0, 'created_at' => 0, 'finished_at' => null, 'images' => 3])['images'] === 3,
+        'pictures of a run come from its row (cms_ai_run.images), none without it');
 
     // Through ChatApi on the stand: units are written when a run closes.
     $key = static fn() => 'units-' . bin2hex(random_bytes(10));

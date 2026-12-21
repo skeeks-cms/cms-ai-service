@@ -21,7 +21,7 @@ use yii\db\Query;
  *         'factors' => ['codex' => 1.0, 'claude-kimi' => 1.15], // correction of a profile (by profile, then engine), 1 by default
  *         'perMinute' => 40000,      // a run that worked without reporting tokens: units per minute of work…
  *         'minimum' => 10000,        // …and at least this much
- *         'perImage' => 100000,      // per picture made (the executor does not report the number yet: 0 pictures)
+ *         'perImage' => 100000,      // per picture made by the executor's shared generator (cms_ai_run.images)
  *         'perBrowserCall' => 0,     // per browser call (screenshots are already counted in tokens)
  *     ]]
  *
@@ -163,8 +163,9 @@ final class RunUnits
 
     /**
      * Facts of a run from the database: when it started (the first «started» event), whether its answer was not saved
-     * (the closing assistant message is RunBridge::ANSWER_UNSAVED, unless the caller knows it), pictures and browser
-     * calls (not reported by the executor yet: 0).
+     * (the closing assistant message is RunBridge::ANSWER_UNSAVED, unless the caller knows it), pictures made (the run's
+     * `images`, reported with the executor's usage; 0 before the migration m261221_220000 or from an older executor) and
+     * browser calls (not reported by the executor: 0).
      */
     public static function facts(array $run, ?bool $unsaved = null): array
     {
@@ -175,7 +176,7 @@ final class RunUnits
                 ->andWhere(['between', 'created_at', (int)$run['created_at'], (int)$run['finished_at']])->exists());
         }
         return ['started' => $started === null || $started === false ? null : (int)$started, 'unsaved' => $unsaved,
-            'images' => 0, 'browserCalls' => 0];
+            'images' => max(0, (int)($run['images'] ?? 0)), 'browserCalls' => 0];
     }
 
     /**

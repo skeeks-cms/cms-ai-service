@@ -167,7 +167,9 @@ final class UnitCrmActions
                     'units.remainder' => ['class' => SelectField::class, 'items' => UnitCrm::REMAINDER_NAMES, 'allowNull' => false,
                         'hint' => 'Действует, когда срок ещё идёт и остаток положительный. Долг гасится начислением.'],
                 ], $bill, $comment('Необязательно.'), [
-                    $note(Html::tag('div', Html::encode((string)$form->grantSummary()), ['id' => 'sx-ai-units-summary', 'class' => 'alert alert-info', 'role' => 'status'])),
+                    // An information block of the admin theme, not an error: its info alert is the accent colour (pink, like an
+                    // error); the default one is neutral in both themes (--sx-alert-default-*). Red stays for validation errors.
+                    $note(Html::tag('div', Html::encode((string)$form->grantSummary()), ['id' => 'sx-ai-units-summary', 'class' => 'alert alert-default', 'role' => 'status'])),
                 ]);
             case UnitForm::TOPUP:
                 return array_merge($key, [$note($now . Html::tag('p', 'Докупка увеличивает остаток в текущем сроке; срок услуги не меняется, '

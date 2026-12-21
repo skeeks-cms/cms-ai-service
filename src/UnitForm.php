@@ -30,6 +30,8 @@ final class UnitForm extends Model
     public const REFUND = 'refund';
     public const BIND = 'bind';
     public const UNBIND = 'unbind';
+    /** The browser's side of `when` «no tariff chosen» of the grant form (the field of formName() AiUnits). */
+    private const NO_TARIFF = "function () { var t = document.getElementById('aiunits-tariff'); return !t || !t.value; }";
 
     public $form_key;
     public $tariff = '';
@@ -92,10 +94,14 @@ final class UnitForm extends Model
             ['form_key', 'required', 'message' => 'Форма устарела: откройте её заново.'],
             ['tariff', 'in', 'range' => array_merge([''], array_map('strval', array_keys(UnitCrm::tariffs()))), 'message' => 'Такого тарифа нет.'],
             ['units', 'required', 'on' => self::TOPUP, 'message' => 'Укажите, сколько юнитов докупить.'],
-            ['units', 'required', 'on' => self::GRANT, 'when' => fn() => (string)$this->tariff === '', 'message' => 'Выберите тариф или укажите свой объём.'],
+            // `when` is the server's only: without whenClient the browser demanded the fields with a tariff chosen too.
+            ['units', 'required', 'on' => self::GRANT, 'when' => fn() => (string)$this->tariff === '', 'whenClient' => self::NO_TARIFF, 'message' => 'Выберите тариф или укажите свой объём.'],
             // Numbers are checked on the server only: the browser would refuse «10 000 000» before the filter drops the spaces.
-            ['units', 'integer', 'min' => 1, 'max' => 1000000000000, 'tooSmall' => 'Не меньше одного юнита.', 'message' => 'Целое число юнитов.', 'enableClientValidation' => false],
-            ['end_date', 'required', 'on' => self::GRANT, 'when' => fn() => (string)$this->tariff === '', 'message' => 'Для своего объёма укажите, до какого дня действует услуга.'],
+            // The range is a rule of its own, skipped after «not an integer» (skipOnError): Yii's NumberValidator compares a
+            // non-number too, and «3 млн» also got «не должно превышать 1000000000000» next to «Целое число юнитов».
+            ['units', 'integer', 'message' => 'Целое число юнитов.', 'enableClientValidation' => false],
+            ['units', 'integer', 'min' => 1, 'max' => 1000000000000, 'tooSmall' => 'Не меньше одного юнита.', 'tooBig' => 'Не больше триллиона юнитов.', 'enableClientValidation' => false],
+            ['end_date', 'required', 'on' => self::GRANT, 'when' => fn() => (string)$this->tariff === '', 'whenClient' => self::NO_TARIFF, 'message' => 'Для своего объёма укажите, до какого дня действует услуга.'],
             ['end_date', 'date', 'format' => 'php:Y-m-d', 'message' => 'Не похоже на дату.'],
             ['end_date', function ($attribute) {
                 $day = UnitAccount::parseDay((string)$this->$attribute);
@@ -115,7 +121,8 @@ final class UnitForm extends Model
             ['amount', 'required', 'on' => self::ADJUST, 'message' => 'Укажите, сколько прибавить (или убавить со знаком минус).'],
             ['amount', 'integer', 'on' => self::ADJUST, 'message' => 'Целое число юнитов, со знаком минус — убавить.', 'enableClientValidation' => false],
             ['amount', 'compare', 'compareValue' => 0, 'operator' => '!=', 'type' => 'number', 'on' => self::ADJUST, 'message' => 'Корректировка на ноль ничего не меняет.', 'enableClientValidation' => false],
-            ['amount', 'integer', 'min' => 1, 'on' => self::REFUND, 'tooSmall' => 'Не меньше одного юнита.', 'message' => 'Целое число юнитов.', 'enableClientValidation' => false],
+            ['amount', 'integer', 'on' => self::REFUND, 'message' => 'Целое число юнитов.', 'enableClientValidation' => false],
+            ['amount', 'integer', 'min' => 1, 'on' => self::REFUND, 'tooSmall' => 'Не меньше одного юнита.', 'enableClientValidation' => false],
             ['site_id', 'required', 'on' => self::BIND, 'message' => 'Выберите проект.'],
             ['site_id', 'in', 'range' => fn() => array_map('strval', array_keys(UnitCrm::siteNames())), 'on' => self::BIND, 'message' => 'Такого проекта нет.'],
         ];

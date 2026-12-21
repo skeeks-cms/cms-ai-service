@@ -166,6 +166,32 @@ try {
     $preview->load(['AiUnits' => ['tariff' => 'pro20', 'form_key' => $key]]);
     $ok($preview->grantSummary() === 'Будет начислено 10 млн юнитов. Услуга действует до ' . UnitCrm::date(UnitAccount::endOfDay($now + 30 * $day), $now) . '.',
         'the words of a grant before saving: amount and the end of the service');
+    // Red is for errors only: a number that is not an integer gets one error, not a second «не должно превышать …» (Yii
+    // compares a non-number with the range too); the words of the grant are the theme's neutral block, not its accent
+    // «info» (pink, like an error); the browser does not demand units and a date when a tariff is chosen.
+    $bad = new UnitForm(['scenario' => UnitForm::GRANT, 'deal' => $deal, 'now' => $now]);
+    $bad->load(['AiUnits' => ['units' => '3 млн', 'end_date' => date('Y-m-d', $now + 30 * $day), 'form_key' => $key]]);
+    $bad->validate();
+    $ok($bad->getErrors() === ['units' => ['Целое число юнитов.']], 'units «3 млн»: one error, «Целое число юнитов.»: ' . json_encode($bad->getErrors(), JSON_UNESCAPED_UNICODE));
+    $bad->units = '3 000 000 000 000';
+    $bad->clearErrors();
+    $bad->validate(['units']);
+    $ok($bad->getErrors() === ['units' => ['Не больше триллиона юнитов.']], 'units above the limit: one error in words');
+    foreach ([UnitForm::ADJUST => '-', UnitForm::REFUND => 'abc'] as $scenario => $value) {
+        $wrong = new UnitForm(['scenario' => $scenario, 'deal' => $deal, 'now' => $now]);
+        $wrong->load(['AiUnits' => ['amount' => $value, 'comment' => 'Проверка', 'form_key' => $key]]);
+        $wrong->validate(['amount']);
+        $ok(count($wrong->getErrors('amount')) === 1, "$scenario: «{$value}» gets one error: " . implode(' / ', $wrong->getErrors('amount')));
+    }
+    $html = '';
+    foreach (UnitCrmActions::fields($preview) as $field) {
+        $html .= is_array($field) && isset($field['content']) ? $field['content'] : '';
+    }
+    $ok(str_contains($html, 'id="sx-ai-units-summary" class="alert alert-default"') && !str_contains($html, 'alert-info'),
+        'the words of a grant are a neutral block of the theme (alert-default), not alert-info');
+    $clientRules = array_values(array_filter($preview->rules(), static fn($r) => $r[1] === 'required' && in_array($r[0], ['units', 'end_date'], true) && isset($r['when'])));
+    $ok(count($clientRules) === 2 && !array_filter($clientRules, static fn($r) => !str_contains((string)($r['whenClient'] ?? ''), 'aiunits-tariff')),
+        'units and the date are demanded in the browser only without a tariff (whenClient), as on the server');
     $logBefore = count($feed((int)$deal->id));
     $form = $send(UnitForm::GRANT, $deal, ['tariff' => 'pro20', 'form_key' => $key, 'comment' => 'Оплата по счёту']);
     $ok(!$form->hasErrors() && $balance($accountId) === 10000000 && $dealEnd((int)$deal->id) === UnitAccount::endOfDay($now + 30 * $day)
