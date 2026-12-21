@@ -295,6 +295,19 @@ try {
     $termText = UnitGate::date($now + 20 * $day);
     // The chat's model back to the priced default (its last message chose the model without a rate).
     $db->createCommand()->update(ChatApi::CHAT, ['model' => null], ['id' => $chats[$employee]])->execute();
+    // A profile with a single model offers no choice and the window sends that model: the refusal is for it, not for the
+    // profile's default (without a rate here).
+    $as($employee);
+    $saved = $params;
+    foreach ($params['models'] as $id => &$model) {
+        if (($model['engine'] ?? '') === 'codex' && $id !== 'units-test') {
+            $model['hidden'] = true;
+        }
+    }
+    unset($model, $params['engineModels']['codex']);
+    $ok(UnitGate::refusal($site, null, 'codex', '')['reason'] === 'unpriced' && ChatApi::chat($chats[$employee])['units']['reason'] === null,
+        'a profile with one model: the state is counted for that model, not for the default without a rate');
+    $params = $saved;
     $as($employee);
     $setBalance($account, 15000000);
     $s = ChatApi::chat($chats[$employee])['units'];

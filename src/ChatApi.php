@@ -889,6 +889,11 @@ final class ChatApi
      */
     private static function unitsState(int $siteId, ?array $chat, string $engine, string $model): ?array
     {
+        // A profile with a single model: the window offers no choice and sends that model, so the refusal is for it.
+        $models = $model === '' ? ModelCatalog::forEngine($engine) : [];
+        if (count($models) === 1) {
+            $model = $models[0]['id'];
+        }
         $state = UnitGate::state($siteId, $chat, $engine, $model);
         if ($state === null) {
             return null;
