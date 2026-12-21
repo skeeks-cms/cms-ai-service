@@ -226,10 +226,11 @@ final class UnitGate
         throw new \InvalidArgumentException("Unknown reason $reason.");
     }
 
-    /** «20 декабря», with the year when it is not the current one: «20 декабря 2025». */
+    /** «20 декабря», with the year when it is not the current one: «20 декабря 2025» (days of the CRM, UnitAccount::dayZone). */
     public static function date(int $time, ?int $now = null): string
     {
         $now ??= time();
-        return (int)date('j', $time) . ' ' . self::MONTHS[(int)date('n', $time)] . (date('Y', $time) !== date('Y', $now) ? ' ' . date('Y', $time) : '');
+        $f = static fn(string $format, int $t) => UnitAccount::format($format, $t);
+        return (int)$f('j', $time) . ' ' . self::MONTHS[(int)$f('n', $time)] . ($f('Y', $time) !== $f('Y', $now) ? ' ' . $f('Y', $time) : '');
     }
 }

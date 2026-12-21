@@ -93,10 +93,37 @@ final class UnitAccount
         return 'form:' . bin2hex(random_bytes(16));
     }
 
-    /** The last second of the day of $time (application time zone): a term ends at the end of the chosen day. */
+    /**
+     * The last second of the day of $time in the time zone of days of the CRM: a term ends at the end of the chosen day.
+     * The application may run in UTC while the CRM shows dates in the formatter's zone (Europe/Moscow on skeeks.com);
+     * the end of «20 January» must be 23:59:59 of that day as the CRM shows it, not 02:59 of the next one.
+     */
     public static function endOfDay(int $time): int
     {
-        return (int)strtotime('tomorrow', $time) - 1;
+        return (new \DateTimeImmutable('@' . $time))->setTimezone(self::dayZone())->setTime(23, 59, 59)->getTimestamp();
+    }
+
+    /** The time zone of days of the CRM: that of contracts (CmsContract::dayTimeZone), else the formatter's. */
+    public static function dayZone(): \DateTimeZone
+    {
+        if (method_exists(\skeeks\cms\models\CmsContract::class, 'dayTimeZone')) {
+            return \skeeks\cms\models\CmsContract::dayTimeZone();
+        }
+        $zone = Yii::$app->has('formatter') ? (string)Yii::$app->formatter->timeZone : '';
+        return new \DateTimeZone($zone !== '' ? $zone : date_default_timezone_get());
+    }
+
+    /** $time as $format (PHP date) in the time zone of days of the CRM. */
+    public static function format(string $format, int $time): string
+    {
+        return (new \DateTimeImmutable('@' . $time))->setTimezone(self::dayZone())->format($format);
+    }
+
+    /** The start of a day «Y-m-d» in the time zone of days of the CRM; null for anything else. */
+    public static function parseDay(string $day): ?int
+    {
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $day, self::dayZone());
+        return $date && $date->format('Y-m-d') === $day ? $date->getTimestamp() : null;
     }
 
     /**
@@ -189,7 +216,7 @@ final class UnitAccount
                 'granted' => $carried + $amount, 'term_started_at' => $now, 'tariff' => self::tariff($options['tariff'] ?? null),
                 'warned_at' => null, 'expiry_warned_at' => null,
             ], ['id' => $account['id']])->execute();
-            $db->createCommand()->update(self::DEAL, ['end_at' => $termEnd, 'is_active' => 1], ['id' => $account['cms_deal_id']])->execute();
+            self::setTerm((int)$account['cms_deal_id'], $termEnd);
             return $entry;
         });
     }
@@ -338,6 +365,25 @@ final class UnitAccount
     public static function entry(int $accountId, string $source): ?array
     {
         return (new Query())->from(self::ENTRY)->where(['account_id' => $accountId, 'source' => $source])->one() ?: null;
+    }
+
+    /**
+     * The end and the activity of the service a grant sets — through the model, so the change is an ordinary change
+     * of the service: its journal (CmsLogBehavior) and the subscribers of CmsDeal updates see it. The service row is
+     * already locked by the grant (account, then service); the model's own transaction becomes a savepoint of the
+     * grant's, so the entry and the term are written together or not at all.
+     */
+    private static function setTerm(int $dealId, int $termEnd): void
+    {
+        $deal = \skeeks\cms\models\CmsDeal::findOne($dealId);
+        if ($deal === null) {
+            throw new InvalidArgumentException("No service $dealId.");
+        }
+        $deal->end_at = $termEnd;
+        $deal->is_active = 1;
+        if ($deal->getDirtyAttributes(['end_at', 'is_active']) && $deal->save(false, ['end_at', 'is_active']) === false) {
+            throw new \RuntimeException("The term of service $dealId was not saved.");
+        }
     }
 
     private static function burnKey(int $end): string

@@ -1,6 +1,7 @@
 <?php
 /**
- * SkeekS AI service: rights, the run job type and its queue, tool rights (web and console).
+ * SkeekS AI service: rights, the run job type and its queue, tool rights, the unit account as a resource of a CRM service
+ * and its scheduled burn and warnings (web and console).
  * Project values come from params cmsAi (AiAccess); without the executor address no job type
  * and no queue are registered, so a site without SkeekS AI gets no extra worker channel.
  *
@@ -13,6 +14,10 @@ use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\StorageJobHandler;
 use skeeks\cms\ai\service\StorageSync;
 use skeeks\cms\ai\service\TaskToolProvider;
+use skeeks\cms\ai\service\UnitCrm;
+use skeeks\cms\ai\service\UnitDealResourceProvider;
+use skeeks\cms\ai\service\UnitJobHandler;
+use skeeks\cms\ai\service\UnitMaintenance;
 
 $config = [
     // Yii Config gives the params group to config files only: carry cmsAi into Yii::$app->params.
@@ -26,8 +31,39 @@ $config = [
         'cmsMcp' => [
             'toolPermissions' => array_fill_keys(TaskToolProvider::TOOLS, AiAccess::PERMISSION),
         ],
+        // The unit account of a SkeekS AI service as a resource of the service («Сделка как услуга»; step У2-4).
+        'dealAccess' => [
+            'resourceProviders' => [
+                UnitCrm::RESOURCE => ['class' => UnitDealResourceProvider::class],
+            ],
+        ],
+        // Warnings of a unit account to the employee of the service (UnitMaintenance), once per term each.
+        'notifications' => [
+            'kinds' => [
+                UnitMaintenance::KIND_LOW => ['name' => 'SkeekS AI: заканчиваются юниты услуги', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'],
+                UnitMaintenance::KIND_EXPIRING => ['name' => 'SkeekS AI: заканчивается срок услуги', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'],
+            ],
+        ],
     ],
 ];
+
+// The burn of terms that are over and the warnings of unit accounts (UnitMaintenance): only where the project set up
+// units (params cmsAi.units), installation-wide, one at a time, on maintenance.
+if (!empty($params['cmsAi']['units'])) {
+    $config['components']['jobRegistry']['types'][UnitMaintenance::JOB_TYPE] = [
+        'type' => UnitMaintenance::JOB_TYPE, 'handler' => UnitJobHandler::class, 'queue' => 'maintenance',
+        'title' => 'Юниты SkeekS AI: сгорание и предупреждения', 'maxAttempts' => 1, 'idempotent' => true,
+        'timeout' => 600, 'leaseSeconds' => 120, 'overlapPolicy' => 'skip',
+        'permission' => \skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS,
+        'resourceKey' => static function () { return 'cms-ai:units'; },
+        'dedupKey' => static function () { return UnitMaintenance::JOB_TYPE; },
+    ];
+    if (class_exists(\skeeks\cms\agent\CmsAgentComponent::class)) {
+        $config['components']['cmsAgent']['jobs'][UnitMaintenance::JOB_TYPE] = [
+            'jobType' => UnitMaintenance::JOB_TYPE, 'name' => 'Юниты SkeekS AI: сгорание и предупреждения', 'interval' => 900,
+        ];
+    }
+}
 
 if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
     // One run: the job delivers it to the executor and observes it by requeueing itself (RunJobHandler);

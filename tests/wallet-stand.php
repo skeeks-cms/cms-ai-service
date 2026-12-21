@@ -111,7 +111,7 @@ try {
     $acc = UnitAccount::find($account);
     $ok($grant['repeated'] === false && (int)$grant['balance_after'] === 10000000 && $grant['kind'] === 'grant' && $grant['tariff'] === 'pro20',
         'a grant: entry with the balance after it');
-    $ok((int)$dealRow['end_at'] === UnitAccount::endOfDay($end) && date('H:i:s', (int)$dealRow['end_at']) === '23:59:59' && (int)$dealRow['is_active'] === 1,
+    $ok((int)$dealRow['end_at'] === UnitAccount::endOfDay($end) && UnitAccount::format('H:i:s', (int)$dealRow['end_at']) === '23:59:59' && (int)$dealRow['is_active'] === 1,
         'the grant sets the end of the service at the end of the day and makes it active');
     $ok((int)$acc['granted'] === 10000000 && $acc['tariff'] === 'pro20' && (int)$acc['term_started_at'] === $now, 'granted, tariff and the term start on the account');
 

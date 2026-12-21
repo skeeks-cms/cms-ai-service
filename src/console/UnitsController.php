@@ -7,13 +7,15 @@ namespace skeeks\cms\ai\service\console;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\RunUnits;
 use skeeks\cms\ai\service\UnitAccount;
+use skeeks\cms\ai\service\UnitCrm;
+use skeeks\cms\ai\service\UnitMaintenance;
 use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;
 use yii\db\Query;
 
 /**
- * Units of SkeekS AI (platform-plan crm/ai-units.md, steps У2-1, У2-2).
+ * Units of SkeekS AI (platform-plan crm/ai-units.md, steps У2-1, У2-2, У2-4).
  *
  *   php yii cms-ai-units/recalc            closed runs without units: what they would get, nothing changes (a dry run)
  *   php yii cms-ai-units/recalc --apply    writes units and units_basis of those runs (RunUnits, current rates)
@@ -22,6 +24,9 @@ use yii\db\Query;
  *                                          a debit keeps the rates it was counted by.
  *   php yii cms-ai-units/check             every account: the sum of its journal equals its balance and the balance
  *                                          after its last entry; exit code 1 when one does not add up.
+ *   php yii cms-ai-units/maintain          the scheduled pass by hand (UnitMaintenance, job cms-ai.units): burns the
+ *                                          terms that are over, gives the warnings that are due.
+ *   php yii cms-ai-units/deal-type         creates the service type «SkeekS AI» (cmsAi.units.dealType) when missing.
  *
  * A repeated recalc gives the same numbers: the calculation reads only the run, its events and the catalog.
  */
@@ -83,5 +88,23 @@ final class UnitsController extends Controller
         }
         $this->stdout($bad ? 'Не сходится счетов: ' . count($bad) . " из $accounts.\n" : "Сходится: счетов $accounts.\n");
         return $bad ? ExitCode::UNSPECIFIED_ERROR : ExitCode::OK;
+    }
+
+    public function actionMaintain(): int
+    {
+        $summary = UnitMaintenance::run(null, function (string $level, string $message, array $data): void {
+            $this->stdout(($level === 'warning' ? 'Внимание: ' : '') . $message . ' (счёт ' . ($data['account'] ?? '—') . ")\n");
+        });
+        $this->stdout("Сгорело счетов: {$summary['burned']}, ждут поручений: {$summary['waiting']}, предупреждений: {$summary['warned']}, "
+            . "уведомлений: {$summary['notified']}, ошибок: {$summary['failed']}.\n");
+        return $summary['failed'] ? ExitCode::UNSPECIFIED_ERROR : ExitCode::OK;
+    }
+
+    public function actionDealType(): int
+    {
+        $existed = UnitCrm::dealTypeId() !== null;
+        $id = UnitCrm::dealTypeId(true);
+        $this->stdout(($existed ? 'Тип услуги уже есть' : 'Создан тип услуги') . ' «' . UnitCrm::dealTypeName() . "» №$id.\n");
+        return ExitCode::OK;
     }
 }

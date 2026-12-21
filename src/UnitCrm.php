@@ -1,0 +1,360 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use skeeks\cms\models\CmsDeal;
+use skeeks\cms\models\CmsDealType;
+use skeeks\cms\rbac\CmsManager;
+use Yii;
+use yii\db\Query;
+
+/**
+ * The CRM side of the SkeekS AI service (platform-plan crm/ai-units.md, sections 4.6, 5.1, 5.4, 6.2, 6.3; step У2-4):
+ * the service type, who may act on the unit account of a service, tariffs, the summary and breakdowns the card shows,
+ * the words a grant form shows before it saves.
+ *
+ * Rights are the rights of the CRM service (owner decision 21.12.2026): an employee acts on the account of a service
+ * when the service itself is his — the administration, the right of the services section (`cms/admin-company`, the
+ * permission of AdminCmsDealController) and the service among those he sees (`CmsDeal::find()->forManager()`), exactly
+ * what the card and its own windows («Что открыто клиенту», «Перенести в другую услугу») check. The package adds no
+ * permission of its own.
+ *
+ *     'cmsAi' => ['units' => [
+ *         'dealType' => 'SkeekS AI',            // the name of the service type (CmsDealType has no code)
+ *         'tariffs' => [                         // the grant form's list; units — the package of the tariff
+ *             ['code' => 'start', 'name' => 'Старт', 'price' => 350, 'days' => 7, 'units' => 1750000],
+ *             ['code' => 'pro20', 'name' => 'Pro 20', 'price' => 2000, 'days' => 30, 'units' => 10000000],
+ *         ],
+ *         'warnShare' => 20,                     // % of granted in the term: the low balance warning
+ *         'warnDays' => 3,                       // days before the end of the term: the expiry warning
+ *     ]]
+ */
+final class UnitCrm
+{
+    public const DEAL_TYPE = 'SkeekS AI';
+    /** The resource type of the account in dealAccess.resourceProviders. */
+    public const RESOURCE = 'skeeks_ai_units';
+    /** The service section: actions of the account are its hidden actions (UnitCrmActions). */
+    public const DEAL_ROUTE = '/cms/admin-cms-deal';
+    public const SERVICES_PERMISSION = 'cms/admin-company';
+    public const WARN_SHARE = 20;
+    public const WARN_DAYS = 3;
+
+    public const KIND_NAMES = ['grant' => 'Начисление', 'topup' => 'Докупка', 'debit' => 'Расход', 'burn' => 'Сгорание',
+        'adjust' => 'Корректировка', 'refund' => 'Возврат'];
+    public const REMAINDER_NAMES = [
+        'cap' => 'Перенести, но не больше нового пакета',
+        'carry' => 'Перенести весь',
+        'burn' => 'Сжечь',
+    ];
+
+    private const MONTHS = [1 => 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+    public static function params(): array
+    {
+        $units = Yii::$app->params['cmsAi']['units'] ?? [];
+        return is_array($units) ? $units : [];
+    }
+
+    public static function dealTypeName(): string
+    {
+        $name = trim((string)(self::params()['dealType'] ?? ''));
+        return $name !== '' ? $name : self::DEAL_TYPE;
+    }
+
+    /** The service type «SkeekS AI» (found by its name: types have no code); $create — make it when missing. */
+    public static function dealTypeId(bool $create = false): ?int
+    {
+        $id = CmsDealType::find()->andWhere(['name' => self::dealTypeName()])->select('id')->scalar();
+        if ($id) {
+            return (int)$id;
+        }
+        if (!$create) {
+            return null;
+        }
+        // A regular service; the term is set by every grant (a 7-day tariff exists), the period only hints the bill.
+        $type = new CmsDealType(['name' => self::dealTypeName(), 'is_periodic' => 1, 'period' => CmsDealType::PERIOD_MONTH,
+            'description' => 'Помощник SkeekS AI: юниты по тарифу на срок услуги.']);
+        if (!$type->save()) {
+            throw new \RuntimeException('Тип услуги не создан: ' . implode('; ', $type->getFirstErrors()));
+        }
+        return (int)$type->id;
+    }
+
+    public static function isAiDeal(CmsDeal $deal): bool
+    {
+        $type = self::dealTypeId();
+        return $type !== null && (int)$deal->cms_deal_type_id === $type;
+    }
+
+    public static function ready(): bool
+    {
+        return Yii::$app->db->getTableSchema(UnitAccount::ACCOUNT) !== null;
+    }
+
+    /** The account of a service, null without one. */
+    public static function account(int $dealId): ?array
+    {
+        if (!self::ready()) {
+            return null;
+        }
+        return (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $dealId])->one() ?: null;
+    }
+
+    /**
+     * May the user act on the account of this service: the administration, the services section and the service among
+     * those he sees. $user null — the signed-in user.
+     */
+    public static function canManage(CmsDeal $deal, $user = null): bool
+    {
+        if ($user === null) {
+            if (!Yii::$app->has('user') || Yii::$app->user->isGuest) {
+                return false;
+            }
+            $user = Yii::$app->user->identity;
+        }
+        if (!$user || !$deal->id) {
+            return false;
+        }
+        $auth = Yii::$app->authManager;
+        if (!$auth->checkAccess($user->id, CmsManager::PERMISSION_ADMIN_ACCESS) || !$auth->checkAccess($user->id, self::SERVICES_PERMISSION)) {
+            return false;
+        }
+        return CmsDeal::find()->forManager($user)->andWhere([CmsDeal::tableName() . '.id' => (int)$deal->id])->exists();
+    }
+
+    /**
+     * Tariffs of the grant form from params cmsAi.units.tariffs: code => [code, name, price, days, units]. A list or a
+     * map by code; a row without a code, a positive number of days or units is skipped.
+     */
+    public static function tariffs(): array
+    {
+        $result = [];
+        foreach ((array)(self::params()['tariffs'] ?? []) as $key => $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $code = (string)($row['code'] ?? (is_string($key) ? $key : ''));
+            $days = (int)($row['days'] ?? 0);
+            $units = (int)($row['units'] ?? 0);
+            if (!preg_match('/^[A-Za-z0-9._-]{1,64}$/D', $code) || $days <= 0 || $units <= 0) {
+                continue;
+            }
+            $result[$code] = ['code' => $code, 'name' => trim((string)($row['name'] ?? '')) ?: $code,
+                'price' => isset($row['price']) ? (float)$row['price'] : null, 'days' => $days, 'units' => $units];
+        }
+        return $result;
+    }
+
+    public static function warnShare(): int
+    {
+        $share = (int)(self::params()['warnShare'] ?? self::WARN_SHARE);
+        return $share > 0 && $share < 100 ? $share : self::WARN_SHARE;
+    }
+
+    public static function warnDays(): int
+    {
+        $days = (int)(self::params()['warnDays'] ?? self::WARN_DAYS);
+        return $days > 0 ? $days : self::WARN_DAYS;
+    }
+
+    /**
+     * What the card shows: balance, debt, term, tariff, granted and spent in the term, warnings that are due or were
+     * sent, the projects of the account.
+     */
+    public static function summary(array $account, ?int $now = null): array
+    {
+        $now ??= time();
+        $id = (int)$account['id'];
+        $end = UnitAccount::termEnd($account);
+        $since = $account['term_started_at'] !== null ? (int)$account['term_started_at'] : null;
+        $spent = -(int)(new Query())->from(UnitAccount::ENTRY)->where(['account_id' => $id, 'kind' => ['debit', 'refund']])
+            ->andFilterWhere(['>=', 'created_at', $since])->sum('amount');
+        $balance = (int)$account['balance'];
+        $granted = (int)$account['granted'];
+        $tariff = $account['tariff'] !== null ? (self::tariffs()[$account['tariff']]['name'] ?? $account['tariff']) : null;
+        return [
+            'balance' => $balance, 'debt' => $balance < 0 ? -$balance : 0, 'granted' => $granted, 'spent' => max(0, $spent),
+            'termStart' => $since, 'termEnd' => $end, 'expired' => $end !== null && $end <= $now, 'tariff' => $tariff,
+            'low' => self::isLow($balance, $granted), 'expiring' => self::isExpiring($end, $now),
+            'warnedAt' => $account['warned_at'] !== null ? (int)$account['warned_at'] : null,
+            'expiryWarnedAt' => $account['expiry_warned_at'] !== null ? (int)$account['expiry_warned_at'] : null,
+            'projects' => UnitAccount::projects($id),
+        ];
+    }
+
+    /** The balance is below the warning share of what was granted in the term (or is a debt). */
+    public static function isLow(int $balance, int $granted): bool
+    {
+        return $granted > 0 && $balance * 100 < $granted * self::warnShare();
+    }
+
+    /** The term ends within the warning days. */
+    public static function isExpiring(?int $end, int $now): bool
+    {
+        return $end !== null && $end > $now && $end - $now <= self::warnDays() * 86400;
+    }
+
+    /**
+     * Spending of the account between $from and $to by projects (site_id), people (user_id) and connections with
+     * models (engine, model): debits minus refunds, the largest first. [projects => [[key, label, units]], …].
+     */
+    public static function breakdown(int $accountId, ?int $from, ?int $to = null): array
+    {
+        $base = (new Query())->from(UnitAccount::ENTRY)->where(['account_id' => $accountId, 'kind' => ['debit', 'refund']])
+            ->andFilterWhere(['>=', 'created_at', $from])->andFilterWhere(['<', 'created_at', $to]);
+        $group = static function (array $columns) use ($base): array {
+            return (clone $base)->select(array_merge($columns, ['units' => 'SUM(-amount)']))->groupBy($columns)
+                ->orderBy(['units' => SORT_DESC])->all();
+        };
+        $sites = self::siteNames();
+        $projects = [];
+        foreach ($group(['site_id']) as $row) {
+            $site = $row['site_id'] === null ? null : (int)$row['site_id'];
+            $projects[] = ['key' => $site, 'label' => $site === null ? 'Самостоятельные чаты' : ($sites[$site] ?? 'Проект №' . $site), 'units' => (int)$row['units']];
+        }
+        $rows = $group(['user_id']);
+        $names = self::userNames(array_filter(array_column($rows, 'user_id')));
+        $people = [];
+        foreach ($rows as $row) {
+            $user = $row['user_id'] === null ? null : (int)$row['user_id'];
+            $people[] = ['key' => $user, 'label' => $user === null ? 'Не указан' : ($names[$user] ?? 'Сотрудник №' . $user), 'units' => (int)$row['units']];
+        }
+        $models = [];
+        foreach ($group(['engine', 'model']) as $row) {
+            $label = trim((string)$row['engine'] . ($row['model'] ? ' · ' . $row['model'] : ''));
+            $models[] = ['key' => $label, 'label' => $label !== '' ? $label : 'Не указано', 'units' => (int)$row['units']];
+        }
+        return ['projects' => $projects, 'people' => $people, 'models' => $models];
+    }
+
+    /**
+     * Terms of the account for a choice of the period: each grant starts one, the next grant (or now) ends it.
+     * [[from, to (null — running), end of the service set by the grant, tariff]], the latest first.
+     */
+    public static function terms(int $accountId): array
+    {
+        $grants = (new Query())->from(UnitAccount::ENTRY)->where(['account_id' => $accountId, 'kind' => 'grant'])
+            ->select(['created_at', 'term_end', 'tariff'])->orderBy(['id' => SORT_ASC])->all();
+        $terms = [];
+        foreach ($grants as $i => $grant) {
+            $terms[] = ['from' => (int)$grant['created_at'], 'to' => isset($grants[$i + 1]) ? (int)$grants[$i + 1]['created_at'] : null,
+                'end' => $grant['term_end'] !== null ? (int)$grant['term_end'] : null, 'tariff' => $grant['tariff']];
+        }
+        return array_reverse($terms);
+    }
+
+    /**
+     * The words a grant form shows before it saves: what is granted, what happens to the remainder, until when the
+     * service runs. The same rules as UnitAccount::grant.
+     */
+    public static function grantSummary(array $account, int $amount, int $termEnd, string $remainder, ?int $now = null): string
+    {
+        $now ??= time();
+        $balance = (int)$account['balance'];
+        $oldEnd = UnitAccount::termEnd($account);
+        $words = ['Будет начислено ' . self::units($amount) . ' юнитов.'];
+        if ($balance < 0) {
+            $words[] = 'Сначала будет погашен долг ' . self::units(-$balance) . ', останется ' . self::units($amount + $balance) . '.';
+        } elseif ($balance > 0 && $oldEnd !== null && $oldEnd <= $now) {
+            $words[] = 'Остаток прошлого срока ' . self::units($balance) . ' сгорит.';
+        } elseif ($balance > 0) {
+            if ($remainder === 'carry' || ($remainder === 'cap' && $balance <= $amount)) {
+                $words[] = 'Остаток ' . self::units($balance) . ' переносится.';
+            } elseif ($remainder === 'cap') {
+                $words[] = 'Из остатка ' . self::units($balance) . ' переносится ' . self::units($amount) . ' (объём нового пакета), '
+                    . self::units($balance - $amount) . ' сгорит.';
+            } else {
+                $words[] = 'Остаток ' . self::units($balance) . ' сгорит.';
+            }
+        }
+        $words[] = 'Услуга действует до ' . self::date(UnitAccount::endOfDay($termEnd), $now) . '.';
+        return implode(' ', $words);
+    }
+
+    /** «10 млн», «1,75 млн», «33 тыс.», «850»; a sign only for negatives. */
+    public static function units(int $units): string
+    {
+        $sign = $units < 0 ? '−' : '';
+        $abs = abs($units);
+        if ($abs >= 1000000) {
+            $value = $abs / 1000000;
+            $text = self::number($value, $value < 10 ? 2 : 1) . ' млн';
+        } elseif ($abs >= 1000) {
+            $value = $abs / 1000;
+            $text = self::number($value, $value < 10 ? 1 : 0) . ' тыс.';
+        } else {
+            $text = (string)$abs;
+        }
+        return $sign . $text;
+    }
+
+    /** «20 января», with the year when it is not the current one. */
+    public static function date(int $time, ?int $now = null): string
+    {
+        $now ??= time();
+        $f = static fn(string $format, int $t) => UnitAccount::format($format, $t);
+        return (int)$f('j', $time) . ' ' . self::MONTHS[(int)$f('n', $time)] . ($f('Y', $time) !== $f('Y', $now) ? ' ' . $f('Y', $time) : '');
+    }
+
+    /** «до 20 января, осталось 12 дней» / «закончился 20 декабря» / «без срока». */
+    public static function termText(?int $end, ?int $now = null): string
+    {
+        $now ??= time();
+        if ($end === null) {
+            return 'без срока';
+        }
+        if ($end <= $now) {
+            return 'закончился ' . self::date($end, $now);
+        }
+        $days = (int)ceil(($end - $now) / 86400);
+        return 'до ' . self::date($end, $now) . ', ' . self::plural($days, 'остался', 'осталось', 'осталось') . ' ' . $days . ' '
+            . self::plural($days, 'день', 'дня', 'дней');
+    }
+
+    public static function plural(int $n, string $one, string $few, string $many): string
+    {
+        $n = abs($n) % 100;
+        if ($n >= 11 && $n <= 19) {
+            return $many;
+        }
+        $n %= 10;
+        return $n === 1 ? $one : ($n >= 2 && $n <= 4 ? $few : $many);
+    }
+
+    /** @return array site id => name */
+    public static function siteNames(): array
+    {
+        $rows = (new Query())->from('{{%cms_site}}')->select(['id', 'name'])->orderBy(['id' => SORT_ASC])->all();
+        $result = [];
+        foreach ($rows as $row) {
+            $result[(int)$row['id']] = trim((string)$row['name']) !== '' ? (string)$row['name'] : 'Сайт №' . $row['id'];
+        }
+        return $result;
+    }
+
+    /** @return array user id => short name */
+    public static function userNames(array $ids): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if (!$ids) {
+            return [];
+        }
+        $result = [];
+        foreach (\skeeks\cms\models\CmsUser::find()->andWhere(['id' => $ids])->all() as $user) {
+            $result[(int)$user->id] = (string)$user->shortDisplayName;
+        }
+        return $result;
+    }
+
+    private static function number(float $value, int $decimals): string
+    {
+        $text = number_format($value, $decimals, ',', ' ');
+        if ($decimals > 0) {
+            $text = rtrim(rtrim($text, '0'), ',');
+        }
+        return $text;
+    }
+}
