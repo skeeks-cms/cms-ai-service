@@ -68,8 +68,10 @@ final class RunBridge
         foreach (['rules', 'catalog', 'skills', 'attachments', 'conversation', 'tools'] as $key) {
             $parts[$key] = max(0, (int)($context['parts'][$key] ?? 0));
         }
+        // window: the size of the model's context the engine itself reported (Claude Code, Codex), 0 when it did not.
         return json_encode(['lastInput' => max(0, (int)($context['lastInput'] ?? 0)),
-            'lastCached' => max(0, (int)($context['lastCached'] ?? 0)), 'parts' => $parts], JSON_THROW_ON_ERROR);
+            'lastCached' => max(0, (int)($context['lastCached'] ?? 0)), 'window' => max(0, min(100000000, (int)($context['window'] ?? 0))),
+            'parts' => $parts], JSON_THROW_ON_ERROR);
     }
 
     /**

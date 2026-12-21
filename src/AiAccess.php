@@ -42,11 +42,16 @@ final class AiAccess
      * The pilot format with user ID lists ['opencode' => [1]] is read as "on": who may use
      * the engine is decided by its permission now.
      *
+     * The test engine of the executor (`test`, `test-<profile>`: directives in the message, no model) is never offered to
+     * employees: it is a profile only with the explicit switch `cmsAi.testEngine => true` (a stand set up for checks).
+     *
      * @return string[]
      */
     public static function engineKeys(?array $params = null): array
     {
-        $engines = $params === null ? (Yii::$app->params['cmsAi']['engines'] ?? []) : ($params['cmsAi']['engines'] ?? []);
+        $ai = $params === null ? (Yii::$app->params['cmsAi'] ?? []) : ($params['cmsAi'] ?? []);
+        $engines = $ai['engines'] ?? [];
+        $tests = ($ai['testEngine'] ?? false) === true;
         $result = [];
         foreach ((array)$engines as $key => $value) {
             $engine = is_int($key) ? $value : $key;
@@ -56,9 +61,18 @@ final class AiAccess
             if (!is_int($key) && ($value === false || $value === null)) {
                 continue;
             }
+            if (!$tests && self::isTestEngine($engine)) {
+                continue;
+            }
             $result[] = $engine;
         }
         return array_values(array_unique($result));
+    }
+
+    /** The executor's test engine and its profiles: `test`, `test-<profile>`. */
+    public static function isTestEngine(string $engine): bool
+    {
+        return $engine === 'test' || str_starts_with($engine, 'test-');
     }
 
     public static function enginePermission(string $engine): string

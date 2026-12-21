@@ -576,8 +576,13 @@ final class ChatApi
         }
         $parts[] = ['key' => 'engine', 'title' => 'Служебная часть движка и история сессии', 'tokens' => max(0, $used - $known), 'estimate' => true];
         $model = (string)($run['model'] ?? '');
+        // The installation's catalog first; without it — the window the engine reported for its model.
         $window = ModelCatalog::contextWindow($engine, $model);
-        return ['used' => $used, 'cached' => (int)($context['lastCached'] ?? 0), 'window' => $window,
+        $windowSource = $window ? 'catalog' : null;
+        if (!$window && ($reported = (int)($context['window'] ?? 0)) > 0) {
+            [$window, $windowSource] = [$reported, 'engine'];
+        }
+        return ['used' => $used, 'cached' => (int)($context['lastCached'] ?? 0), 'window' => $window, 'windowSource' => $windowSource,
             'compactAt' => $window ? (int)floor($window * 0.95) : 0, 'model' => $model !== '' ? ModelCatalog::title($model) : null,
             'parts' => $parts];
     }

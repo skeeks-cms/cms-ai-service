@@ -68,6 +68,17 @@ if (!str_contains($notice, '(zz-no-permission)') || !str_contains($notice, 'rbac
 }
 echo "ok — a profile without its permission: the administrator reads «rbac/init», nobody is offered it\n";
 $checks = 0;
+// The executor's test engine is never offered: only the explicit switch cmsAi.testEngine (a stand set up for checks) lists it.
+$plain = AiAccess::engineKeys(['cmsAi' => ['engines' => ['codex', 'test', 'test-x', 'tester']]]);
+$switched = AiAccess::engineKeys(['cmsAi' => ['engines' => ['codex', 'test', 'test-x'], 'testEngine' => true]]);
+$params['engines'] = array_merge($savedEngines, ['test']);
+$offeredWithTest = ChatApi::engines(1);
+$params['engines'] = $savedEngines;
+if ($plain !== ['codex', 'tester'] || $switched !== ['codex', 'test', 'test-x'] || in_array('test', $offeredWithTest, true)) {
+    throw new RuntimeException('FAILED: the test engine is offered without the switch cmsAi.testEngine (or hidden with it).');
+}
+echo "ok — the test engine is not offered without the explicit switch cmsAi.testEngine\n";
+$checks++;
 $fail = static function (string $what) {
     throw new RuntimeException($what);
 };
@@ -133,7 +144,7 @@ try {
     } catch (yii\web\ForbiddenHttpException $expected) {
         $checks++;
     }
-    echo "OK: $checks checks — repeated message, repeated first message, one job per run, busy chat, unknown engine.\n";
+    echo "OK: $checks checks — repeated message, repeated first message, one job per run, busy chat, unknown engine, the test engine hidden.\n";
 } catch (Throwable $error) {
     fwrite(STDERR, get_class($error) . ': ' . $error->getMessage() . ' at ' . basename($error->getFile()) . ':' . $error->getLine() . "\n");
     $exit = 1;
