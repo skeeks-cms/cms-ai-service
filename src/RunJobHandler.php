@@ -109,6 +109,13 @@ final class RunJobHandler extends AbstractJobHandler
         if ($now - (int)$run['contact_at'] <= $t['staleSeconds']) {
             $this->observe($context, $reporter, $t, 'Исполнитель работает');
         }
+        // The engine's work is done and only its answer was not saved: never deliver it again (the engine would do it all
+        // over), close the run with that reason.
+        $answerRefused = !empty((json_decode((string)$run['state'], true) ?: [])['answerRefused']);
+        if ($answerRefused) {
+            self::close($run, 'failed', RunBridge::ANSWER_UNSAVED);
+            return;
+        }
         // The executor has been silent: ask it whether it still runs this delivery.
         $status = $this->executorStatus($base, $runId, $t);
         if ($status === null) {
@@ -120,6 +127,11 @@ final class RunJobHandler extends AbstractJobHandler
         }
         if (in_array($status['state'] ?? '', ['accepted', 'running'], true) && hash_equals((string)$run['lease'], (string)($status['lease'] ?? ''))) {
             $this->observe($context, $reporter, $t, 'Исполнитель работает');
+        }
+        // The executor gave up handing over the answer of this delivery (the service never took it): the same.
+        if (($status['answer'] ?? null) === 'rejected' && hash_equals((string)$run['lease'], (string)($status['lease'] ?? ''))) {
+            self::close($run, 'failed', RunBridge::ANSWER_UNSAVED);
+            return;
         }
         // The executor lost the run (restarted, crashed, stopped without contact): fence it and hand the run again.
         if ((int)$run['deliveries'] >= $t['maxDeliveries']) {

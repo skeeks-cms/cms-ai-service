@@ -2,7 +2,8 @@
 /**
  * The run job without a held connection, on the local stand: delivery to the executor, the run's lease in
  * the bridge, observation by requeue, redelivery after a lost executor, a released run, stop and deadline
- * closed by the observer, an unreachable, busy or refusing executor, the project's time limit.
+ * closed by the observer, an unreachable, busy or refusing executor, an answer the CRM could not save (handed over
+ * again, never done again), the project's time limit.
  *
  * The executor is a fake (php -S on 127.0.0.1 in this container); the bridge is called directly as the
  * executor would. Jobs run in this process (jobRunner->execute); everything is written in one transaction
@@ -323,6 +324,85 @@ try {
     $execute($run($r['id']));
     $check($run($r['id'])['status'] === 'succeeded' && $job($r)->status === 'succeeded' && count($posts()) === $before, 'finished run: the job ends, nothing posted');
 
+    // --- an answer the CRM cannot save (skeeks.com 21.12.2026: emoji into a utf8 column): kept as a refusal, handed over
+    // again by the executor, never done again by a new delivery ---
+    // The connection in utf8 (3 bytes) refuses a 4-byte character exactly as a utf8 column of the production database did.
+    $utf8 = static fn(bool $on) => $db->createCommand($on ? 'SET NAMES utf8' : 'SET NAMES utf8mb4')->execute();
+    $answer = ['text' => 'Готово 👍', 'usage' => ['input' => 1200, 'cached' => 200, 'output' => 30, 'calls' => 2, 'tools' => 5, 'model' => '']];
+    $sent = $send('Ответ с эмодзи', (int)$r['chat_id']);
+    $r = $run($sent['id']);
+    $execute($r);
+    $r = $run($r['id']);
+    $bridge('agentStart', $r, $r['lease']);
+    $answers = (int)(new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $r['chat_id'], 'role' => 'assistant'])->count();
+    $utf8(true);
+    try {
+        $refusal = $bridge('agentFinish', $r, $r['lease'], $answer);
+    } finally {
+        $utf8(false);
+    }
+    $kept = $run($r['id']);
+    $events = (new Query())->from(ChatApi::EVENT)->where(['run_id' => $r['id']])->select('text')->column();
+    $check($refusal === ['accepted' => false, 'retry' => true] && $kept['status'] === 'running' && (json_decode($kept['state'], true)['answerRefused'] ?? 0) === 1
+        && in_array('CRM не смогла сохранить ответ, исполнитель передаёт его ещё раз', $events, true)
+        && (int)(new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $r['chat_id'], 'role' => 'assistant'])->count() === $answers
+        && (int)$kept['tokens_input'] === 0,
+        'answer not saved: {accepted: false}, the run stays open with the refusal and a progress line, no partial answer or usage');
+    $check($bridge('agentFinish', $r, $r['lease'], $answer) === ['done' => true] && $run($r['id'])['status'] === 'succeeded' && $last($r) === 'Готово 👍'
+        && (int)$run($r['id'])['tokens_input'] === 1200, 'the same answer handed over again is saved with its usage');
+
+    $sent = $send('Ответ, который не сохранить', (int)$r['chat_id']);
+    $r = $run($sent['id']);
+    $execute($r);
+    $r = $run($r['id']);
+    $bridge('agentStart', $r, $r['lease']);
+    $utf8(true);
+    try {
+        $replies = [];
+        for ($i = 0; $i < RunBridge::ANSWER_REFUSALS; $i++) {
+            $replies[] = $bridge('agentFinish', $r, $r['lease'], $answer);
+        }
+    } finally {
+        $utf8(false);
+    }
+    $r = $run($r['id']);
+    $check($replies[0] === ['accepted' => false, 'retry' => true] && $replies[1] === ['accepted' => false, 'retry' => true] && end($replies) === ['done' => true]
+        && $r['status'] === 'failed' && $last($r) === RunBridge::ANSWER_UNSAVED && (int)$r['tokens_input'] === 1200 && $r['credential'] === null,
+        'refused ' . RunBridge::ANSWER_REFUSALS . ' times: closed with «CRM не смогла сохранить ответ…» and the usage, the token revoked');
+
+    $sent = $send('Исполнитель замолчал после отказа', (int)$r['chat_id']);
+    $r = $run($sent['id']);
+    $execute($r);
+    $r = $run($r['id']);
+    $bridge('agentStart', $r, $r['lease']);
+    $utf8(true);
+    try {
+        $bridge('agentFinish', $r, $r['lease'], $answer);
+    } finally {
+        $utf8(false);
+    }
+    $age($r, ['contact_at' => time() - 200]);
+    $fake(['mode' => 'accept', 'status' => [$r['id'] => ['state' => 'unknown']]]);
+    $before = count($posts());
+    $execute($run($r['id']));
+    $r = $run($r['id']);
+    $check($r['status'] === 'failed' && $last($r) === RunBridge::ANSWER_UNSAVED && count($posts()) === $before && (int)$r['deliveries'] === 1,
+        'a refused answer and a silent executor: closed with the reason, not delivered again (the engine is not run twice)');
+
+    $sent = $send('Итог не дошёл', (int)$r['chat_id']);
+    $r = $run($sent['id']);
+    $execute($r);
+    $r = $run($r['id']);
+    $bridge('agentStart', $r, $r['lease']);
+    $age($r, ['contact_at' => time() - 200]);
+    $fake(['mode' => 'accept', 'status' => [$r['id'] => ['state' => 'finished', 'lease' => $r['lease'], 'answer' => 'rejected']]]);
+    $before = count($posts());
+    $execute($run($r['id']));
+    $r = $run($r['id']);
+    $check($r['status'] === 'failed' && $last($r) === RunBridge::ANSWER_UNSAVED && count($posts()) === $before,
+        'the executor gave up its answer (GET /runs: answer «rejected»): closed with the reason, not delivered again');
+    $fake(['mode' => 'accept']);
+
     // --- the project's time limit ---
     ProjectRulesStore::saveRunMinutes($site, 120);
     $sent = $send('Долгое', (int)$r['chat_id']);
@@ -340,7 +420,7 @@ try {
         $check(true, 'limit above 120 minutes refused');
     }
 
-    echo "OK: $checks checks — delivery without a held connection, run lease in the bridge, observation, stop and deadline closed by the observer, lost and released executor, unreachable, busy, refusing and full executor, project time limit.\n";
+    echo "OK: $checks checks — delivery without a held connection, run lease in the bridge, observation, stop and deadline closed by the observer, lost and released executor, unreachable, busy, refusing and full executor, an answer the CRM could not save, project time limit.\n";
 } catch (Throwable $error) {
     echo get_class($error) . ': ' . $error->getMessage() . ' at ' . basename($error->getFile()) . ':' . $error->getLine() . "\n";
     $exit = 1;

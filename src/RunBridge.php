@@ -7,8 +7,10 @@ namespace skeeks\cms\ai\service;
 use skeeks\cms\job\models\CmsJobRun;
 use Yii;
 use yii\db\Query;
+use Throwable;
 use yii\web\BadRequestHttpException;
 use yii\web\ForbiddenHttpException;
+use yii\web\HttpException;
 
 /**
  * Operations of the executor for one run. The caller has authenticated the run's
@@ -23,6 +25,11 @@ final class RunBridge
     private const INDEX_FILES = 500;
     /** Size of a saved checkpoint of a released run (JSON). */
     private const CHECKPOINT_BYTES = 200000;
+    /** Refusals of one run's answer (agentFinish) before the service closes the run without it. */
+    public const ANSWER_REFUSALS = 3;
+    /** The employee's text of a run whose answer the CRM could not save: the run is closed, never done again. */
+    public const ANSWER_UNSAVED = 'CRM не смогла сохранить ответ SkeekS AI на это поручение. Заново поручение не запускалось, '
+        . 'чтобы не повторять уже сделанную работу; её ход сохранён в чате. Напишите в чат, чтобы получить ответ ещё раз.';
 
     /** Messages sent during the run, handed to the executor once; marks them delivered. */
     private static function notes(array $run, array &$state): array
@@ -174,6 +181,33 @@ final class RunBridge
             . ($index['state'] === 'diverged' ? '. Эти файлы менялись и в проекте — при переносе будет расхождение' : '');
     }
 
+    /**
+     * The CRM could not save a run's answer (agentFinish): the run stays open and remembers the refusal
+     * (`state.answerRefused`), the executor repeats the same answer (`{accepted: false}`). After ANSWER_REFUSALS the
+     * run is closed with ANSWER_UNSAVED and the usage the executor reported; the observer never delivers such a run again.
+     */
+    private static function answerRefused(array $run, array $state, array $data, Throwable $error): array
+    {
+        Yii::error('SkeekS AI: the answer of run ' . $run['id'] . ' was not saved: ' . get_class($error) . ': ' . $error->getMessage(), self::class);
+        $db = Yii::$app->db;
+        $state['answerRefused'] = (int)($state['answerRefused'] ?? 0) + 1;
+        $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'updated_at' => time()],
+            ['id' => $run['id']])->execute();
+        if ($state['answerRefused'] < self::ANSWER_REFUSALS) {
+            if ($state['answerRefused'] === 1) {
+                ChatApi::event($run, 'step', 'CRM не смогла сохранить ответ, исполнитель передаёт его ещё раз');
+            }
+            return ['accepted' => false, 'retry' => true];
+        }
+        try {
+            $db->transaction(static fn() => self::saveUsage($run, $data['usage'] ?? null));
+        } catch (Throwable $usageError) {
+            Yii::error('SkeekS AI: the usage of run ' . $run['id'] . ' was not saved: ' . $usageError->getMessage(), self::class);
+        }
+        ChatApi::finish($run, 'failed', self::ANSWER_UNSAVED, null);
+        return ['done' => true];
+    }
+
     public static function handle(string $op, array $chat, array $data): array
     {
         $run = (new Query())->from(ChatApi::RUN)->where(['id' => (int)($data['run'] ?? 0), 'chat_id' => $chat['id']])->one();
@@ -277,8 +311,18 @@ final class RunBridge
                 }
                 $attachments = self::answerFiles($chat, $data['attachments'] ?? null);
                 $proposal = self::proposal($data['transferProposal'] ?? null);
-                self::saveUsage($run, $data['usage'] ?? null);
-                ChatApi::finish($run, $status, $text, $pending, $attachments, $status === 'succeeded' ? $proposal : null);
+                // The answer is saved apart (a savepoint): when the CRM cannot save it, the refusal itself is kept and
+                // the executor hands the same answer over again instead of the run being done again.
+                try {
+                    $db->transaction(static function () use ($run, $data, $status, $text, $pending, $attachments, $proposal) {
+                        self::saveUsage($run, $data['usage'] ?? null);
+                        ChatApi::finish($run, $status, $text, $pending, $attachments, $status === 'succeeded' ? $proposal : null);
+                    });
+                } catch (HttpException $error) {
+                    throw $error;
+                } catch (Throwable $error) {
+                    return self::answerRefused($run, $state, $data, $error);
+                }
                 // A message sent during the run that the executor never read starts the next run.
                 if ($status === 'succeeded' && !$pending) {
                     ChatApi::followUp(ChatApi::findRun((int)$run['id']));
