@@ -10,6 +10,8 @@ class m261124_100000_ai_runs extends Migration
 {
     public function safeUp()
     {
+        // utf8mb4 explicitly: on a database whose default is utf8 the table would refuse emoji (m261221_120000).
+        $options = $this->db->driverName === 'mysql' ? 'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci ENGINE=InnoDB' : null;
         $this->createTable('{{%cms_ai_run}}', [
             'id' => $this->primaryKey(),
             'chat_id' => $this->integer()->notNull(),
@@ -27,7 +29,7 @@ class m261124_100000_ai_runs extends Migration
             'created_at' => $this->integer()->notNull(),
             'updated_at' => $this->integer()->notNull(),
             'finished_at' => $this->integer(),
-        ]);
+        ], $options);
         $this->createIndex('ai_run_request', '{{%cms_ai_run}}', ['chat_id', 'request_key'], true);
         $this->createIndex('ai_run_job', '{{%cms_ai_run}}', 'job_run_id', true);
         $this->createIndex('ai_run_chat_status', '{{%cms_ai_run}}', ['chat_id', 'status']);
@@ -41,7 +43,7 @@ class m261124_100000_ai_runs extends Migration
             'text' => $this->string(1000)->notNull()->defaultValue(''),
             'data' => $this->text(),
             'created_at' => $this->integer()->notNull(),
-        ]);
+        ], $options);
         $this->createIndex('ai_run_event_chat', '{{%cms_ai_run_event}}', ['chat_id', 'id']);
         $this->createIndex('ai_run_event_run', '{{%cms_ai_run_event}}', ['run_id', 'id']);
         $this->addForeignKey('ai_run_event_run', '{{%cms_ai_run_event}}', 'run_id', '{{%cms_ai_run}}', 'id', 'CASCADE');

@@ -54,11 +54,11 @@ $schemaOf = static function (yii\db\Connection $db, string $table): string {
     $sql = (string)$db->createCommand("SHOW CREATE TABLE `$table`")->queryOne()['Create Table'];
     return preg_replace('/ AUTO_INCREMENT=\d+/', '', $sql);
 };
-$migrate = static function (string $action, array $args = []) use ($path, $history): int {
+$migrate = static function (string $action, array $args = [], string $db = 'aiTestDb') use ($path, $history): int {
     ob_start();
     try {
         return (int)Yii::$app->runAction('migrate/' . $action, array_merge($args, [
-            'migrationPath' => [$path], 'migrationNamespaces' => [], 'db' => 'aiTestDb',
+            'migrationPath' => [$path], 'migrationNamespaces' => [], 'db' => $db,
             'migrationTable' => $history, 'interactive' => 0,
         ]));
     } finally {
@@ -74,6 +74,143 @@ $cleanup = static function () use ($test, $aiTables, $history) {
         $test->createCommand()->dropTable($history)->execute();
     }
     $test->createCommand('SET FOREIGN_KEY_CHECKS=1')->execute();
+};
+
+/*
+ * A database whose default character set is utf8, as on skeeks.com production (21.12.2026): the early migrations
+ * created their tables without options there and an emoji in an engine's answer was refused. A fresh install must
+ * come out utf8mb4 (explicit table options); a database left in utf8 by the old migrations is converted by
+ * m261221_120000 column by column — type, NULL, DEFAULT, COMMENT kept, ascii columns untouched — to the same schema
+ * as a fresh install, and a second run of it does nothing. Texts with emoji go into messages, the run's progress and
+ * chats.
+ */
+$utf8Database = static function () use ($stand, $test, $testName, $migrate, $cleanup, $schemaOf, $aiTables, $fail): int {
+    // The same test database with utf8 as its default for the time of this part (the stand's user may not create
+    // databases); the tables of the clean run are removed first, cms_project and cms_site stay (utf8mb4 copies).
+    $checks = 0;
+    $cleanup();
+    $test->createCommand("ALTER DATABASE `$testName` CHARACTER SET utf8 COLLATE utf8_general_ci")->execute();
+    $db = $test;
+    $prefix = $db->tablePrefix;
+    try {
+        $utf8Columns = static fn(): array => $db->createCommand("SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'cms\\_ai\\_%' AND CHARACTER_SET_NAME IN ('utf8', 'utf8mb3')")->queryColumn();
+        $utf8Tables = static fn(): array => $db->createCommand("SELECT TABLE_NAME FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'cms\\_ai\\_%' AND TABLE_COLLATION NOT LIKE 'utf8mb4%'")->queryColumn();
+        $sameAsStand = static function (string $when) use ($db, $stand, $aiTables, $schemaOf, $fail, &$checks) {
+            foreach ($aiTables($db) as $table) {
+                $checks++;
+                if ($schemaOf($db, $table) !== $schemaOf($stand, $table)) {
+                    $fail("utf8 database, $when: schema of $table differs from the stand.\nhere: " . $schemaOf($db, $table)
+                        . "\nstand: " . $schemaOf($stand, $table));
+                }
+            }
+        };
+        $emoji = 'Готово 👍🚀';
+        $writeEmoji = static function () use ($db, $emoji): array {
+            $now = time();
+            $db->createCommand()->insert('{{%cms_ai_chat}}', ['owner_id' => 1, 'site_id' => 1, 'title' => $emoji, 'updated_at' => $now])->execute();
+            $chat = (int)$db->lastInsertID;
+            $db->createCommand()->insert('{{%cms_ai_chat_message}}', ['chat_id' => $chat, 'role' => 'assistant', 'text' => $emoji, 'created_at' => $now])->execute();
+            $message = (int)$db->lastInsertID;
+            $db->createCommand()->insert('{{%cms_ai_run}}', ['chat_id' => $chat, 'message_id' => $message, 'request_key' => str_repeat('a', 64),
+                'engine' => 'test', 'status' => 'done', 'state' => '{}', 'error' => $emoji, 'created_by' => 1, 'created_at' => $now, 'updated_at' => $now])->execute();
+            $run = (int)$db->lastInsertID;
+            $db->createCommand()->insert('{{%cms_ai_run_event}}', ['run_id' => $run, 'chat_id' => $chat, 'type' => 'progress', 'text' => $emoji,
+                'data' => json_encode(['text' => $emoji], JSON_UNESCAPED_UNICODE), 'created_at' => $now])->execute();
+            $read = [
+                (string)(new yii\db\Query())->from('{{%cms_ai_chat}}')->select('title')->where(['id' => $chat])->scalar($db),
+                (string)(new yii\db\Query())->from('{{%cms_ai_chat_message}}')->select('text')->where(['id' => $message])->scalar($db),
+                (string)(new yii\db\Query())->from('{{%cms_ai_run}}')->select('error')->where(['id' => $run])->scalar($db),
+                (string)(new yii\db\Query())->from('{{%cms_ai_run_event}}')->select('text')->where(['run_id' => $run])->scalar($db),
+            ];
+            $db->createCommand()->delete('{{%cms_ai_chat}}', ['id' => $chat])->execute();
+            return $read;
+        };
+
+        // A fresh install on the utf8 database: every table and text column utf8mb4, the same schema as the stand.
+        if ($migrate('up') !== 0) {
+            $fail("utf8 database: up failed:\n" . $GLOBALS['migrateOutput']);
+        }
+        $checks++;
+        if ($utf8Columns() || $utf8Tables()) {
+            $fail('utf8 database, fresh install: still utf8 — ' . implode(', ', array_merge($utf8Tables(), $utf8Columns())));
+        }
+        $sameAsStand('fresh install');
+        $checks++;
+        if ($writeEmoji() !== array_fill(0, 4, $emoji)) {
+            $fail('utf8 database, fresh install: emoji not kept.');
+        }
+
+        // The state the old migrations left: the tables they created without options are utf8 except the columns
+        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions).
+        if ($migrate('down', [1]) !== 0) {
+            $fail("utf8 database: down of the conversion failed:\n" . $GLOBALS['migrateOutput']);
+        }
+        $old = ['cms_ai_task_request', 'cms_ai_chat', 'cms_ai_chat_message', 'cms_ai_project', 'cms_ai_attachment',
+            'cms_ai_engine_session', 'cms_ai_draft_job', 'cms_ai_run', 'cms_ai_run_event'];
+        foreach ($old as $table) {
+            $parts = ['DEFAULT CHARACTER SET utf8 COLLATE utf8_general_ci'];
+            $columns = $db->createCommand("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, COLUMN_COMMENT FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLLATION_NAME = 'utf8mb4_unicode_ci'", [':t' => $prefix . $table])->queryAll();
+            foreach ($columns as $c) {
+                $parts[] = "MODIFY `{$c['COLUMN_NAME']}` {$c['COLUMN_TYPE']} CHARACTER SET utf8 COLLATE utf8_general_ci "
+                    . ($c['IS_NULLABLE'] === 'YES' ? 'NULL' : 'NOT NULL')
+                    . ($c['COLUMN_DEFAULT'] !== null && $c['COLUMN_DEFAULT'] !== 'NULL' ? ' DEFAULT ' . $c['COLUMN_DEFAULT'] : '')
+                    . ($c['COLUMN_COMMENT'] !== '' ? ' COMMENT ' . $db->quoteValue($c['COLUMN_COMMENT']) : '');
+            }
+            $db->createCommand("ALTER TABLE `$prefix$table` " . implode(', ', $parts))->execute();
+        }
+        $db->createCommand("ALTER TABLE `{$prefix}cms_ai_run_event` MODIFY `text` varchar(1000) CHARACTER SET utf8 COLLATE utf8_general_ci NOT NULL DEFAULT '' COMMENT 'Проверка комментария'")->execute();
+        $before = count($utf8Columns());
+        $checks++;
+        try {
+            $writeEmoji();
+            $fail('utf8 database, old state: emoji were accepted — the old state is not reproduced.');
+        } catch (yii\db\Exception $refused) {
+            if (stripos($refused->getMessage(), 'Incorrect string value') === false) {
+                throw $refused;
+            }
+        }
+
+        // The conversion: only the utf8 columns and the table defaults; the result is the fresh install's schema.
+        if ($migrate('up') !== 0) {
+            $fail("utf8 database: the conversion failed:\n" . $GLOBALS['migrateOutput']);
+        }
+        $converted = substr_count((string)$GLOBALS['migrateOutput'], 'utf8 column(s) to utf8mb4');
+        $checks++;
+        if ($before === 0 || $converted !== count($old) || $utf8Columns() || $utf8Tables()) {
+            $fail("utf8 database: conversion incomplete ($before columns, $converted tables): " . implode(', ', array_merge($utf8Tables(), $utf8Columns())));
+        }
+        $checks++;
+        $comment = $db->createCommand("SELECT COLUMN_COMMENT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = :t AND COLUMN_NAME = 'text'", [':t' => $prefix . 'cms_ai_run_event'])->queryScalar();
+        if ($comment !== 'Проверка комментария') {
+            $fail("utf8 database: the column comment was not kept ($comment).");
+        }
+        $db->createCommand("ALTER TABLE `{$prefix}cms_ai_run_event` MODIFY `text` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT ''")->execute();
+        $sameAsStand('after the conversion');
+        $checks++;
+        if ($writeEmoji() !== array_fill(0, 4, $emoji)) {
+            $fail('utf8 database, after the conversion: emoji not kept.');
+        }
+
+        // Fixed by hand or converted already: the migration does nothing.
+        $snapshot = array_map(static fn($t) => $schemaOf($db, $t), $aiTables($db));
+        if ($migrate('down', [1]) !== 0 || $migrate('up') !== 0) {
+            $fail("utf8 database: the repeated conversion failed:\n" . $GLOBALS['migrateOutput']);
+        }
+        $checks++;
+        if (str_contains((string)$GLOBALS['migrateOutput'], 'utf8 column(s) to utf8mb4')
+            || array_map(static fn($t) => $schemaOf($db, $t), $aiTables($db)) !== $snapshot) {
+            $fail("utf8 database: the repeated conversion changed something:\n" . $GLOBALS['migrateOutput']);
+        }
+    } finally {
+        $cleanup();
+        $test->createCommand("ALTER DATABASE `$testName` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")->execute();
+    }
+
+    return $checks;
 };
 
 $createdProject = false;
@@ -123,8 +260,9 @@ try {
     if ($migrate('up') !== 0 || (int)(new yii\db\Query())->from($history)->count('*', $test) !== $rows) {
         $fail('Repeated up was not empty.');
     }
-    // The removal of the old files in the database (step З1в-7) refuses while anything is not moved to the executor.
-    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
+    // The removal of the old files in the database (step З1в-7) refuses while anything is not moved to the executor
+    // (down 2: the utf8mb4 conversion after it, then the removal itself).
+    if ($migrate('down', [2]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
         || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') === null) {
         $fail("down of the legacy drop did not bring the structure back:\n" . $GLOBALS['migrateOutput']);
     }
@@ -167,6 +305,9 @@ try {
     }
     $checks++;
 
+    // A database whose default is utf8 (skeeks.com production, 21.12.2026): emoji in texts.
+    $checks += $utf8Database();
+
     // Stand database: every migration of the package is in its history.
     $standHistory = (new yii\db\Query())->from('{{%migration}}')->select('version')->column($stand);
     $files = array_map(static fn($f) => basename($f, '.php'), glob(Yii::getAlias($path) . '/m*.php'));
@@ -176,7 +317,7 @@ try {
         $fail('Pending on the stand: ' . implode(', ', $pending));
     }
     echo "OK: $checks checks — $count migrations up on a clean database, schema of " . count($cleanTables)
-        . " tables equal to the stand, repeated up empty, the legacy drop refuses until attachments and files are moved, all down, up again; none pending on the stand.\n";
+        . " tables equal to the stand, repeated up empty, the legacy drop refuses until attachments and files are moved, all down, up again; on a utf8 database a fresh install and the conversion of the old tables keep emoji, a second conversion does nothing; none pending on the stand.\n";
 } catch (Throwable $error) {
     fwrite(STDERR, get_class($error) . ': ' . $error->getMessage() . "\n");
     $exit = 1;
