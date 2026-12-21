@@ -27,7 +27,7 @@ use yii\db\Query;
  *             ['code' => 'start', 'name' => 'Старт', 'price' => 350, 'days' => 7, 'units' => 1750000],
  *             ['code' => 'pro20', 'name' => 'Pro 20', 'price' => 2000, 'days' => 30, 'units' => 10000000],
  *         ],
- *         'warnShare' => 20,                     // % of granted in the term: the low balance warning
+ *         'warnShare' => 0.2,                    // share of granted in the term: the low balance warning (as UnitNotice of the window)
  *         'warnDays' => 3,                       // days before the end of the term: the expiry warning
  *     ]]
  */
@@ -39,7 +39,8 @@ final class UnitCrm
     /** The service section: actions of the account are its hidden actions (UnitCrmActions). */
     public const DEAL_ROUTE = '/cms/admin-cms-deal';
     public const SERVICES_PERMISSION = 'cms/admin-company';
-    public const WARN_SHARE = 20;
+    /** The share of granted in the term below which the balance is low (cmsAi.units.warnShare, a fraction like 0.2). */
+    public const WARN_SHARE = 0.2;
     public const WARN_DAYS = 3;
 
     public const KIND_NAMES = ['grant' => 'Начисление', 'topup' => 'Докупка', 'debit' => 'Расход', 'burn' => 'Сгорание',
@@ -148,10 +149,16 @@ final class UnitCrm
         return $result;
     }
 
-    public static function warnShare(): int
+    public static function warnShare(): float
     {
-        $share = (int)(self::params()['warnShare'] ?? self::WARN_SHARE);
-        return $share > 0 && $share < 100 ? $share : self::WARN_SHARE;
+        $share = self::params()['warnShare'] ?? self::WARN_SHARE;
+        return is_numeric($share) && (float)$share > 0 && (float)$share < 1 ? (float)$share : self::WARN_SHARE;
+    }
+
+    /** The warning share in whole per mille (integer arithmetic of the low balance check and its SQL). */
+    public static function warnPermille(): int
+    {
+        return (int)round(self::warnShare() * 1000);
     }
 
     public static function warnDays(): int
@@ -188,7 +195,7 @@ final class UnitCrm
     /** The balance is below the warning share of what was granted in the term (or is a debt). */
     public static function isLow(int $balance, int $granted): bool
     {
-        return $granted > 0 && $balance * 100 < $granted * self::warnShare();
+        return $granted > 0 && $balance * 1000 < $granted * self::warnPermille();
     }
 
     /** The term ends within the warning days. */

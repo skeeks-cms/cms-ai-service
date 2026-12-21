@@ -307,7 +307,7 @@ JS;
         // Granted and spent in the term, with a bar.
         if ($state['granted'] > 0 || $state['spent'] > 0) {
             $share = $state['granted'] > 0 ? min(100, (int)round($state['spent'] * 100 / $state['granted'])) : 100;
-            $bar = Html::tag('meter', $share . ' %', ['value' => $share, 'min' => 0, 'max' => 100, 'low' => 100 - UnitCrm::warnShare(),
+            $bar = Html::tag('meter', $share . ' %', ['value' => $share, 'min' => 0, 'max' => 100, 'low' => 100 - (int)round(UnitCrm::warnShare() * 100),
                 'high' => 99, 'optimum' => 0, 'style' => 'display:block;width:100%;margin-top:4px;',
                 'title' => 'Израсходовано ' . $share . ' % начисленного в сроке']);
             $rows .= self::row('tasks', 'В этом сроке', 'Начислено ' . UnitCrm::units($state['granted']) . ', израсходовано ' . UnitCrm::units($state['spent']),
@@ -357,7 +357,7 @@ JS;
     {
         $result = [];
         if ($state['low']) {
-            $result[] = ($state['debt'] > 0 ? 'Юниты закончились.' : 'Осталось меньше ' . UnitCrm::warnShare() . ' % начисленного.')
+            $result[] = ($state['debt'] > 0 ? 'Юниты закончились.' : 'Осталось меньше ' . round(UnitCrm::warnShare() * 100) . ' % начисленного.')
                 . ($state['warnedAt'] ? ' Ответственный предупреждён ' . UnitAccount::format('d.m.Y H:i', $state['warnedAt']) . '.' : ' Предупреждение уйдёт при ближайшей проверке.');
         }
         if ($state['expiring']) {

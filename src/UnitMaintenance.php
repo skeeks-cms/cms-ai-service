@@ -17,7 +17,7 @@ use yii\db\Query;
  *   once per term; an account with a run still working is skipped and burnt by a later pass (the run is debited from
  *   the ending term first).
  * - Warnings, each once per term (`warned_at`, `expiry_warned_at`; a grant clears both, a top-up the first): the
- *   balance below `warnShare` % of what was granted in the term, and `warnDays` days before the end of the term. The
+ *   balance below the share `warnShare` (0.2) of what was granted in the term, and `warnDays` days before the end of the term. The
  *   mark is set under the account lock, so two passes never warn twice; the notification goes after the mark is
  *   committed, to the employee of the last grant, else to the author of the service — kinds `cms-ai.units.low` and
  *   `cms-ai.units.expiring` of the core notifications. A client notification by the service waits for the general
@@ -96,12 +96,12 @@ final class UnitMaintenance
     /** Accounts of a running term with a warning due and not yet given (the check under the lock decides). */
     public static function dueWarnings(int $now): array
     {
-        $share = UnitCrm::warnShare();
+        $share = UnitCrm::warnPermille();
         return array_map('intval', (new Query())->from(['a' => UnitAccount::ACCOUNT])->innerJoin(['d' => '{{%cms_deal}}'], 'd.id = a.cms_deal_id')
             ->where(['d.is_active' => 1])
             ->andWhere(['or', ['d.end_at' => null], ['>', 'd.end_at', $now]])
             ->andWhere(['or',
-                ['and', ['a.warned_at' => null], ['>', 'a.granted', 0], 'a.balance * 100 < a.granted * ' . $share],
+                ['and', ['a.warned_at' => null], ['>', 'a.granted', 0], 'a.balance * 1000 < a.granted * ' . $share],
                 ['and', ['a.expiry_warned_at' => null], ['not', ['d.end_at' => null]], ['<=', 'd.end_at', $now + UnitCrm::warnDays() * 86400]],
             ])->select('a.id')->column());
     }

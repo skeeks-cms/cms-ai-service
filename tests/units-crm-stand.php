@@ -47,7 +47,7 @@ $settings['params']['cmsAi']['units']['tariffs'] = [
     ['code' => 'start', 'name' => 'Старт', 'price' => 350, 'days' => 7, 'units' => 1750000],
     ['code' => 'pro20', 'name' => 'Pro 20', 'price' => 2000, 'days' => 30, 'units' => 10000000],
 ];
-$settings['params']['cmsAi']['units']['warnShare'] = 20;
+$settings['params']['cmsAi']['units']['warnShare'] = 0.2;
 $settings['params']['cmsAi']['units']['warnDays'] = 3;
 new yii\web\Application($settings);
 Yii::$app->errorHandler->unregister();
