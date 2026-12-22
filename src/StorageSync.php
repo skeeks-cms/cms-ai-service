@@ -65,6 +65,10 @@ final class StorageSync
         if ($summary['siteKeys'] = RunTargets::sweep()) {
             $say('warning', 'Ключи сайтов не были отозваны вовремя — отзыв поставлен снова', ['runs' => $summary['siteKeys']]);
         }
+        // Sites deleted past ProjectTargets::release(): their projects must not keep a dead one.
+        if ($summary['goneSites'] = ProjectTargets::sweep()) {
+            $say('info', 'Удалённые сайты сняты с проектов: ' . $summary['goneSites'], ['count' => $summary['goneSites']]);
+        }
         // Entries the executor removed by their term (it never asks the CRM for that).
         $purgedBefore = (int)(new Query())->from(Workspace::TRASH)->where(['state' => 'purged'])->count();
         if (Workspace::syncTrash()) {

@@ -268,6 +268,25 @@ final class ProjectLinks
         return $refs;
     }
 
+    /**
+     * Of the records given by a package, those open to the employee, each with the ones it belongs to: `['cms_deal:15', 'cms_company:3']`.
+     *
+     * @param array<int,array{0:string,1:int}> $records
+     * @return string[]
+     */
+    public static function open(array $records): array
+    {
+        $kinds = self::allowed();
+        $records = array_values(array_filter($records, static fn(array $r): bool => isset($kinds[$r[0]])));
+        $result = [];
+        foreach (self::describe(array_map(static fn(array $r): array => ['kind' => $r[0], 'record_id' => $r[1]], $records)) as $i => $row) {
+            foreach ($row['closed'] ? [] : self::withRelated($records[$i]) as [$kind, $id]) {
+                $result[$kind . ':' . $id] = $kind . ':' . $id;
+            }
+        }
+        return array_values($result);
+    }
+
     /** @param array<int,array{0:string,1:int}> $records */
     public static function write(int $project, array $records): void
     {

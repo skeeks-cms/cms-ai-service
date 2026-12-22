@@ -57,4 +57,45 @@ abstract class TargetKind extends BaseObject
      * means «not known» and the call is repeated. Must answer within a minute.
      */
     abstract public function revoke(int $id, string $ref): void;
+
+    // ---------- choosing and cards; a kind without them is attached by its number only ----------
+
+    /**
+     * Is the record still there, whoever asks: false makes the target of a project a deleted site, which any member may take
+     * away and the daily check does (ProjectTargets::sweep). When it cannot be told — an exception.
+     */
+    public function exists(int $id): bool
+    {
+        return true;
+    }
+
+    /** May the employee choose sites of this kind for his projects at all: whether the window offers the choice. */
+    public function offered(int $user): bool
+    {
+        return false;
+    }
+
+    /**
+     * Records open to the employee by a word of the search, the empty word — the latest ones; $except — numbers that have a
+     * project already.
+     *
+     * @param int[] $except
+     * @return array<int,string> number => name
+     */
+    public function search(string $q, int $limit, int $user, array $except = []): array
+    {
+        return [];
+    }
+
+    /** Records a project made for this site is linked to: [[code of LinkKind, number], …]. Closed ones are skipped by the caller. */
+    public function links(int $id): array
+    {
+        return [];
+    }
+
+    /** The number of the record when $model is one of this kind (the card asks), else null. */
+    public function numberOf(object $model): ?int
+    {
+        return null;
+    }
 }

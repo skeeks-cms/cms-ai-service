@@ -99,13 +99,14 @@ final class ProjectRulesStore
 
     /**
      * What a run needs from the rules (agentStart): SkeekS rules and shared skills with their texts (files of
-     * this package, never copied to the executor) and the project's current rules and skills.
+     * this package, never copied to the executor) and the project's current rules and skills. $target — the kind of the site the
+     * run works with: its own skill (knowledge/targets/<kind>) comes only to such runs.
      */
-    public static function forRun(int $project): array
+    public static function forRun(int $project, ?string $target = null): array
     {
         $root = dirname(__DIR__) . '/knowledge';
         $skills = [];
-        foreach (glob($root . '/skills/*/SKILL.md') ?: [] as $file) {
+        foreach (self::files($target) as $file) {
             $body = (string)file_get_contents($file);
             $skills[] = ['name' => basename(dirname($file)), 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : basename(dirname($file)),
                 'body' => $body];
@@ -115,12 +116,20 @@ final class ProjectRulesStore
             'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 
-    /** SkeekS rules and the names of the shared skills (files of this package). */
-    public static function shared(): array
+    /** Files of the shared skills and of the skill of a kind of targets. @return string[] */
+    private static function files(?string $target): array
+    {
+        $root = dirname(__DIR__) . '/knowledge';
+        $own = $target !== null && preg_match('/^[a-z][a-z0-9_]{1,31}$/D', $target) ? $root . '/targets/' . $target . '/SKILL.md' : '';
+        return array_merge(glob($root . '/skills/*/SKILL.md') ?: [], is_file($own) ? [$own] : []);
+    }
+
+    /** SkeekS rules and the names of the shared skills (files of this package), with the one of the project's site. */
+    public static function shared(?string $target = null): array
     {
         $root = dirname(__DIR__) . '/knowledge';
         $skills = [];
-        foreach (glob($root . '/skills/*/SKILL.md') ?: [] as $file) {
+        foreach (self::files($target) as $file) {
             $skills[] = 'skeeks/' . basename(dirname($file));
         }
         return ['rules' => is_file($root . '/AGENTS.md') ? (string)file_get_contents($root . '/AGENTS.md') : '', 'skills' => $skills];

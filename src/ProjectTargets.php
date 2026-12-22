@@ -24,7 +24,9 @@ use yii\web\NotFoundHttpException;
 final class ProjectTargets
 {
     public const TABLE = '{{%cms_ai_project_target}}';
+    public const FOUND = 20;
     public const NO_RIGHT = 'Сайт этого проекта вам недоступен: он удалён или у вас нет права на него в CRM.';
+    public const GONE = 'Сайт этого проекта удалён. Проект, чаты и файлы остались: снимите удалённый сайт в настройках проекта, чтобы подключить другой.';
     private const UNKNOWN = 'Состояние сайта сейчас узнать не удалось. Повторите позже.';
 
     /** Kinds of this installation: params `cmsAiTargets.kinds`. @return array<string,TargetKind> */
@@ -89,6 +91,141 @@ final class ProjectTargets
         });
     }
 
+    /** Kinds the signed-in employee may choose a site of: [code, title]; empty — the window offers no choice. */
+    public static function choice(): array
+    {
+        $user = (int)Yii::$app->user->id;
+        return array_values(array_map(static fn(TargetKind $kind): array => ['code' => $kind->code, 'title' => $kind->title],
+            array_filter(self::kinds(), static fn(TargetKind $kind): bool => $kind->offered($user))));
+    }
+
+    /** Sites open to the employee that no working project has: [record, id, name, title of the kind]. */
+    public static function search(string $q = ''): array
+    {
+        AiAccess::ensure();
+        $user = (int)Yii::$app->user->id;
+        $result = [];
+        foreach (self::kinds() as $code => $kind) {
+            if (!$kind->offered($user)) {
+                continue;
+            }
+            $taken = (new Query())->from(['t' => self::TABLE])->innerJoin(['p' => Projects::TABLE], 'p.id = t.ai_project_id')
+                ->where(['t.kind' => $code])->andWhere(['<>', 'p.state', Projects::DELETED])->select('t.record_id')->column();
+            foreach ($kind->search(trim(mb_substr($q, 0, 100)), self::FOUND, $user, array_map('intval', $taken)) as $id => $name) {
+                $result[] = ['record' => $code . ':' . $id, 'id' => $id, 'name' => $name, 'title' => $kind->title];
+            }
+        }
+        return array_slice($result, 0, self::FOUND);
+    }
+
+    /** The employee's active projects without a site: for «Подключить к существующему проекту» of a card. */
+    public static function freeProjects(): array
+    {
+        $projects = array_filter(Projects::visible(), static fn(array $p): bool => $p['canEdit']);
+        $taken = $projects ? (new Query())->from(self::TABLE)->where(['ai_project_id' => array_keys($projects)])->select('ai_project_id')->indexBy('ai_project_id')->column() : [];
+        return array_values(array_map(static fn(array $p): array => ['id' => $p['id'], 'name' => $p['name']], array_diff_key($projects, $taken)));
+    }
+
+    // ---------- the card of a record ----------
+
+    /** Is it a record of targets, `quick_site:5`: cards of the CRM ask the same of ProjectLinks. */
+    public static function knows(string $record): bool
+    {
+        return isset(self::kinds()[self::parse($record)[0]]);
+    }
+
+    /** The kind and number of a card's record; null — targets know nothing of such records. */
+    public static function ofModel(object $model): ?string
+    {
+        foreach (self::kinds() as $code => $kind) {
+            if (($id = $kind->numberOf($model)) !== null) {
+                return $code . ':' . $id;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * What the block of the card shows: `project` — [id, name, state] of the site's project when the employee is in it, `other` —
+     * who leads it when he is not (nothing of the project), `canUse` — he has the right to the site: may make or attach a
+     * project; `closed` — why the site cannot be worked with now. The card has checked that he may see the record. Null — no block.
+     */
+    public static function card(string $record): ?array
+    {
+        [$code, $id] = self::parse($record);
+        $kind = self::kinds()[$code] ?? null;
+        if (!$kind || !AiAccess::allowed()) {
+            return null;
+        }
+        $holder = self::holder($code, $id);
+        $project = $holder !== null ? Projects::row($holder) : null;
+        $mine = $project && Projects::role($project) !== null;
+        $info = $kind->describe($id, (int)Yii::$app->user->id);
+        if ($info === null && !$project) {
+            return null;
+        }
+        return ['project' => $mine ? ['id' => (int)$project['id'], 'name' => (string)$project['name'], 'state' => (string)$project['state']] : null,
+            'other' => $project && !$mine ? Projects::ownerName($project) : null, 'canUse' => $info !== null,
+            'closed' => $info !== null && $info['state'] !== TargetKind::READY ? (string)($info['reason'] ?? '') : null];
+    }
+
+    /** For «Создать проект» of a card, when it is pressed; the form of ProjectLinks::prepare(), `site` tells them apart. */
+    public static function prepare(string $record): array
+    {
+        AiAccess::ensure();
+        [$code, $id] = self::resolve($record);
+        $kind = self::kinds()[$code];
+        $info = $kind->describe($id, (int)Yii::$app->user->id) ?? throw new NotFoundHttpException('Сайт не найден или вам недоступен.');
+        return ['record' => ['closed' => false, 'kind' => $code, 'title' => $kind->title, 'record' => $id, 'name' => $info['name'], 'url' => $info['card']],
+            'name' => mb_substr($info['name'], 0, Projects::NAME_LENGTH), 'links' => ProjectLinks::describe(self::refs(ProjectLinks::open($kind->links($id)))),
+            'site' => true, 'after' => 0, 'projects' => [], 'archived' => [], 'others' => []];
+    }
+
+    /**
+     * The project of a site: with the site itself, links to what it belongs to and, without a `name`, its name. The site is a key
+     * of its own: a repeat, another employee's press and the package that makes a project with every site all get one project;
+     * one closed to the employee is 409 with the name of its author. A site still being made is no obstacle: it is closed until ready.
+     */
+    public static function create(string $record, array $data = []): array
+    {
+        AiAccess::ensure();
+        [$code, $id] = self::resolve($record);
+        $data = array_intersect_key($data, ['name' => 1, 'description' => 1]);
+        if (!isset($data['name'])) {
+            $data['name'] = mb_substr((string)(self::kinds()[$code]->describe($id, (int)Yii::$app->user->id)['name'] ?? ''), 0, Projects::NAME_LENGTH);
+        }
+        return Projects::create($data + ['target' => $record, 'links' => ProjectLinks::open(self::kinds()[$code]->links($id))]);
+    }
+
+    /**
+     * The record is deleted: whoever had it as a site has none now and may take another one; the project, its chats and files stay.
+     * For the package of the record, after the deletion; checks no right.
+     */
+    public static function release(string $record): void
+    {
+        [$kind, $id] = self::parse($record);
+        // Read first, removed by number (claim() tells why).
+        foreach ((new Query())->from(self::TABLE)->where(['kind' => $kind, 'record_id' => $id])->all() as $row) {
+            Yii::$app->db->transaction(static function () use ($row): void {
+                Yii::$app->db->createCommand()->delete(self::TABLE, ['id' => $row['id']])->execute();
+                RunTargets::withdrawProject((int)$row['ai_project_id']);
+            });
+        }
+    }
+
+    /** The daily check: targets whose record is gone without release(). @return int targets */
+    public static function sweep(): int
+    {
+        $gone = 0;
+        foreach ((new Query())->from(self::TABLE)->select(['kind', 'record_id'])->distinct()->all() as $row) {
+            if (self::gone(self::kinds()[$row['kind']] ?? null, (int)$row['record_id'])) {
+                self::release($row['kind'] . ':' . $row['record_id']);
+                $gone++;
+            }
+        }
+        return $gone;
+    }
+
     /** The working project of a record, whoever leads it: for the package of the record (its card, creation); null — none. */
     public static function projectOf(string $record): ?int
     {
@@ -112,7 +249,8 @@ final class ProjectTargets
         }
         $admin = Projects::isAdmin();
         if ($state['info'] === null) {
-            return ['closed' => $state['closed'], 'canRemove' => $admin];
+            // A deleted site hides nothing any more: whoever works in the project may take it away.
+            return ['closed' => $state['closed'], 'canRemove' => $admin || $state['closed'] === self::GONE];
         }
         return ['closed' => $state['closed'], 'canRemove' => true, 'kind' => $state['kind'], 'title' => $state['title'], 'record' => $state['record_id'],
             'name' => $state['info']['name'], 'url' => $state['info']['url'], 'card' => $state['info']['card'], 'status' => $state['info']['status']];
@@ -142,7 +280,7 @@ final class ProjectTargets
             return $result + ['closed' => self::UNKNOWN];
         }
         if ($info === null) {
-            return $result + ['closed' => self::NO_RIGHT];
+            return $result + ['closed' => self::gone($kind, (int)$row['record_id']) ? self::GONE : self::NO_RIGHT];
         }
         return ['info' => $info] + $result + ['closed' => $info['state'] === TargetKind::READY ? null
             : ((string)($info['reason'] ?? '') !== '' ? (string)$info['reason'] : 'Сайт сейчас закрыт.')];
@@ -200,6 +338,22 @@ final class ProjectTargets
         } finally {
             Yii::$app->db->createCommand('SELECT RELEASE_LOCK(:name)', [':name' => $name])->queryScalar();
         }
+    }
+
+    private static function gone(?TargetKind $kind, int $id): bool
+    {
+        try {
+            return $kind !== null && !$kind->exists($id);
+        } catch (\Throwable $e) {
+            Yii::error('SkeekS AI: not known whether ' . $kind->code . ':' . $id . ' is there: ' . $e->getMessage(), self::class);
+            return false;
+        }
+    }
+
+    /** `['cms_deal:15']` → rows for ProjectLinks::describe(). */
+    private static function refs(array $records): array
+    {
+        return array_map(static fn(string $r): array => ['kind' => self::parse($r)[0], 'record_id' => self::parse($r)[1]], $records);
     }
 
     private static function takenText(string $kind, int $id): string

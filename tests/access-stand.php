@@ -204,7 +204,7 @@ try {
         '/ai-panel/sidebar', '/ai-panel/files?op=list', '/ai-panel/files?op=list&chat={A}', '/ai-panel/files?op=read&path=a.txt',
         '/ai-panel/files?op=read&path=a.txt&chat={A}', '/ai-panel/files?op=archive', '/ai-panel/files?op=diff&chat={A}',
         '/ai-panel/sidebar?q=x', '/ai-panel/api?op=history&new=1', '/ai-panel/projects?op=list', '/ai-panel/projects?op=get&id={P}', '/ai-panel/projects?op=chats&id={P}',
-        '/ai-panel/projects?op=candidates&id={P}', '/ai-panel/projects?op=payers', '/ai-panel/projects?op=target&id={P}',
+        '/ai-panel/projects?op=candidates&id={P}', '/ai-panel/projects?op=payers', '/ai-panel/projects?op=target&id={P}', '/ai-panel/projects?op=sites', '/ai-panel/projects?op=free', '/ai-panel/projects?op=record&record=quick_site:1', '/ai-panel/projects?op=card&record=quick_site:1',
         '/ai-panel/projects?op=records&kind=cms_company', '/ai-panel/projects?op=record&record=cms_company:1', '/ai-panel/projects?op=card&record=cms_company:1',
     ];
     $posts = [

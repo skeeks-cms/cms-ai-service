@@ -328,7 +328,7 @@ final class Projects
     {
         $project = self::require($id);
         return self::info($project) + ['members' => self::members($id), 'runMinutes' => ProjectRulesStore::runMinutes($id),
-            'account' => self::accountInfo($project), 'target' => ProjectTargets::view($id), 'links' => ProjectLinks::rows($id), 'linkKinds' => ProjectLinks::choice(), 'isAdmin' => self::isAdmin()];
+            'account' => self::accountInfo($project), 'target' => ProjectTargets::view($id), 'targetKinds' => ProjectTargets::choice(), 'links' => ProjectLinks::rows($id), 'linkKinds' => ProjectLinks::choice(), 'isAdmin' => self::isAdmin()];
     }
 
     /**
@@ -410,7 +410,7 @@ final class Projects
         }
         $id = (int)$project['id'];
         if ((int)$project['site_id'] !== self::site() || self::role($project) === null) {
-            throw new ConflictHttpException('Проект уже есть, его ведёт ' . (self::names([(int)$project['owner_id']])[(int)$project['owner_id']] ?? 'другой сотрудник') . '.');
+            throw new ConflictHttpException('Проект уже есть, его ведёт ' . self::ownerName($project) . '.');
         }
         return self::get($id);
     }
@@ -770,6 +770,12 @@ final class Projects
             throw new BadRequestHttpException('Некорректный список участников.');
         }
         return array_values(array_unique(array_map('intval', $value)));
+    }
+
+    /** Who leads the project, for those who are not in it. */
+    public static function ownerName(array $project): string
+    {
+        return self::names([(int)$project['owner_id']])[(int)$project['owner_id']] ?? 'другой сотрудник';
     }
 
     private static function names(array $ids): array

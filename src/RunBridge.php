@@ -304,6 +304,7 @@ final class RunBridge
                 } elseif ((int)$run['deliveries'] > 1) {
                     ChatApi::event($run, 'step', 'Продолжаю после перезапуска исполнителя');
                 }
+                $site = RunTargets::issued((int)$run['id']);
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
@@ -311,11 +312,11 @@ final class RunBridge
                     'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
-                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id']),
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null),
                     // What the project is and the record the chat is about, for the engine: data written by employees, never orders
                     // (skeeks-ai-runner).
                     // The project's site: its name when the run works with it, or why it is closed.
-                    'site' => ($site = RunTargets::issued((int)$run['id'])) ? ['name' => $site['name'], 'url' => $site['public_url'] ?: $site['url']]
+                    'site' => $site ? ['name' => $site['name'], 'url' => $site['public_url'] ?: $site['url']]
                         : (isset($state['siteClosed']) ? ['closed' => $state['siteClosed']] : null),
                 ] + self::chatContext($chat);
             case 'agentHeartbeat':
