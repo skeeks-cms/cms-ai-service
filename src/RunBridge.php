@@ -220,12 +220,22 @@ final class RunBridge
         return ['done' => true];
     }
 
-    /** Name and description of an ordinary project; null for a chat without one. */
-    private static function projectContext(int $id): ?array
+    /**
+     * What the chat is about, for the engine: `project` — name, description and links of an ordinary project (null for a chat
+     * without one), `record` — the record of the CRM whose card the chat was opened from. Names of records are only those the
+     * employee of the run sees now (ProjectLinks); the rest are `closed`.
+     */
+    private static function chatContext(array $chat): array
     {
+        $id = (int)$chat['ai_project_id'];
         $project = Projects::row($id);
-        return $project && $project['kind'] === Projects::PROJECT
-            ? ['id' => $id, 'name' => (string)$project['name'], 'description' => (string)$project['description']] : null;
+        $ordinary = $project && $project['kind'] === Projects::PROJECT;
+        $refs = $ordinary ? ProjectLinks::refs($id) : [];
+        $own = ChatApi::recordRef($chat, $refs);
+        $links = ProjectLinks::forRun(array_merge($own ? [$own] : [], $refs));
+        $record = $own && $links ? array_shift($links) : null;
+        return ['project' => $ordinary ? ['id' => $id, 'name' => (string)$project['name'], 'description' => (string)$project['description'], 'links' => $links] : null,
+            'record' => $record];
     }
 
     public static function handle(string $op, array $chat, array $data): array
@@ -265,9 +275,9 @@ final class RunBridge
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
                     'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id']),
-                    // What the project is, for the engine: data written by employees, never orders (skeeks-ai-runner).
-                    'project' => self::projectContext((int)$chat['ai_project_id']),
-                ];
+                    // What the project is and the record the chat is about, for the engine: data written by employees, never orders
+                    // (skeeks-ai-runner).
+                ] + self::chatContext($chat);
             case 'agentHeartbeat':
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
             case 'agentRelease':

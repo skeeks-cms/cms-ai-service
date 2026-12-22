@@ -237,7 +237,7 @@ try {
     $file = (int)(new Query())->from(['a' => ChatApi::ATTACHMENT])->innerJoin(['m' => ChatApi::MESSAGE], 'm.id = a.message_id')->where(['m.chat_id' => $chat])->select('a.id')->scalar();
     $ok((int)$row($chat)['ai_project_id'] === $p && isset($store[$p . '/' . hash('sha256', 'бриф')]), 'a chat in the project: its attachment is stored under the project');
     $start = $bridge('agentStart', (int)$mine['id']);
-    $ok($start['project'] === ['id' => $p, 'name' => 'Пекарня', 'description' => 'Новое'] && $start['knowledge']['projectRules'] === 'Правило пекарни' && (int)ChatApi::findRun((int)$mine['id'])['time_limit'] === 5400,
+    $ok($start['project'] === ['id' => $p, 'name' => 'Пекарня', 'description' => 'Новое', 'links' => []] && $start['knowledge']['projectRules'] === 'Правило пекарни' && (int)ChatApi::findRun((int)$mine['id'])['time_limit'] === 5400,
         'the run gets the project\'s name, description, rules and time limit');
     $finish((int)$mine['id']);
 

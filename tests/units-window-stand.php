@@ -175,7 +175,7 @@ $leaks = static function ($data) use ($secret): array {
 };
 $rowKeys = ['runs', 'input', 'cached', 'output', 'cost', 'unpriced', 'units', 'unitsUnknown', 'seconds'];
 $stateKeys = ['chatId', 'title', 'engine', 'engines', 'models', 'model', 'effort', 'engineEfforts', 'engineTitles', 'setupNotice', 'limitNotice', 'project', 'projectNotice', 'moving', 'movingTo',
-    'units', 'company', 'history', 'files', 'pending', 'proposal', 'run', 'events', 'steps', 'runStats', 'context', 'lastEventId'];
+    'units', 'record', 'history', 'files', 'pending', 'proposal', 'run', 'events', 'steps', 'runStats', 'context', 'lastEventId'];
 $sorted = static function (array $keys): array {
     sort($keys);
     return $keys;

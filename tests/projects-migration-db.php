@@ -106,9 +106,10 @@ try {
         $db->createCommand("CREATE TABLE `$table` LIKE `$standName`.`$table`")->execute();
     }
     $migrate('up');
-    $migrate('down', [1]);
+    // The record of a chat (m261223_100000) is above it and has its own part at the end.
+    $migrate('down', [2]);
     if ($db->getTableSchema('cms_ai_chat', true)->getColumn('ai_project_id') !== null) {
-        throw new RuntimeException('The migration of projects must be the last one of the package.');
+        throw new RuntimeException('The migration of projects must be the last but one of the package.');
     }
 
     // ---------- the former data ----------
@@ -246,6 +247,34 @@ try {
             $points++;
         }
         $ok($points * $shares > 20, "$method stopped before a statement ($points points" . ($shares > 1 ? ", share $share of $shares" : '') . ') and run again: the same schema and data as in one go');
+    }
+
+    // ---------- the record a chat is opened from (m261223_100000) ----------
+    if ($share === 1) {
+        $record = 'm261223_100000_ai_chat_record';
+        require_once Yii::getAlias($path) . '/' . $record . '.php';
+        $error = $harness->run($db, $class, 'safeUp');
+        $db->createCommand()->update('cms_ai_chat', ['company_id' => 77], ['id' => [$c['draft'], $c['second']]])->execute();
+        $before = $dump();
+        $was = $harness->snapshot($db, $tables());
+        $records = static fn(): array => array_map(static fn(array $r) => [(int)$r['id'], $r['record_kind'], (int)$r['record_id']], (new Query())->from('cms_ai_chat')->where(['not', ['record_kind' => null]])->orderBy('id')->all($db));
+        $expected = [[$c['draft'], 'cms_company', 77], [$c['second'], 'cms_company', 77]];
+        $ok($error === null && $harness->run($db, $record, 'safeUp') === null && $records() === $expected, 'a chat opened from a company keeps it as its record; the others have none');
+        $ok($harness->run($db, $record, 'safeUp') === null && $records() === $expected, 'again: nothing changes');
+        $db->createCommand()->update('cms_ai_chat', ['record_kind' => 'cms_deal', 'record_id' => 5], ['id' => $c['files']])->execute();
+        $full = $dump();
+        $ok($harness->run($db, $record, 'safeDown') === 'returned false' && $dump() === $full, 'the down refuses while a chat is about a record of another kind');
+        $db->createCommand()->update('cms_ai_chat', ['record_kind' => 'cms_company', 'record_id' => 78], ['id' => $c['files']])->execute();
+        $ok($harness->run($db, $record, 'safeDown') === null && $harness->snapshot($db, $tables()) === $was && (int)$one('cms_ai_chat', ['id' => $c['files']])['company_id'] === 78, 'the down: the former schema, companies in their column');
+        $db->createCommand()->update('cms_ai_chat', ['company_id' => null], ['id' => $c['files']])->execute();
+        $ok($dump() === $before, 'and every row as it was');
+        foreach ([1, 2, 3] as $limit) {
+            $harness->run($db, $record, 'safeUp', $limit);
+            if ($harness->run($db, $record, 'safeUp') !== null || $records() !== $expected || $harness->run($db, $record, 'safeDown') !== null || $harness->snapshot($db, $tables()) !== $was) {
+                throw new RuntimeException("FAILED: the record of a chat, stopped before statement $limit and run again");
+            }
+        }
+        $ok(true, 'stopped before every statement and run again: the same');
     }
     echo "OK: $checks checks — three kinds of data moved, repeated, taken back, stopped at every statement; the executor was never asked.\n";
 } catch (Throwable $error) {

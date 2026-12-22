@@ -85,11 +85,13 @@ final class ChatApi
     /**
      * The state of a chat not started yet, in the project it is going to be opened in (null — without one): engines,
      * models, limits and the unit account of that project. The chat itself appears with its first message (send).
+     * $record — `cms_deal:15`, the record whose card it is opened from.
      */
-    public static function blank(?int $projectId = null, ?int $company = null): array
+    public static function blank(?int $projectId = null, ?string $record = null): array
     {
         $scope = self::scope();
         $project = $projectId !== null ? Projects::require($projectId) : null;
+        $own = self::ownRecord($record, $projectId);
         $engines = self::engines($scope['owner_id']);
         return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
             'models' => self::models($engines), 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
@@ -97,21 +99,48 @@ final class ChatApi
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
             'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $projectId),
-            'project' => $project ? Projects::info($project) : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
-            'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
+            'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id'])] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
+            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
             + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
     }
 
-    /** Chat state for opening; without an ID the latest chat of the card context is chosen, else a new one without a project. */
-    public static function chat(?int $id, ?int $company = null): array
+    /**
+     * The record a chat is opened from, when it says something the project's links do not: [kind, record_id] or null. It must
+     * be open to the employee (else 404).
+     */
+    private static function ownRecord(?string $record, ?int $projectId): ?array
+    {
+        if ($record === null || $record === '') {
+            return null;
+        }
+        [$found] = ProjectLinks::resolve([$record]);
+        return self::recordRef(['record_kind' => $found[0], 'record_id' => $found[1]], $projectId ? ProjectLinks::refs($projectId) : []);
+    }
+
+    /** The record the chat was opened from, as a reference of ProjectLinks; null — none, or one of $links (the project's) already. */
+    public static function recordRef(array $chat, array $links = []): ?array
+    {
+        if (empty($chat['record_kind']) || empty($chat['record_id'])) {
+            return null;
+        }
+        foreach ($links as $link) {
+            if ($link['kind'] === $chat['record_kind'] && (int)$link['record_id'] === (int)$chat['record_id']) {
+                return null;
+            }
+        }
+        return ['kind' => (string)$chat['record_kind'], 'record_id' => (int)$chat['record_id']];
+    }
+
+    /** Chat state for opening; without an ID the employee's latest chat is chosen, else a new one without a project. */
+    public static function chat(?int $id): array
     {
         $scope = self::scope();
         if ($id === null) {
-            $id = (new Query())->from(self::CHAT)->where($scope + ['company_id' => $company ?: null])
+            $id = (new Query())->from(self::CHAT)->where($scope)
                 ->orderBy(['updated_at' => SORT_DESC, 'id' => SORT_DESC])->select('id')->scalar() ?: null;
         }
         if ($id === null) {
-            return self::blank(null, $company);
+            return self::blank();
         }
         $engines = self::engines($scope['owner_id']);
         $models = self::models($engines);
@@ -120,6 +149,12 @@ final class ChatApi
         $chat = self::find((int)$id);
         $project = Projects::row((int)$chat['ai_project_id']);
         $refusal = Projects::chatRefusal($chat);
+        // Links of the project and the record the chat was opened from, asked for at once.
+        $open = $project && $project['kind'] === Projects::PROJECT && $refusal === null;
+        $refs = $open ? ProjectLinks::refs((int)$project['id']) : [];
+        $own = self::recordRef($chat, $refs);
+        $links = ProjectLinks::describe(array_merge($own ? [$own] : [], $refs));
+        $record = $own && $links ? array_shift($links) : null;
         $run = self::latestRun((int)$chat['id']);
         $events = $run && in_array($run['status'], self::ACTIVE, true) ? self::runEvents((int)$run['id']) : [];
         $runStats = [];
@@ -166,9 +201,9 @@ final class ChatApi
             'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
-            'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
+            'record' => $record,
             // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
-            'project' => $project && $project['kind'] === Projects::PROJECT && $refusal === null ? Projects::info($project) : null,
+            'project' => $open ? Projects::info($project) + ['links' => $links] : null,
             'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0), 'movingTo' => self::movingTo($chat),
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
@@ -195,7 +230,8 @@ final class ChatApi
      * their name, size, fingerprint and key. Up to 4 files of 25 MB each.
      *
      * A new chat opens in the project $data['project']; without it — among the employee's chats without a project. A chat
-     * keeps its project; ChatApi::move changes it.
+     * keeps its project; ChatApi::move changes it. $data['record'] — `cms_deal:15`, the record a new chat is opened from: the
+     * assistant is told of it, unless the project is linked to it already.
      *
      * @param array $files [['name' => string, 'bytes' => string]]
      */
@@ -230,7 +266,7 @@ final class ChatApi
         // accepted message is never refused. Both are checked again in the transaction (the balance under its lock).
         $repeat = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
             ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])->exists();
-        $known = null;
+        $known = $own = null;
         $projectId = 0;
         if (!$repeat) {
             // The chat's or the chosen project first: a closed one gets neither the order nor its attachments.
@@ -241,6 +277,9 @@ final class ChatApi
                 Projects::ofChat($known, Projects::EDIT);
             } elseif (isset($data['project'])) {
                 $projectId = (int)Projects::require((int)$data['project'], Projects::EDIT)['id'];
+            }
+            if (!$known && isset($data['record'])) {
+                $own = self::ownRecord((string)$data['record'], $projectId);
             }
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
@@ -259,7 +298,7 @@ final class ChatApi
         }
         $files = $stored;
         $db = Yii::$app->db;
-        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId) {
+        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
             if ($chatId) {
                 // Ownership first: a repeated key of another employee's chat reveals nothing.
@@ -308,9 +347,9 @@ final class ChatApi
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // The new chat gets the account of its project (nobody else can lock a chat not written yet).
                 $account = UnitGate::accept($scope['site_id'], null, $engine, $model, true, $projectId);
-                $company = (int)($data['company'] ?? 0) ?: null;
                 $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $projectId] + [
-                    'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(), 'company_id' => $company,
+                    'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(),
+                    'record_kind' => $own['kind'] ?? null, 'record_id' => $own['record_id'] ?? null,
                 ] + (($own = UnitGate::remembered($account, $projectId)) !== null ? ['account_id' => $own] : []))->execute();
                 $chatId = (int)$db->lastInsertID;
                 $chat = self::find($chatId);

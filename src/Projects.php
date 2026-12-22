@@ -53,6 +53,8 @@ final class Projects
     public const MAX_MEMBERS = 200;
     /** Reason of a trash entry made by deleting the project itself (not only its files). */
     public const TRASH_REASON = 'project_deleted';
+    /** Source keys of projects made from a card: `card:<kind>:<number>:<the last project of the record before it>` (ProjectLinks). */
+    public const CARD_KEY = 'card';
 
     private const LOST = 'Вы больше не участник проекта этого чата. Переписка сохранена, но файлы и новые поручения недоступны — попросите автора проекта добавить вас.';
 
@@ -168,6 +170,12 @@ final class Projects
         return Yii::$app->db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE id = :id LOCK IN SHARE MODE', [':id' => $id])->queryOne() ?: null;
     }
 
+    /** Holds the row of the project until the caller's transaction ends; who may do what is still asked of require(). */
+    public static function hold(int $id): void
+    {
+        Yii::$app->db->createCommand('SELECT id FROM ' . self::TABLE . ' WHERE id = :id FOR UPDATE', [':id' => $id])->queryScalar();
+    }
+
     private static function user(): int
     {
         return Yii::$app->has('user') && !Yii::$app->user->isGuest ? (int)Yii::$app->user->id : 0;
@@ -204,8 +212,8 @@ final class Projects
         return $project && $project['state'] !== self::DELETED && self::role($project) !== null ? $project : null;
     }
 
-    /** Writes a project unless its source_key exists already (then nothing is written). */
-    private static function insert(array $fields): void
+    /** Writes a project unless its source_key exists already (then nothing is written): true — this call has made it. */
+    private static function insert(array $fields): bool
     {
         $row = $fields + ['instructions' => '', 'skills' => '', 'revision' => 0, 'state' => self::ACTIVE, 'created_at' => time()];
         $columns = array_keys($row);
@@ -213,8 +221,8 @@ final class Projects
         foreach ($columns as $i => $column) {
             $params[':v' . $i] = $row[$column];
         }
-        Yii::$app->db->createCommand('INSERT INTO ' . self::TABLE . ' (`' . implode('`, `', $columns) . '`) VALUES (' . implode(', ', array_keys($params))
-            . ') ON DUPLICATE KEY UPDATE id = id', $params)->execute();
+        return Yii::$app->db->createCommand('INSERT INTO ' . self::TABLE . ' (`' . implode('`, `', $columns) . '`) VALUES (' . implode(', ', array_keys($params))
+            . ') ON DUPLICATE KEY UPDATE id = id', $params)->execute() === 1;
     }
 
     // ---------- API ----------
@@ -283,12 +291,44 @@ final class Projects
             $query->orderBy(['p.name' => SORT_ASC, 'p.id' => SORT_ASC])->all());
     }
 
-    /** The project's page: what list() gives, members, the time limit of a run and who pays; isAdmin — may hand the project over. */
+    /**
+     * Projects linked to a record, for its card (ProjectLinks::card): `projects` — active ones the employee is in, `archived`
+     * — his ones in the archive, `others` — names of the authors of active ones closed to him. One query.
+     */
+    public static function linked(string $kind, int $record): array
+    {
+        $user = self::user();
+        $admin = self::isAdmin();
+        $rows = (new Query())->from(['l' => self::LINK])->innerJoin(['p' => self::TABLE], 'p.id = l.ai_project_id')
+            ->leftJoin(['m' => self::MEMBER], ['and', 'm.ai_project_id = p.id', ['m.user_id' => $user]])->leftJoin(['u' => '{{%cms_user}}'], 'u.id = p.owner_id')
+            ->where(['l.kind' => $kind, 'l.record_id' => $record, 'p.site_id' => self::site(), 'p.kind' => self::PROJECT, 'p.state' => [self::ACTIVE, self::ARCHIVED]])
+            ->select(['p.id', 'p.name', 'p.state', 'p.owner_id', 'member' => 'm.id', 'owner' => self::NAME])->orderBy(['p.name' => SORT_ASC, 'p.id' => SORT_ASC])->all();
+        $result = ['projects' => [], 'archived' => [], 'others' => []];
+        foreach ($rows as $row) {
+            if ($admin || (int)$row['owner_id'] === $user || $row['member'] !== null) {
+                $result[$row['state'] === self::ACTIVE ? 'projects' : 'archived'][] = ['id' => (int)$row['id'], 'name' => (string)$row['name']];
+            } elseif ($row['state'] === self::ACTIVE) {
+                $result['others'][] = $row['owner'] !== null ? (string)$row['owner'] : 'другой сотрудник';
+            }
+        }
+        $result['others'] = array_values(array_unique($result['others']));
+        return $result;
+    }
+
+    /** The last project linked to the record or made from its card, in any state; 0 — there was none. */
+    public static function lastOf(string $kind, int $record): int
+    {
+        $db = Yii::$app->db;
+        return max((int)(new Query())->from(self::LINK)->where(['kind' => $kind, 'record_id' => $record])->max('ai_project_id', $db),
+            (int)(new Query())->from(self::TABLE)->where(['like', 'source_key', addcslashes(self::CARD_KEY . ':' . $kind . ':' . $record . ':', '_') . '%', false])->max('id', $db));
+    }
+
+    /** The project's page: what list() gives, members, the time limit of a run, who pays, links and what can be linked; isAdmin — may hand the project over. */
     public static function get(int $id): array
     {
         $project = self::require($id);
         return self::info($project) + ['members' => self::members($id), 'runMinutes' => ProjectRulesStore::runMinutes($id),
-            'account' => self::accountInfo($project), 'links' => [], 'isAdmin' => self::isAdmin()];
+            'account' => self::accountInfo($project), 'links' => ProjectLinks::rows($id), 'linkKinds' => ProjectLinks::choice(), 'isAdmin' => self::isAdmin()];
     }
 
     /**
@@ -308,7 +348,9 @@ final class Projects
 
     /**
      * A new project; its author is the signed-in employee. `name`; `description`, `members` (user numbers), `key` — the
-     * window's key of this creation: a repeat returns the project made the first time.
+     * window's key of this creation: a repeat returns the project made the first time. `links` — records it is about,
+     * `['cms_deal:15', 'cms_company:3']`, each open to the employee (else 404 and no project); written together with the
+     * project, so there is never one without them. A repeat adds none.
      *
      * Another package (a project made from a CRM record) passes $sourceKey, `<kind>:<number>` of its own record: one
      * record has one project whoever creates it. A project that exists but is closed to the employee answers 409 with its
@@ -333,17 +375,23 @@ final class Projects
         }
         $members = array_diff(self::ids($data['members'] ?? []), [$user]);
         $db = Yii::$app->db;
-        $id = $db->transaction(static function () use ($db, $fields, $key, $user, $members): int {
-            if ($key !== null && ($prior = (new Query())->from(self::TABLE)->where(['source_key' => $key])->select('id')->scalar())) {
-                return (int)$prior;
+        $prior = static fn() => $key === null ? null : (new Query())->from(self::TABLE)->where(['source_key' => $key])->select('id')->scalar();
+        $links = empty($data['links']) || $prior() ? [] : ProjectLinks::resolve($data['links']);
+        $id = $db->transaction(static function () use ($db, $fields, $key, $user, $members, $links, $prior): int {
+            if ($found = $prior()) {
+                return (int)$found;
             }
-            self::insert($fields + ['site_id' => self::site(), 'kind' => self::PROJECT, 'owner_id' => $user, 'source_key' => $key]);
+            $made = self::insert($fields + ['site_id' => self::site(), 'kind' => self::PROJECT, 'owner_id' => $user, 'source_key' => $key]);
             // A repeat at the same moment waited for the first one's row and wrote nothing.
             $id = $key !== null ? (int)$db->createCommand('SELECT id FROM ' . self::TABLE . ' WHERE source_key = :k LOCK IN SHARE MODE', [':k' => $key])->queryScalar()
                 : (int)$db->getLastInsertID();
+            if (!$made) {
+                return $id;
+            }
             foreach ($members as $member) {
                 self::join($id, $member, $user);
             }
+            ProjectLinks::write($id, $links);
             return $id;
         });
         $project = self::row($id);

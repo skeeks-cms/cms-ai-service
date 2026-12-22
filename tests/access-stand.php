@@ -7,7 +7,7 @@
  * without the SkeekS AI right, and an employee with the right on another employee's chat,
  * attachment and run. Positive controls prove that the refusals are the rights, not broken
  * requests. Fixtures (two chats, a message, an attachment, a finished run, a temporary right
- * of one employee, run tokens) are removed at the end. No engine, no executor, no external
+ * of one employee, run tokens, companies with a card block) are removed at the end. No engine, no executor, no external
  * network: nothing is queued (each sending call is refused before the queue).
  *
  * Run in the php container of the stand:
@@ -190,6 +190,7 @@ try {
         '/ai-panel/files?op=read&path=a.txt&chat={A}', '/ai-panel/files?op=archive', '/ai-panel/files?op=diff&chat={A}',
         '/ai-panel/sidebar?q=x', '/ai-panel/api?op=history&new=1', '/ai-panel/projects?op=list', '/ai-panel/projects?op=get&id={P}', '/ai-panel/projects?op=chats&id={P}',
         '/ai-panel/projects?op=candidates&id={P}', '/ai-panel/projects?op=payers',
+        '/ai-panel/projects?op=records&kind=cms_company', '/ai-panel/projects?op=record&record=cms_company:1', '/ai-panel/projects?op=card&record=cms_company:1',
     ];
     $posts = [
         '/ai-panel/api?op=message' => ['message' => 'Проверка', 'clientKey' => 'access-check-0000000001', 'engine' => 'codex'],
@@ -215,6 +216,9 @@ try {
         '/ai-panel/projects?op=restore' => ['id' => '{P}'],
         '/ai-panel/projects?op=addMember' => ['id' => '{P}', 'user' => 1],
         '/ai-panel/projects?op=removeMember' => ['id' => '{P}', 'user' => 1],
+        '/ai-panel/projects?op=link' => ['id' => '{P}', 'record' => 'cms_company:1'],
+        '/ai-panel/projects?op=unlink' => ['id' => '{P}', 'link' => 1],
+        '/ai-panel/projects?op=createFor' => ['record' => 'cms_company:1', 'name' => 'x', 'after' => 0],
     ];
     $fill = static function ($value) use ($chatA, $fileA, $runA, $project) {
         $map = ['{A}' => $chatA, '{F}' => $fileA, '{R}' => $runA, '{P}' => $project];
@@ -324,7 +328,7 @@ try {
     // 6. The operations of the window on projects (step П2): by the number of a project he is not in, of a hidden one, of none.
     $change = static fn(string $op, array $data): int => http('POST', '/ai-panel/projects?op=' . $op, $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode($data))[0];
     $name = 'Проверка прав ' . $now;
-    $manage = ['update' => ['name' => 'Угнан'], 'archive' => [], 'unarchive' => [], 'delete' => ['confirm' => $name], 'restore' => [], 'addMember' => ['user' => $grantee], 'removeMember' => ['user' => $owner]];
+    $manage = ['update' => ['name' => 'Угнан'], 'archive' => [], 'unarchive' => [], 'delete' => ['confirm' => $name], 'restore' => [], 'addMember' => ['user' => $grantee], 'removeMember' => ['user' => $owner], 'link' => ['record' => 'cms_company:1'], 'unlink' => ['link' => 1]];
     foreach (['another project' => $project, 'the hidden project of the owner\'s chats' => $hidden, 'the hidden project of the site' => $site, 'no such project' => 999999999, 'zero' => 0] as $what => $number) {
         foreach (['projects?op=get&id=', 'projects?op=chats&id=', 'projects?op=candidates&id='] as $path) {
             expect("grantee $path, $what", http('GET', '/ai-panel/' . $path . $number, $jar)[0], 404);
@@ -367,7 +371,7 @@ try {
     $page = json_decode($body, true);
     expect('member: the page of the project', [$status, $page['project']['role'] ?? null, $page['project']['canEdit'] ?? null, $page['project']['canManage'] ?? null, array_column($page['chats'] ?? [], 'id')],
         [[200, 'member', true, false, [$chatB]]]);
-    foreach (array_diff_key($manage, ['removeMember' => 1]) + ['removeMember' => ['user' => $owner]] as $op => $data) {
+    foreach (array_diff_key($manage, ['removeMember' => 1, 'link' => 1, 'unlink' => 1]) + ['removeMember' => ['user' => $owner]] as $op => $data) {
         expect("member: projects $op", $change($op, ['id' => $project] + $data), 403);
     }
     expect('member: candidates', http('GET', '/ai-panel/projects?op=candidates&id=' . $project, $jar)[0], 403);
@@ -382,6 +386,102 @@ try {
     expect('removed from the project: his chat stays as history', http('GET', '/ai-panel/api?op=history&chat=' . $chatB, $jar)[0], 200);
 
     $ownerJar = login($owner);
+    // 7. Links to records of the CRM (step П3). Two companies: «secret» the grantee does not see, «own» is his. He has the
+    //    section of companies; the name of the secret one is looked for in every answer and in the page of his card.
+    $secretName = 'Тайная Фирма ' . $now;
+    $company = static function (string $name) use ($db, &$created): int {
+        $row = ['name' => $name];
+        foreach ($db->getTableSchema('{{%cms_company}}')->columns as $key => $column) {
+            if (!isset($row[$key]) && !$column->allowNull && $column->defaultValue === null && !$column->autoIncrement) {
+                $row[$key] = $column->phpType === 'string' ? '' : 0;
+            }
+        }
+        $db->createCommand()->insert('{{%cms_company}}', $row)->execute();
+        return $created['companies'][] = (int)$db->lastInsertID;
+    };
+    $secretId = $company($secretName);
+    $own = $company('Своя Фирма ' . $now);
+    $db->createCommand()->insert('{{%cms_company2manager}}', ['cms_company_id' => $own, 'cms_user_id' => $grantee, 'access_level' => 'full'])->execute();
+    $created['permissions'] = array_values(array_filter(['cms/admin-company', 'cms/admin-company/manage'], static fn(string $permission): bool => !$auth->checkAccess($grantee, $permission)));
+    foreach ($created['permissions'] as $permission) {
+        $auth->assign($auth->getPermission($permission), $grantee);
+    }
+    $auth->invalidateCache();
+    $ownerToken = csrf($ownerJar);
+    $call = static fn(string $who, string $op, array $data): array => http('POST', '/ai-panel/projects?op=' . $op, $who === 'owner' ? $ownerJar : $jar,
+        ['Content-Type: application/json', 'X-CSRF-Token: ' . ($who === 'owner' ? $ownerToken : $token)], json_encode($data));
+    [$status, $body] = $call('owner', 'link', ['id' => $project, 'record' => 'cms_company:' . $secretId]);
+    $link = json_decode($body, true)['links'][0] ?? [];
+    expect('owner links the project (control)', [$status, $link['name'] ?? null], [[200, $secretName]]);
+    $link = $link['id'] ?? 0;
+    $call('owner', 'link', ['id' => $project, 'record' => 'cms_company:' . $own]);
+    expect('not in the project: link, unlink', [$call('grantee', 'link', ['id' => $project, 'record' => 'cms_company:' . $own])[0], $call('grantee', 'unlink', ['id' => $project, 'link' => $link])[0]], [[404, 404]]);
+    foreach (['record', 'card'] as $op) {
+        $missing = http('GET', "/ai-panel/projects?op=$op&record=cms_company:999999999", $jar);
+        expect("a closed record, $op: the same answer as for none", http('GET', "/ai-panel/projects?op=$op&record=cms_company:$secretId", $jar), [$missing]);
+        expect("a closed record, $op: 404", $missing[0], 404);
+    }
+    expect('a closed record: a project for it, a chat about it', [$call('grantee', 'createFor', ['record' => 'cms_company:' . $secretId, 'name' => 'x', 'after' => 0])[0],
+        http('GET', '/ai-panel/api?op=history&new=1&record=cms_company:' . $secretId, $jar)[0]], [[404, 404]]);
+    expect('the search of records: his own only', array_column(json_decode(http('GET', '/ai-panel/projects?op=records&kind=cms_company&q=' . $now, $jar)[1], true)['records'] ?? [], 'id'), [[$own]]);
+    [$status, $html] = http('GET', '/~sxx/cms/admin-cms-company/view?pk=' . $own, $jar);
+    // 302 with the whole page: the CMS sends an employee without a password of his own to set one.
+    expect('his card: the block, who leads the project, not its name', [in_array($status, [200, 302], true), substr_count($html, 'data-sx-ai-card="cms_company:' . $own . '"'), str_contains($html, 'Проект ведёт '), str_contains($html, $name), str_contains($html, $secretName)], [[true, 1, true, false, false]]);
+    $db->createCommand()->insert('{{%cms_ai_project_member}}', ['ai_project_id' => $project, 'user_id' => $grantee, 'role' => 'member', 'created_at' => $now])->execute();
+    [$status, $body] = http('GET', '/ai-panel/projects?op=get&id=' . $project, $jar);
+    $links = json_decode($body, true)['project']['links'] ?? [];
+    expect('a member: the closed link has nothing of the record', [$status, $links[0] ?? null, $links[1]['name'] ?? null], [[200, ['id' => $link, 'closed' => true, 'canRemove' => false], 'Своя Фирма ' . $now]]);
+    $answers = [$body, http('GET', '/ai-panel/api?op=history&new=1&project=' . $project, $jar)[1], $call('grantee', 'link', ['id' => $project, 'record' => 'cms_company:' . $own])[1]];
+    expect('a member: the name of the closed record in no answer', array_map(static fn(string $s): bool => str_contains(json_encode(json_decode($s, true), JSON_UNESCAPED_UNICODE), 'Своя Фирма') && !str_contains(json_encode(json_decode($s, true), JSON_UNESCAPED_UNICODE), 'Тайная'), $answers), [[true, true, true]]);
+    expect('a member: takes a closed link away', $call('grantee', 'unlink', ['id' => $project, 'link' => $link])[0], 403);
+    [, $html] = http('GET', '/~sxx/cms/admin-cms-company/view?pk=' . $own, $jar);
+    expect('a member: his card names the project', [str_contains($html, $name), str_contains($html, 'data-sx-ai-project="' . $project . '"')], [[true, true]]);
+    // Without the section of the CRM: no links and no names, though he is in the project.
+    $sections = static function (bool $give) use ($auth, $grantee, &$created): void {
+        foreach ($created['permissions'] as $permission) {
+            $give ? $auth->assign($auth->getPermission($permission), $grantee) : $auth->revoke($auth->getPermission($permission), $grantee);
+        }
+        $auth->invalidateCache();
+    };
+    $sections(false);
+    if (!array_filter(['cms/admin-company', 'cms/admin-user', 'cms/admin-lead'], static fn(string $permission): bool => $auth->checkAccess($grantee, $permission))) {
+        $page = json_decode(http('GET', '/ai-panel/projects?op=get&id=' . $project, $jar)[1], true)['project'] ?? [];
+        expect('without the CRM: no links and nothing to link', [$page['links'] ?? null, $page['linkKinds'] ?? null, http('GET', '/ai-panel/projects?op=records&kind=cms_company', $jar)[0], $call('grantee', 'link', ['id' => $project, 'record' => 'cms_company:' . $own])[0]], [[[], [], 404, 404]]);
+    }
+    $sections(true);
+
+    // 8. «Создать проект» pressed at the same moment by two employees, three times each: one project; the one who is not in it is
+    //    told who leads it (an administrator sees every project, so only the other one can be refused).
+    $third = $company('Общая Фирма ' . $now);
+    $db->createCommand()->insert('{{%cms_company2manager}}', ['cms_company_id' => $third, 'cms_user_id' => $grantee, 'access_level' => 'full'])->execute();
+    $multi = curl_multi_init();
+    $handles = [];
+    foreach (['owner', 'grantee', 'owner', 'grantee', 'owner', 'grantee'] as $who) {
+        $curl = curl_init($base . '/ai-panel/projects?op=createFor');
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_COOKIEFILE => $who === 'owner' ? $ownerJar : $jar,
+            CURLOPT_HTTPHEADER => ['Host: ' . $host, 'Content-Type: application/json', 'X-CSRF-Token: ' . ($who === 'owner' ? $ownerToken : $token)],
+            CURLOPT_POSTFIELDS => json_encode(['record' => 'cms_company:' . $third, 'name' => 'Одновременный ' . $now, 'after' => 0])]);
+        curl_multi_add_handle($multi, $curl);
+        $handles[] = $curl;
+    }
+    do {
+        curl_multi_exec($multi, $running);
+        curl_multi_select($multi, 0.1);
+    } while ($running);
+    $results = array_map(static fn($curl): array => [(int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE), (string)curl_multi_getcontent($curl)], $handles);
+    $made = (new yii\db\Query())->from('{{%cms_ai_project}}')->where(['name' => 'Одновременный ' . $now])->all();
+    $created['projects'] = array_column($made, 'id');
+    $codes = array_column($results, 0);
+    sort($codes);
+    expect('six presses at once: one project with one link', [count($made), (int)(new yii\db\Query())->from('{{%cms_ai_project_link}}')->where(['kind' => 'cms_company', 'record_id' => $third])->count()], [[1, 1]]);
+    expect('and an answer to each', $codes, (int)($made[0]['owner_id'] ?? 0) === $grantee ? [[200, 200, 200, 200, 200, 200]] : [[200, 200, 200, 409, 409, 409]]);
+    foreach ($results as [$status, $answer]) {
+        if ($status === 409) {
+            $error = (string)(json_decode($answer, true)['error'] ?? '');
+            expect('409 names the author, not the project', [str_contains($error, 'его ведёт'), str_contains($error, 'Одновременный')], [[true, false]]);
+        }
+    }
+
     [$status, $body] = http('GET', "/ai-panel/files?op=list&chat=$chatA", $ownerJar);
     expect('owner own draft before any run (control): no draft, executor not asked', [$status, json_decode($body, true)['draft'] ?? null], [[200, false]]);
     expect('owner own attachment (control)', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $ownerJar), [[200, 'secret']]);
@@ -395,7 +495,7 @@ try {
     expect('owner chat untouched', (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => $chatA])->select('title')->scalar(), 'Проверка прав SkeekS AI ' . $now);
     expect('no run was created', (int)(new yii\db\Query())->from('{{%cms_ai_run}}')->where(['chat_id' => $created['chats']])->count(), 1);
 
-    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights, files of the project and of another employee's draft, a project of SkeekS AI by its number: a stranger, a member, a removed member.\n";
+    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights, files of the project and of another employee's draft, a project of SkeekS AI by its number: a stranger, a member, a removed member; links to records of the CRM, the card of a company, six presses of «Создать проект» at once.\n";
     if ($failures) {
         fwrite(STDERR, implode("\n", $failures) . "\nFAILED: " . count($failures) . " of $checks\n");
         $exit = 1;
@@ -408,6 +508,12 @@ try {
         $auth->revoke($auth->getPermission(AiAccess::PERMISSION), $grantee);
         $auth->invalidateCache();
     }
+    foreach ($created['permissions'] ?? [] as $permission) {
+        $auth->getAssignment($permission, $grantee) && $auth->revoke($auth->getPermission($permission), $grantee);
+    }
+    $auth->invalidateCache();
+    $db->createCommand()->delete('{{%cms_ai_project}}', ['id' => $created['projects'] ?? []])->execute();
+    $db->createCommand()->delete('{{%cms_company}}', ['id' => $created['companies'] ?? []])->execute();
     foreach ($created['tokens'] as $plain) {
         RunCredentials::revoke($plain);
     }

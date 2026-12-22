@@ -10,6 +10,7 @@
 
 use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\CrmLinkKind;
 use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\StorageJobHandler;
 use skeeks\cms\ai\service\StorageSync;
@@ -21,7 +22,9 @@ use skeeks\cms\ai\service\UnitMaintenance;
 
 $config = [
     // Yii Config gives the params group to config files only: carry cmsAi into Yii::$app->params.
-    'params' => ['cmsAi' => $params['cmsAi'] ?? []],
+    // cmsAiLinks.kinds — records a project can be linked to (ProjectLinks): the CRM's own here, another package adds its kind
+    // in params of its config; `false` in the project's params takes one away.
+    'params' => ['cmsAi' => $params['cmsAi'] ?? [], 'cmsAiLinks' => ['kinds' => ($params['cmsAiLinks']['kinds'] ?? []) + CrmLinkKind::config()]],
     'components' => [
         // Rights of SkeekS AI: rbac/init creates them and gives them to administrators.
         'authManager' => [
