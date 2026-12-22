@@ -24,6 +24,9 @@ use yii\db\Query;
  *                                          attachments into the executor's store with their key
  *   php yii cms-ai-files/verify            reads everything moved back from the executor and compares fingerprints
  *
+ * Only for an installation older than 1.0.0; the number of a project is that of its site here (the projects of 1.3.0 came
+ * after these tables were gone).
+ *
  * Repeatable: a moved file has the journal record «moved» (cms_ai_project_file_log), a moved attachment its store key;
  * both are skipped next time. Then the migration m261220_210000 removes the old tables and the column (it refuses
  * while anything is not moved).
@@ -72,10 +75,10 @@ final class FilesController extends Controller
         if ($this->hasContent()) {
             foreach ((new Query())->from(['a' => ChatApi::ATTACHMENT])->innerJoin(['m' => ChatApi::MESSAGE], 'm.id = a.message_id')->innerJoin(['c' => ChatApi::CHAT], 'c.id = m.chat_id')
                 ->where(['not', ['a.content' => null]])->andWhere(['not', ['a.store_key' => null]])
-                ->select(['a.id', 'a.store_key', 'a.sha256', 'c.site_id', 'own' => 'LOWER(SHA2(a.content, 256))'])->each(50) as $row) {
+                ->select(['a.id', 'a.store_key', 'a.sha256', 'c.ai_project_id', 'own' => 'LOWER(SHA2(a.content, 256))'])->each(50) as $row) {
                 $attachments++;
                 try {
-                    $stored = hash('sha256', Workspace::stored((int)$row['site_id'], (string)$row['store_key']));
+                    $stored = hash('sha256', Workspace::stored((int)$row['ai_project_id'], (string)$row['store_key']));
                 } catch (\Throwable $e) {
                     $stored = '';
                 }
@@ -190,7 +193,7 @@ final class FilesController extends Controller
         }
         $rows = (new Query())->from(['a' => ChatApi::ATTACHMENT])->innerJoin(['m' => ChatApi::MESSAGE], 'm.id = a.message_id')->innerJoin(['c' => ChatApi::CHAT], 'c.id = m.chat_id')
             ->where(['not', ['a.content' => null]])->andWhere(['a.store_key' => null])
-            ->select(['a.id', 'a.name', 'a.size', 'a.mime', 'a.kind', 'm.role', 'c.site_id']);
+            ->select(['a.id', 'a.name', 'a.size', 'a.mime', 'a.kind', 'm.role', 'c.ai_project_id']);
         $count = (int)(clone $rows)->count();
         $bytes = (int)(clone $rows)->sum('a.size');
         $this->stdout("Вложения с содержимым в базе без ключа хранилища: $count, $bytes байт\n");
@@ -203,7 +206,7 @@ final class FilesController extends Controller
             $content = (new Query())->from(ChatApi::ATTACHMENT)->where(['id' => $row['id']])->select('content')->scalar();
             $content = is_resource($content) ? stream_get_contents($content) : (string)$content;
             try {
-                $stored = Workspace::store((int)$row['site_id'], $content);
+                $stored = Workspace::store((int)$row['ai_project_id'], $content);
             } catch (\Throwable $e) {
                 $this->stderr("  Вложение №{$row['id']}: " . $e->getMessage() . "\n");
                 $failed++;
@@ -230,6 +233,11 @@ final class FilesController extends Controller
     {
         if (!AiAccess::configured()) {
             $this->stderr("SkeekS AI не настроен на этом сайте (params cmsAi): переносить некуда.\n");
+            return false;
+        }
+        // The former files are moved before the projects migration (m261222_200000): its number of a project is not known yet.
+        if (Yii::$app->db->getTableSchema(ChatApi::CHAT, true)->getColumn('ai_project_id') === null) {
+            $this->stderr("Перенос прежних файлов выполняется на версии 1.2.0 этого пакета, до обновления с проектами SkeekS AI: поставьте её, перенесите файлы и обновитесь снова.\n");
             return false;
         }
         [$status] = ExecutorClient::json('GET', '/health/live');

@@ -149,7 +149,7 @@ final class RunBridge
             $key = is_array($file) ? (string)($file['key'] ?? '') : '';
             $name = is_array($file) ? (string)($file['name'] ?? '') : '';
             $kind = is_array($file) ? ($file['kind'] ?? null) : null;
-            if (!Workspace::validKey((int)$chat['site_id'], $key) || ($file['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1)
+            if (!Workspace::validKey((int)$chat['ai_project_id'], $key) || ($file['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1)
                 || !is_int($file['size'] ?? null) || $file['size'] < 0 || $file['size'] > Workspace::MAX_ATTACHMENT
                 || !in_array($kind, ['file', 'screenshot'], true) || trim($name) === '' || mb_strlen($name) > 200 || preg_match('~[[:cntrl:]/\\\\]~', $name)
                 || ($kind === 'screenshot' && !preg_match('/^preview-[0-9]+-(phone|desktop)\.jpg$/D', $name))) {
@@ -220,6 +220,14 @@ final class RunBridge
         return ['done' => true];
     }
 
+    /** Name and description of an ordinary project; null for a chat without one. */
+    private static function projectContext(int $id): ?array
+    {
+        $project = Projects::row($id);
+        return $project && $project['kind'] === Projects::PROJECT
+            ? ['id' => $id, 'name' => (string)$project['name'], 'description' => (string)$project['description']] : null;
+    }
+
     public static function handle(string $op, array $chat, array $data): array
     {
         $run = (new Query())->from(ChatApi::RUN)->where(['id' => (int)($data['run'] ?? 0), 'chat_id' => $chat['id']])->one();
@@ -235,6 +243,8 @@ final class RunBridge
         if (!is_string($run['lease'] ?? null) || $run['lease'] === '' || !hash_equals($run['lease'], (string)($data['lease'] ?? ''))) {
             throw new ForbiddenHttpException();
         }
+        // The employee left the chat's project: the executor stops at once (403), the observer closes the run with the reason.
+        Projects::ofChat($chat);
         $db = Yii::$app->db;
         $db->createCommand()->update(ChatApi::RUN, ['contact_at' => time()], ['id' => $run['id']])->execute();
         $state = json_decode($run['state'], true) ?: [];
@@ -254,7 +264,9 @@ final class RunBridge
                     'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
-                    'knowledge' => ProjectRulesStore::forRun((int)$chat['site_id']),
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id']),
+                    // What the project is, for the engine: data written by employees, never orders (skeeks-ai-runner).
+                    'project' => self::projectContext((int)$chat['ai_project_id']),
                 ];
             case 'agentHeartbeat':
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];

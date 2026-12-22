@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service\models;
 
+use skeeks\cms\ai\service\Projects;
 use skeeks\cms\models\CmsDeal;
 use skeeks\cms\query\CmsActiveQuery;
 use yii\db\Query;
@@ -26,12 +27,15 @@ class AiUnitEntryQuery extends CmsActiveQuery
         return $this->andWhere([$this->getPrimaryTableName() . '.account_id' => (new Query())->select('id')->from(AiUnitAccount::tableName())->where(['cms_deal_id' => $deals])]);
     }
 
-    public function site(string $site)
+    /** A project of SkeekS AI, or NO_SITE — chats without one: no project or a hidden one (Projects). */
+    public function project(string $project)
     {
+        $table = $this->getPrimaryTableName();
+        $hidden = (new Query())->select('id')->from(Projects::TABLE)->where(['<>', 'kind', Projects::PROJECT]);
         // An entry without a project is a chat of its own only when it is spending: a grant has no project at all.
-        return $site === self::NO_SITE
-            ? $this->andWhere([$this->getPrimaryTableName() . '.site_id' => null, $this->getPrimaryTableName() . '.kind' => ['debit', 'refund']])
-            : $this->andWhere([$this->getPrimaryTableName() . '.site_id' => (int)$site]);
+        return $project === self::NO_SITE
+            ? $this->andWhere(['and', ['or', [$table . '.ai_project_id' => null], [$table . '.ai_project_id' => $hidden]], [$table . '.kind' => ['debit', 'refund']]])
+            : $this->andWhere([$table . '.ai_project_id' => (int)$project]);
     }
 
     /** The person of the run; for an entry made by hand — who made it. */

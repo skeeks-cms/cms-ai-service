@@ -17,6 +17,7 @@
 declare(strict_types=1);
 
 use skeeks\cms\ai\service\AiAccess;
+use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\RunCredentials;
 
 if (getenv('SKEEKS_AI_TEST') !== 'local') {
@@ -141,18 +142,23 @@ $exit = 0;
 try {
     // Fixtures: the owner's chat with a message, an attachment and a finished run; the grantee's chat.
     $now = time();
-    $chat = static function (int $userId, string $engine) use ($db, $site, $now, &$created): int {
+    // A project of the owner with his chat in it; the grantee's chat is without a project.
+    $db->createCommand()->insert('{{%cms_ai_project}}', ['site_id' => $site, 'kind' => 'project', 'name' => 'Проверка прав ' . $now, 'owner_id' => $owner, 'created_at' => $now,
+        'instructions' => '', 'skills' => '', 'revision' => 0])->execute();
+    $project = $created['project'] = (int)$db->lastInsertID;
+    $hidden = Projects::personal($site, $owner);
+    $chat = static function (int $userId, string $engine, int $project) use ($db, $site, $now, &$created): int {
         $db->createCommand()->insert('{{%cms_ai_chat}}', [
-            'owner_id' => $userId, 'site_id' => $site, 'engine' => $engine,
+            'owner_id' => $userId, 'site_id' => $site, 'ai_project_id' => $project, 'engine' => $engine,
             'title' => 'Проверка прав SkeekS AI ' . $now, 'updated_at' => $now,
         ])->execute();
         return $created['chats'][] = (int)$db->lastInsertID;
     };
-    $chatA = $chat($owner, 'codex');
+    $chatA = $chat($owner, 'codex', $project);
     $db->createCommand()->insert('{{%cms_ai_chat_message}}', ['chat_id' => $chatA, 'role' => 'user', 'text' => 'Проверка прав', 'created_at' => $now])->execute();
     $messageA = (int)$db->lastInsertID;
     // Attachment bytes live in the executor's store (step З1в-7: no content column); the stand's executor keeps them.
-    $secret = \skeeks\cms\ai\service\Workspace::store($site, 'secret');
+    $secret = \skeeks\cms\ai\service\Workspace::store($project, 'secret');
     $db->createCommand()->insert('{{%cms_ai_attachment}}', ['message_id' => $messageA, 'name' => 'access.txt', 'size' => 6, 'kind' => 'file',
         'store_key' => $secret['key'], 'sha256' => $secret['sha256'], 'mime' => 'text/plain'])->execute();
     $fileA = (int)$db->lastInsertID;
@@ -161,7 +167,7 @@ try {
         'status' => 'succeeded', 'state' => '{}', 'created_by' => $owner, 'created_at' => $now, 'updated_at' => $now, 'finished_at' => $now,
     ])->execute();
     $runA = (int)$db->lastInsertID;
-    $chatB = $chat($grantee, 'codex');
+    $chatB = $chat($grantee, 'codex', Projects::personal($site, $grantee));
 
     // Run tokens of the executor bridge for each user (the bridge checks the token, then the right).
     $tokens = [];
@@ -262,11 +268,11 @@ try {
     expect('grantee pin other chat', http('POST', '/ai-panel/sidebar', $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode(['id' => $chatA, 'pin' => true]))[0], 404);
     expect('grantee new chat without the engine right', $post('message', ['message' => 'x', 'clientKey' => 'access-check-0000000003', 'engine' => 'codex']), 403);
     expect('grantee own chat without the engine right', $post('message', ['chatId' => $chatB, 'message' => 'x', 'clientKey' => 'access-check-0000000004']), 403);
-    expect('grantee settings save (administrators only)', $post('settings', ['instructions' => '', 'skills' => '', 'revision' => 0]), 403);
+    expect('grantee settings save without a project', $post('settings', ['instructions' => '', 'skills' => '', 'revision' => 0]), 404);
     expect('bridge grantee other chat', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatA]), 404);
     expect('bridge grantee own chat (control)', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatB]), 200);
     // 4. Files of the project and of chats (step З1в-5): another employee's draft, its changes, transfer and attachments
-    //    are not found; without the right on the site's sections the project's files are refused (403).
+    //    are not found.
     $files = static fn(string $op, array $data) => http('POST', '/ai-panel/files?op=' . $op, $jar,
         ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode($data))[0];
     foreach (['list', 'diff', 'archive'] as $op) {
@@ -278,34 +284,74 @@ try {
     expect('grantee dismiss proposal of other chat', $files('dismiss', ['chat' => $chatA]), 404);
     expect('grantee delete in other draft', $files('delete', ['chat' => $chatA, 'path' => 'a.txt']), 404);
     expect('grantee save other attachment', $files('save', ['chat' => $chatA, 'id' => $fileA, 'path' => 'a.txt']), 404);
-    // The project's trash (step З1в-7): the administrator's right, checked by the service.
-    expect('grantee (not an administrator): the trash list', http('GET', '/ai-panel/files?op=trash', $jar)[0], 403);
-    expect('grantee (not an administrator): delete the project\'s files', $files('removeProject', ['confirm' => 'x']), 403);
-    expect('grantee (not an administrator): restore from the trash', $files('restore', ['id' => 1]), 403);
+    // The project's trash (step З1в-7) without a project of his own, and an entry of the trash by its number.
+    expect('grantee: the trash list', http('GET', '/ai-panel/files?op=trash', $jar)[0], 404);
+    expect('grantee: delete the project\'s files', $files('removeProject', ['confirm' => 'x']), 404);
+    $db->createCommand()->insert('{{%cms_ai_workspace_trash}}', ['site_id' => $site, 'ai_project_id' => $project, 'trash_id' => $project . '-' . $now . '000', 'trashed_at' => $now, 'purge_at' => $now + 86400, 'updated_at' => $now])->execute();
+    expect('grantee: restore from the trash', $files('restore', ['id' => (int)$db->lastInsertID]), 404);
+    $db->createCommand()->delete('{{%cms_ai_workspace_trash}}', ['ai_project_id' => $project])->execute();
     expect('grantee save other attachment through own chat', $files('save', ['chat' => $chatB, 'id' => $fileA, 'path' => 'a.txt']), 404);
-    [$status, $body] = http('GET', '/ai-panel/files?op=list', $jar);
-    $readable = $status === 200;
-    $writable = $readable && !empty(json_decode($body, true)['canWrite']);
-    expect('grantee project list: allowed only with the right on the site sections', $status, $readable ? 200 : 403);
-    expect('grantee own draft before any run', http('GET', "/ai-panel/files?op=list&chat=$chatB", $jar)[0], $readable ? 200 : 403);
-    if (!$writable) {
-        expect('grantee without the write right: delete in the project', $files('delete', ['path' => 'a.txt']), 403);
-        expect('grantee without the write right: transfer of own chat', $files('transfer', ['chat' => $chatB]), 403);
-        expect('grantee without the write right: save own attachment', $files('save', ['chat' => $chatB, 'id' => $fileA, 'path' => 'a.txt']), [403, 404]);
+    // 5. A SkeekS AI project the grantee is not in, by its number at every address that takes one: not found. The chats of
+    //    his own cannot be put into it either.
+    foreach (['/ai-panel/files?op=list', '/ai-panel/files?op=read&path=a.txt', '/ai-panel/files?op=archive', '/ai-panel/files?op=trash', '/ai-panel/api?op=settings'] as $path) {
+        foreach (['another project' => $project, 'the hidden project of the owner\'s chats' => $hidden, 'no such project' => 999999999, 'zero' => 0] as $what => $number) {
+            expect("grantee $path, $what", http('GET', $path . '&project=' . $number, $jar)[0], 404);
+        }
     }
+    $upload = static function (array $fields) use ($jar, $token): int {
+        $temp = tempnam(sys_get_temp_dir(), 'ai-up-');
+        file_put_contents($temp, 'x');
+        return http('POST', '/ai-panel/files?op=upload', $jar, ['X-CSRF-Token: ' . $token], $fields + ['path' => 'a.txt', 'file' => new CURLFile($temp, 'text/plain', 'a.txt')])[0];
+    };
+    foreach (['another project' => $project, 'the hidden project of the owner\'s chats' => $hidden] as $what => $number) {
+        expect("grantee upload into $what", $upload(['project' => $number]), 404);
+        expect("grantee delete a file in $what", $files('delete', ['project' => $number, 'path' => 'a.txt']), 404);
+        expect("grantee delete the files of $what", $files('removeProject', ['project' => $number, 'confirm' => 'Проверка прав ' . $now]), 404);
+        expect("grantee settings of $what", $post('settings', ['project' => $number, 'instructions' => '', 'skills' => '', 'revision' => 0]), 404);
+        expect("grantee new chat in $what", $post('message', ['message' => 'x', 'clientKey' => 'access-check-0000000005', 'engine' => 'codex', 'project' => $number]), 404);
+        expect("grantee own chat into $what", http('POST', '/ai-panel/sidebar', $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode(['id' => $chatB, 'project' => $number]))[0], 404);
+    }
+    expect('grantee upload into other draft', $upload(['chat' => $chatA]), 404);
+    expect('grantee sees no project in the list', json_decode(http('GET', '/ai-panel/sidebar', $jar)[1], true)['projects'] ?? null, [[]]);
+    expect('grantee own draft before any run', http('GET', "/ai-panel/files?op=list&chat=$chatB", $jar)[0], 200);
+    expect('grantee transfer of own chat without a project', $files('transfer', ['chat' => $chatB]), 409);
+
+    // A member of it: reads and writes, does not manage; the right on the site's sections is not asked.
+    $db->createCommand()->insert('{{%cms_ai_project_member}}', ['ai_project_id' => $project, 'user_id' => $grantee, 'role' => 'member', 'created_at' => $now])->execute();
+    expect('member: no right on the site\'s sections (control)', $auth->checkAccess($grantee, 'cms/admin-tree/index'), false);
+    [$status, $body] = http('GET', '/ai-panel/files?op=list&project=' . $project, $jar);
+    expect('member: the files of the project', [$status, json_decode($body, true)['canWrite'] ?? null, json_decode($body, true)['canAdmin'] ?? null], [[200, true, false]]);
+    expect('member: upload', $upload(['project' => $project]), 200);
+    expect('member: the file', http('GET', '/ai-panel/files?op=read&path=a.txt&project=' . $project, $jar), [[200, 'x']]);
+    expect('member: delete a file', $files('delete', ['project' => $project, 'path' => 'a.txt']), 200);
+    expect('member: saves the memory', $post('settings', ['project' => $project, 'instructions' => 'x', 'skills' => '', 'revision' => 0]), 200);
+    expect('member: the trash', http('GET', '/ai-panel/files?op=trash&project=' . $project, $jar)[0], 403);
+    expect('member: delete the project\'s files', $files('removeProject', ['project' => $project, 'confirm' => 'Проверка прав ' . $now]), 403);
+    expect('member: another member\'s chat', http('GET', '/ai-panel/api?op=history&chat=' . $chatA, $jar)[0], 404);
+    expect('member: another member\'s attachment', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $jar)[0], 404);
+    expect('member: own chat into the project', http('POST', '/ai-panel/sidebar', $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode(['id' => $chatB, 'project' => $project]))[0], 200);
+    expect('member: the bridge gives his chat', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatB]), 200);
+    $db->createCommand()->delete('{{%cms_ai_project_member}}', ['ai_project_id' => $project])->execute();
+    foreach (['get', 'file', 'previewTree', 'bindEngine', 'agentStart'] as $op) {
+        expect("removed from the project: the bridge, $op", $bridge($tokens['grantee'], ['op' => $op, 'id' => $chatB, 'fileId' => $fileA, 'treeId' => 1]), 403);
+    }
+    expect('removed from the project: the bridge, settings of it', $bridge($tokens['grantee'], ['op' => 'settings', 'project' => $project]), 404);
+    expect('removed from the project: his draft', http('GET', "/ai-panel/files?op=list&chat=$chatB", $jar)[0], 403);
+    expect('removed from the project: his chat stays as history', http('GET', '/ai-panel/api?op=history&chat=' . $chatB, $jar)[0], 200);
+
     $ownerJar = login($owner);
     [$status, $body] = http('GET', "/ai-panel/files?op=list&chat=$chatA", $ownerJar);
     expect('owner own draft before any run (control): no draft, executor not asked', [$status, json_decode($body, true)['draft'] ?? null], [[200, false]]);
     expect('owner own attachment (control)', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $ownerJar), [[200, 'secret']]);
-    expect('owner project list (control)', http('GET', '/ai-panel/files?op=list', $ownerJar)[0], 200);
-    expect('owner (administrator) trash list (control)', http('GET', '/ai-panel/files?op=trash', $ownerJar)[0], 200);
+    expect('owner project list (control)', http('GET', '/ai-panel/files?op=list&project=' . $project, $ownerJar)[0], 200);
+    expect('owner (administrator) trash list (control)', http('GET', '/ai-panel/files?op=trash&project=' . $project, $ownerJar)[0], 200);
     $ownerPost = static fn(string $op, array $body) => http('POST', '/ai-panel/files?op=' . $op, $ownerJar, ['Content-Type: application/json', 'X-CSRF-Token: ' . csrf($ownerJar)], json_encode($body))[0];
-    expect('owner: deleting the project\'s files needs the project\'s name typed (control, nothing deleted)', $ownerPost('removeProject', ['confirm' => 'не то название']), 400);
+    expect('owner: deleting the project\'s files needs the project\'s name typed (control, nothing deleted)', $ownerPost('removeProject', ['project' => $project, 'confirm' => 'не то название']), 400);
 
     expect('owner chat untouched', (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => $chatA])->select('title')->scalar(), 'Проверка прав SkeekS AI ' . $now);
     expect('no run was created', (int)(new yii\db\Query())->from('{{%cms_ai_run}}')->where(['chat_id' => $created['chats']])->count(), 1);
 
-    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights, files of the project and of another employee's draft (grantee: " . ($readable ? 'reads' : 'cannot read') . ' the project, ' . ($writable ? 'writes' : 'cannot write') . ").\n";
+    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights, files of the project and of another employee's draft, a project of SkeekS AI by its number: a stranger, a member, a removed member.\n";
     if ($failures) {
         fwrite(STDERR, implode("\n", $failures) . "\nFAILED: " . count($failures) . " of $checks\n");
         $exit = 1;
@@ -323,6 +369,12 @@ try {
     }
     if ($created['chats']) {
         $db->createCommand()->delete('{{%cms_ai_chat}}', ['id' => $created['chats']])->execute();
+    }
+    if (!empty($created['project'])) {
+        foreach (['{{%cms_ai_workspace_file}}', '{{%cms_ai_workspace}}', '{{%cms_ai_project_rules_edition}}'] as $table) {
+            $db->createCommand()->delete($table, ['ai_project_id' => $created['project']])->execute();
+        }
+        $db->createCommand()->delete('{{%cms_ai_project}}', ['id' => $created['project']])->execute();
     }
 }
 exit($exit);

@@ -15,8 +15,10 @@ use yii\web\TooManyRequestsHttpException;
  * the account existed: no account is looked up, nothing is refused by the balance, nothing is debited (units of runs
  * are still counted, RunUnits). On:
  *
- * - a chat gets the account of its project (cms_ai_account_project) when it is created — or, for a chat created before,
- *   when its next run is accepted; a run copies the chat's account (ChatApi::createRun). A run accepted with accounting
+ * - a run spends from the account chosen for the chat's project (cms_ai_project.account_id), else from the chat's own, else
+ *   from the installation's — the one bound to the site (cms_ai_account_project). The chat gets the account when it is created
+ *   or when its next run is accepted, and takes it anew after a move or a change of the project's payer; a run copies it
+ *   (ChatApi::createRun). A run accepted with accounting
  *   on is debited when it closes even if accounting was switched off meanwhile; a run accepted with it off never is;
  * - before a new order (ChatApi::send, after the repeat check and UsageLimits) the order is accepted only if the
  *   service is active, its term is not over, the model has a rate, and the balance minus the estimate of every run of
@@ -64,16 +66,24 @@ final class UnitGate
         return is_numeric($value) && (int)$value > 0 ? (int)$value : self::RUN_ESTIMATE;
     }
 
-    /** The account of a project (site), or null when no service spends for it. */
+    /** The account of the installation: the one bound to the site; null when no service spends for it. */
     public static function projectAccount(int $siteId): ?int
     {
         $id = (new Query())->from(UnitAccount::PROJECT)->where(['site_id' => $siteId])->select('account_id')->scalar();
         return $id ? (int)$id : null;
     }
 
-    /** The account a new run of the chat spends from: the chat's own, else its project's (a new chat: the project's). */
-    public static function accountFor(int $siteId, ?array $chat): ?int
+    /**
+     * The account a new run of the chat spends from: the payer of its project, else the chat's own, else the
+     * installation's. $project — the project of a chat not written yet; a chat brings its own.
+     */
+    public static function accountFor(int $siteId, ?array $chat, ?int $project = null): ?int
     {
+        $project = (int)($chat['ai_project_id'] ?? $project ?? 0);
+        $own = $project ? (new Query())->from(Projects::TABLE)->where(['id' => $project])->select('account_id')->scalar() : null;
+        if ($own) {
+            return (int)$own;
+        }
         if ($chat !== null && !empty($chat['account_id'])) {
             return (int)$chat['account_id'];
         }
@@ -84,12 +94,12 @@ final class UnitGate
      * Before a new order: the account it will spend from, or null with accounting off. Refuses with 429 and the text
      * of the first reason (UnitGate::refusal). With $lock the account row is locked until the caller's transaction ends.
      */
-    public static function accept(int $siteId, ?array $chat, string $engine, string $model, bool $lock): ?int
+    public static function accept(int $siteId, ?array $chat, string $engine, string $model, bool $lock, ?int $project = null): ?int
     {
         if (!self::enabled()) {
             return null;
         }
-        $refusal = self::refusal($siteId, $chat, $engine, $model, $lock);
+        $refusal = self::refusal($siteId, $chat, $engine, $model, $lock, null, $project);
         if ($refusal['text'] !== null) {
             throw new TooManyRequestsHttpException($refusal['text']);
         }
@@ -101,14 +111,14 @@ final class UnitGate
      * [reason, text, account]; reason and text are null when it would be accepted (and always with accounting off).
      * The model is the one chosen in the chat; empty — the profile's default (ModelCatalog::resolve).
      */
-    public static function refusal(int $siteId, ?array $chat, string $engine, string $model, bool $lock = false, ?int $now = null): array
+    public static function refusal(int $siteId, ?array $chat, string $engine, string $model, bool $lock = false, ?int $now = null, ?int $project = null): array
     {
         $now ??= time();
         $result = ['reason' => null, 'text' => null, 'account' => null];
         if (!self::enabled()) {
             return $result;
         }
-        $accountId = self::accountFor($siteId, $chat);
+        $accountId = self::accountFor($siteId, $chat, $project);
         $account = $accountId === null ? null : self::row($accountId, $lock);
         $deal = $account ? (new Query())->from(self::DEAL)->where(['id' => $account['cms_deal_id']])->select(['is_active', 'end_at'])->one() : null;
         if (!$account || !$deal) {
@@ -141,12 +151,12 @@ final class UnitGate
     }
 
     /** The state of the account for the window (next to limitNotice); null with accounting off. */
-    public static function state(int $siteId, ?array $chat, string $engine, string $model): ?array
+    public static function state(int $siteId, ?array $chat, string $engine, string $model, ?int $project = null): ?array
     {
         if (!self::enabled()) {
             return null;
         }
-        $refusal = self::refusal($siteId, $chat, $engine, $model);
+        $refusal = self::refusal($siteId, $chat, $engine, $model, false, null, $project);
         $state = ['connected' => $refusal['account'] !== null, 'balance' => null, 'granted' => null, 'spent' => null,
             'termEnd' => null, 'termEndText' => null, 'refusal' => $refusal['text'], 'reason' => $refusal['reason']];
         if ($refusal['account'] === null) {
@@ -180,8 +190,8 @@ final class UnitGate
             Yii::warning('SkeekS AI: run ' . $run['id'] . ' spends from account ' . $accountId . ' that does not exist; not debited.', self::class);
             return null;
         }
-        $site = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select('site_id')->scalar();
-        return UnitAccount::debit($accountId, ['site_id' => $site === false ? null : (int)$site] + $run, $units);
+        $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select(['site_id', 'ai_project_id'])->one() ?: [];
+        return UnitAccount::debit($accountId, $chat + $run, $units);
     }
 
     /** Engines of the runs of an account still working (the acceptance reserves an estimate for each). */

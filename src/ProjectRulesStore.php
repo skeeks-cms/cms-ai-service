@@ -9,8 +9,9 @@ use yii\web\ConflictHttpException;
 
 /**
  * Rules and skills in the central service. SkeekS rules and shared skills are files of this
- * package (knowledge/); the rules and skills of a project are stored by project with every
- * edition kept. A save with a stale revision is a conflict. Rights are checked by the caller.
+ * package (knowledge/); the rules and skills of a project are stored by project (cms_ai_project) with
+ * every edition kept. A save with a stale revision is a conflict. Rights are checked by the caller
+ * (Projects). A hidden project (chats without one) has no rules: nothing is given to its runs.
  */
 final class ProjectRulesStore
 {
@@ -20,14 +21,20 @@ final class ProjectRulesStore
     public const RUN_MINUTES_MIN = 10;
     public const RUN_MINUTES_MAX = 120;
 
-    /** Current edition of the project rules and skills. */
-    public static function get(int $site): array
+    /** No rules: a chat without a project. */
+    public static function blank(): array
     {
-        $row = (new Query())->from('{{%cms_ai_project}}')->where(['site_id' => $site])
+        return ['instructions' => '', 'skills' => '', 'revision' => 0, 'updated_at' => 0, 'runMinutes' => self::RUN_MINUTES];
+    }
+
+    /** Current edition of the project rules and skills. */
+    public static function get(int $project): array
+    {
+        $row = (new Query())->from('{{%cms_ai_project}}')->where(['id' => $project])
             ->select(['instructions', 'skills', 'revision', 'updated_at', 'run_minutes'])->one();
         return $row ? ['instructions' => (string)$row['instructions'], 'skills' => (string)$row['skills'],
             'revision' => (int)$row['revision'], 'updated_at' => (int)$row['updated_at'], 'runMinutes' => self::minutes($row['run_minutes'])]
-            : ['instructions' => '', 'skills' => '', 'revision' => 0, 'updated_at' => 0, 'runMinutes' => self::RUN_MINUTES];
+            : self::blank();
     }
 
     private static function minutes($value): int
@@ -37,25 +44,24 @@ final class ProjectRulesStore
     }
 
     /** Time limit of a run of the project, in minutes. */
-    public static function runMinutes(int $site): int
+    public static function runMinutes(int $project): int
     {
-        return self::minutes((new Query())->from('{{%cms_ai_project}}')->where(['site_id' => $site])->select('run_minutes')->scalar());
+        return self::minutes((new Query())->from('{{%cms_ai_project}}')->where(['id' => $project])->select('run_minutes')->scalar());
     }
 
     /** Sets the project's time limit of a run (rights are checked by the caller). */
-    public static function saveRunMinutes(int $site, $minutes): int
+    public static function saveRunMinutes(int $project, $minutes): int
     {
         if (!is_numeric($minutes) || (int)$minutes != $minutes || $minutes < self::RUN_MINUTES_MIN || $minutes > self::RUN_MINUTES_MAX) {
             throw new BadRequestHttpException('Срок поручения — от ' . self::RUN_MINUTES_MIN . ' до ' . self::RUN_MINUTES_MAX . ' минут.');
         }
         $db = Yii::$app->db;
-        $db->createCommand()->upsert('{{%cms_ai_project}}', ['site_id' => $site, 'instructions' => '', 'skills' => '', 'revision' => 0], false)->execute();
-        $db->createCommand()->update('{{%cms_ai_project}}', ['run_minutes' => (int)$minutes], ['site_id' => $site])->execute();
+        $db->createCommand()->update('{{%cms_ai_project}}', ['run_minutes' => (int)$minutes], ['id' => $project])->execute();
         return (int)$minutes;
     }
 
     /** Saves a new edition over $revision; returns the current edition. */
-    public static function save(int $site, ?int $user, int $revision, $instructions, $skills): array
+    public static function save(int $project, ?int $user, int $revision, $instructions, $skills): array
     {
         $values = [];
         foreach (['instructions' => $instructions, 'skills' => $skills] as $field => $value) {
@@ -68,27 +74,26 @@ final class ProjectRulesStore
             throw new BadRequestHttpException('Начните навык строкой «## Название», ниже запишите инструкции.');
         }
         $db = Yii::$app->db;
-        $db->transaction(static function () use ($db, $site, $user, $revision, $values) {
+        $db->transaction(static function () use ($db, $project, $user, $revision, $values) {
             $table = '{{%cms_ai_project}}';
-            $db->createCommand()->upsert($table, ['site_id' => $site, 'instructions' => '', 'skills' => '', 'revision' => 0], false)->execute();
             $now = time();
             if (!$db->createCommand()->update($table, $values + ['revision' => $revision + 1, 'updated_by' => $user, 'updated_at' => $now],
-                ['site_id' => $site, 'revision' => $revision])->execute()) {
+                ['id' => $project, 'kind' => Projects::PROJECT, 'revision' => $revision])->execute()) {
                 throw new ConflictHttpException('Настройки изменились. Откройте их заново.');
             }
             $db->createCommand()->insert('{{%cms_ai_project_rules_edition}}', $values + [
-                'site_id' => $site, 'revision' => $revision + 1, 'user_id' => $user, 'created_at' => $now,
+                'ai_project_id' => $project, 'site_id' => (int)Projects::row($project)['site_id'], 'revision' => $revision + 1, 'user_id' => $user, 'created_at' => $now,
             ])->execute();
         });
-        return self::get($site);
+        return self::get($project);
     }
 
     /** Recent editions, newest first: revision, author and time (without the texts). */
-    public static function editions(int $site, int $limit = 20): array
+    public static function editions(int $project, int $limit = 20): array
     {
         return array_map(static fn(array $r) => ['revision' => (int)$r['revision'], 'user_id' => $r['user_id'] === null ? null : (int)$r['user_id'],
             'created_at' => (int)$r['created_at']],
-            (new Query())->from('{{%cms_ai_project_rules_edition}}')->where(['site_id' => $site])
+            (new Query())->from('{{%cms_ai_project_rules_edition}}')->where(['ai_project_id' => $project])
                 ->select(['revision', 'user_id', 'created_at'])->orderBy(['revision' => SORT_DESC])->limit($limit)->all());
     }
 
@@ -96,7 +101,7 @@ final class ProjectRulesStore
      * What a run needs from the rules (agentStart): SkeekS rules and shared skills with their texts (files of
      * this package, never copied to the executor) and the project's current rules and skills.
      */
-    public static function forRun(int $site): array
+    public static function forRun(int $project): array
     {
         $root = dirname(__DIR__) . '/knowledge';
         $skills = [];
@@ -105,9 +110,9 @@ final class ProjectRulesStore
             $skills[] = ['name' => basename(dirname($file)), 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : basename(dirname($file)),
                 'body' => $body];
         }
-        $project = self::get($site);
+        $own = (Projects::row($project)['kind'] ?? null) === Projects::PROJECT ? self::get($project) : self::blank();
         return ['globalRules' => is_file($root . '/AGENTS.md') ? (string)file_get_contents($root . '/AGENTS.md') : '', 'skills' => $skills,
-            'projectRules' => $project['instructions'], 'projectSkills' => $project['skills']];
+            'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 
     /** SkeekS rules and the names of the shared skills (files of this package). */

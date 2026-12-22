@@ -44,7 +44,7 @@ if (Yii::$app->db->getTableSchema(UnitAccount::ACCOUNT, true) === null) {
 }
 
 /** A fake closed run for a debit: no row is needed, the journal keeps the run's number. */
-$fakeRun = static fn(int $id, int $site = 0) => ['id' => $id, 'engine' => 'codex', 'created_by' => 1, 'site_id' => $site,
+$fakeRun = static fn(int $id, int $site = 0) => ['id' => $id, 'engine' => 'codex', 'created_by' => 1, 'site_id' => $site, 'ai_project_id' => $site,
     'tokens_input' => 1000, 'tokens_cached' => 0, 'tokens_output' => 100];
 $fakeUnits = static fn(int $units) => ['units' => $units, 'basis' => 'tokens', 'model' => 'gpt-6.2-sol', 'images' => 0, 'factor' => 1000000,
     'rates' => ['input' => 2000000, 'cached' => 100000, 'output' => 10000000]];
@@ -216,7 +216,7 @@ if ($exit === 0) {
             'a project spends from one account only');
         $ok(UnitAccount::burn($account, $now)['status'] === 'not_due', 'no burn before the end of the term');
         $termEnd = UnitAccount::termEnd(UnitAccount::find($account));
-        $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => 1, 'site_id' => $site, 'title' => 'Проверка сгорания', 'engine' => 'codex', 'updated_at' => $now])->execute();
+        $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => 1, 'site_id' => $site, 'ai_project_id' => $site, 'title' => 'Проверка сгорания', 'engine' => 'codex', 'updated_at' => $now])->execute();
         $chat = (int)$db->lastInsertID;
         $db->createCommand()->insert(ChatApi::MESSAGE, ['chat_id' => $chat, 'role' => 'user', 'text' => 'x', 'created_at' => $now])->execute();
         $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chat, 'message_id' => (int)$db->lastInsertID, 'request_key' => str_repeat('b', 64),
@@ -230,7 +230,7 @@ if ($exit === 0) {
         $after = $termEnd + 60;
         $ok(UnitAccount::activeRuns($account) === 1 && UnitAccount::burn($account, $after)['status'] === 'active' && $balance($account) === 1000000,
             'the burn skips an account while its run is working');
-        UnitAccount::debit($account, ['site_id' => $site] + ChatApi::findRun($run), $fakeUnits(250000));
+        UnitAccount::debit($account, ['site_id' => $site, 'ai_project_id' => $site] + ChatApi::findRun($run), $fakeUnits(250000));
         $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'finished_at' => $after], ['id' => $run])->execute();
         $ok(UnitAccount::activeRuns($account) === 0, 'runs of the account are found by their account_id, not by the project');
         $burn = UnitAccount::burn($account, $after + 60);

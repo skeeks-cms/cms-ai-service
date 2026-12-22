@@ -76,18 +76,24 @@ final class ChatApi
             $models[$engine] = ModelCatalog::forEngine($engine);
         }
         if ($id === null) {
+            $site = Projects::siteProject();
+            $site = $site && $site['state'] === Projects::ACTIVE ? $site : null;
             return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
                 'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
                 'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
                 'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
                 // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
-                'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), ''),
+                'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $site ? (int)$site['id'] : null),
+                // The project a window without a choice of projects opens a new chat in: the site's former one, for its members.
+                'project' => $site ? Projects::info($site) : null, 'projectNotice' => null, 'moving' => false,
                 'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
-                + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null]);
+                + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $site);
         }
         $chat = self::find((int)$id);
         self::reconcile((int)$chat['id']);
         $chat = self::find((int)$id);
+        $project = Projects::row((int)$chat['ai_project_id']);
+        $refusal = Projects::chatRefusal($chat);
         $run = self::latestRun((int)$chat['id']);
         $events = $run && in_array($run['status'], self::ACTIVE, true) ? self::runEvents((int)$run['id']) : [];
         $runStats = [];
@@ -135,6 +141,9 @@ final class ChatApi
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
+            // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
+            'project' => $project && $project['kind'] === Projects::PROJECT && $refusal === null ? Projects::info($project) : null,
+            'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0),
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
             'files' => array_map(static fn(array $f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'size' => (int)$f['size'], 'message_id' => (int)$f['message_id'],
@@ -149,7 +158,7 @@ final class ChatApi
             'runStats' => (object)$runStats,
             'context' => self::contextOf((int)$chat['id'], (string)$chat['engine'], self::showTokens()),
             'lastEventId' => (int)((new Query())->from(self::EVENT)->where(['chat_id' => $chat['id']])->max('id') ?: 0),
-        ] + Workspace::chatState($chat);
+        ] + Workspace::chatState($chat, $project);
     }
 
     /**
@@ -158,6 +167,9 @@ final class ChatApi
      *
      * Attachments go to the executor's store before the message is written (Workspace::store): the database keeps
      * their name, size, fingerprint and key. Up to 4 files of 25 MB each.
+     *
+     * A new chat opens in the project $data['project']; without it — among the employee's chats without a project. A chat
+     * keeps its project; ChatApi::move changes it.
      *
      * @param array $files [['name' => string, 'bytes' => string]]
      */
@@ -192,23 +204,36 @@ final class ChatApi
         // accepted message is never refused. Both are checked again in the transaction (the balance under its lock).
         $repeat = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
             ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])->exists();
+        $known = null;
+        $projectId = 0;
         if (!$repeat) {
+            // The chat's or the chosen project first: a closed one gets neither the order nor its attachments.
+            if (!empty($data['chatId'])) {
+                $known = ChatMove::settle(self::find((int)$data['chatId']));
+                $projectId = (int)$known['ai_project_id'];
+                self::ensureFiles($known);
+                Projects::ofChat($known, Projects::EDIT);
+            } elseif (isset($data['project'])) {
+                $projectId = (int)Projects::require((int)$data['project'], Projects::EDIT)['id'];
+            }
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
-            $known = UnitGate::enabled() && !empty($data['chatId']) ? self::find((int)$data['chatId']) : null;
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
             // An engine the employee may not use is refused by the transaction with its own answer (403).
             if (UnitGate::enabled() && in_array($engine, self::engines($scope['owner_id']), true)) {
-                UnitGate::accept($scope['site_id'], $known, $engine, $model, false);
+                UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
             }
         }
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
         $stored = [];
-        foreach ($files as $file) {
-            $stored[] = ['name' => (string)$file['name']] + Workspace::store($scope['site_id'], (string)$file['bytes']);
+        if (!$repeat && !$projectId) {
+            $projectId = Projects::personal($scope['site_id'], $scope['owner_id']);
+        }
+        foreach ($repeat ? [] : $files as $file) {
+            $stored[] = ['name' => (string)$file['name']] + Workspace::store($projectId, (string)$file['bytes']);
         }
         $files = $stored;
         $db = Yii::$app->db;
-        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort) {
+        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
             if ($chatId) {
                 // Ownership first: a repeated key of another employee's chat reveals nothing.
@@ -220,6 +245,11 @@ final class ChatApi
                 }
                 $chat = self::find($chatId);
                 self::ensureFiles($chat);
+                ChatMove::ensureSettled($chat);
+                Projects::ofChat($chat, Projects::EDIT, true);
+                if ((int)$chat['ai_project_id'] !== $projectId) {
+                    throw new ConflictHttpException('Чат перенесён в другой проект — отправьте сообщение ещё раз.');
+                }
                 self::ensureEngine($chat, $scope['owner_id']);
                 self::reconcile($chatId);
                 if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
@@ -227,7 +257,7 @@ final class ChatApi
                 }
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // Locks: the chat (above), then the account. A chat created before accounting gets its project's account now.
-                $account = UnitGate::accept($scope['site_id'], $chat, (string)$chat['engine'], $model, true);
+                $account = UnitGate::accept($scope['site_id'], $chat, (string)$chat['engine'], $model, true, $projectId);
                 if ($account !== null && (int)($chat['account_id'] ?? 0) !== $account) {
                     $db->createCommand()->update(self::CHAT, ['account_id' => $account], ['id' => $chatId])->execute();
                     $chat['account_id'] = $account;
@@ -245,11 +275,14 @@ final class ChatApi
                 if (!in_array($engine, self::engines($scope['owner_id']), true)) {
                     throw new ForbiddenHttpException('Движок недоступен для этой учётной записи.');
                 }
+                if (isset($data['project'])) {
+                    Projects::require($projectId, Projects::EDIT, true);
+                }
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // The new chat gets the account of its project (nobody else can lock a chat not written yet).
-                $account = UnitGate::accept($scope['site_id'], null, $engine, $model, true);
+                $account = UnitGate::accept($scope['site_id'], null, $engine, $model, true, $projectId);
                 $company = (int)($data['company'] ?? 0) ?: null;
-                $db->createCommand()->insert(self::CHAT, $scope + [
+                $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $projectId] + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(), 'company_id' => $company,
                 ] + ($account !== null ? ['account_id' => $account] : []))->execute();
                 $chatId = (int)$db->lastInsertID;
@@ -305,6 +338,7 @@ final class ChatApi
     public static function confirm(int $chatId, string $pendingId): array
     {
         $db = Yii::$app->db;
+        ChatMove::settle(self::find($chatId));
         [$runId, $created] = $db->transaction(function () use ($chatId, $pendingId, $db) {
             self::find($chatId);
             self::lock($chatId);
@@ -315,6 +349,8 @@ final class ChatApi
             }
             $chat = self::find($chatId);
             self::ensureFiles($chat);
+            ChatMove::ensureSettled($chat);
+            Projects::ofChat($chat, Projects::EDIT, true);
             self::ensureEngine($chat, (int)$chat['owner_id']);
             $pending = json_decode($chat['pending'] ?? 'null', true);
             if (!$pending || ($pending['id'] ?? null) !== $pendingId) {
@@ -396,6 +432,7 @@ final class ChatApi
             if (!$run || !in_array($run['status'], self::ACTIVE, true) || $run['cancel_requested_at']) {
                 throw new ConflictHttpException('Поручение уже завершилось. Отправьте сообщение обычным способом.');
             }
+            Projects::ofChat(self::find($chatId));
             $db = Yii::$app->db;
             $db->createCommand()->insert(self::MESSAGE, [
                 'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(),
@@ -467,8 +504,9 @@ final class ChatApi
             return $rows;
         };
         $result = ['month' => date('m.Y'), 'chat' => null];
+        $project = null;
         if ($chatId) {
-            self::find($chatId);
+            $project = (int)self::find($chatId)['ai_project_id'];
             $result['chat'] = $cast([$base()->andWhere(['r.chat_id' => $chatId])->select($sum)->one()])[0];
         }
         $mine = $base()->andWhere(['r.created_by' => $scope['owner_id']])->andWhere(['>=', 'r.created_at', $since]);
@@ -481,14 +519,21 @@ final class ChatApi
         unset($row);
         $result['mineByModel'] = $cast($byModel);
         $result['mineByChat'] = $cast((clone $mine)->select(['chat' => 'c.id', 'title' => 'c.title'] + $sum)->groupBy('c.id')->orderBy($order)->limit(10)->all());
-        $result['mineByProject'] = $cast((clone $mine)->leftJoin(['p' => '{{%cms_project}}'], 'p.id = c.project_id')
-            ->select(['project' => "COALESCE(p.name, '')"] + $sum)->groupBy('c.project_id')->orderBy($order)->all());
+        // By projects of SkeekS AI; chats without a project (hidden ones) together, under the empty name.
+        $byProject = (clone $mine)->leftJoin(['p' => Projects::TABLE], 'p.id = c.ai_project_id')
+            ->select(['project' => "IF(p.kind = 'project', p.id, 0)"] + $sum)->groupBy([new \yii\db\Expression("IF(p.kind = 'project', p.id, 0)")])->orderBy($order)->all();
+        $names = Projects::labels(array_column($byProject, 'project'));
+        foreach ($byProject as &$row) {
+            $row['project'] = (string)($names[(int)$row['project']] ?? '');
+        }
+        unset($row);
+        $result['mineByProject'] = $cast($byProject);
         // Limits of the employee and of the project with their use (UsageLimits); an administrator also sees every
         // employee's use against the employee limits.
         $result['limits'] = UsageLimits::state($scope['site_id'], $scope['owner_id']);
         // The unit account of the project (UnitGate::summary): balance, granted and spent in the current term, its end;
         // null with accounting off or without a service.
-        $account = UnitGate::enabled() ? UnitGate::projectAccount($scope['site_id']) : null;
+        $account = UnitGate::enabled() ? UnitGate::accountFor($scope['site_id'], null, $project) : null;
         $result['units'] = $account === null ? null : UnitGate::summary($account);
         if ($units) {
             // The window shows units instead of tokens; tokens (and the price) only next to them for those who may see them.
@@ -551,7 +596,7 @@ final class ChatApi
             return $chat;
         });
         if ($chat['delivered']) {
-            Workspace::forgetChat((int)$chat['site_id'], (int)$chat['id']);
+            Workspace::forgetChat((int)$chat['ai_project_id'], (int)$chat['id']);
         }
     }
 
@@ -589,6 +634,7 @@ final class ChatApi
     public static function file(int $chatId, int $fileId): array
     {
         $chat = self::find($chatId);
+        Projects::ofChat($chat);
         $file = (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
             ->where(['m.chat_id' => $chatId, 'a.id' => $fileId])->select(['a.name', 'a.store_key', 'a.mime', 'a.kind', 'a.expires_at'])->one();
         if (!$file) {
@@ -601,7 +647,7 @@ final class ChatApi
             throw new NotFoundHttpException('Файл недоступен.');
         }
         try {
-            $content = Workspace::stored((int)$chat['site_id'], (string)$file['store_key']);
+            $content = Workspace::stored((int)$chat['ai_project_id'], (string)$file['store_key']);
         } catch (NotFoundHttpException $e) {
             // The chat's project is in the trash (or removed by its term): its attachments went with it.
             throw ($chat['workspace_state'] ?? null) === 'removed' ? new \yii\web\HttpException(410, 'Файл удалён вместе с файлами проекта.') : $e;
@@ -697,6 +743,19 @@ final class ChatApi
             throw new NotFoundHttpException('Чат не найден.');
         }
         return $chat;
+    }
+
+    /** The chat to another project, or out of projects (null): ChatMove. */
+    public static function move(int $chatId, ?int $projectId): array
+    {
+        self::scope();
+        return ChatMove::start($chatId, $projectId);
+    }
+
+    /** A run of the chat is queued or going. */
+    public static function working(int $chatId): bool
+    {
+        return (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists();
     }
 
     /**
@@ -803,7 +862,7 @@ final class ChatApi
         $db = Yii::$app->db;
         $userId = (int)Yii::$app->user->id;
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
-        $limit = ProjectRulesStore::runMinutes((int)$chat['site_id']) * 60;
+        $limit = ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60;
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
         $account = UnitGate::enabled() ? UnitGate::accountFor((int)$chat['site_id'], $chat) : null;
         $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + [
@@ -896,20 +955,20 @@ final class ChatApi
      * The unit account for the window (UnitGate::state) with the warning line (UnitNotice) while orders are accepted and,
      * for an administrator, the link to the service card where units are granted. Null with accounting off.
      */
-    private static function unitsState(int $siteId, ?array $chat, string $engine, string $model): ?array
+    private static function unitsState(int $siteId, ?array $chat, string $engine, string $model, ?int $project = null): ?array
     {
         // A profile with a single model: the window offers no choice and sends that model, so the refusal is for it.
         $models = $model === '' ? ModelCatalog::forEngine($engine) : [];
         if (count($models) === 1) {
             $model = $models[0]['id'];
         }
-        $state = UnitGate::state($siteId, $chat, $engine, $model);
+        $state = UnitGate::state($siteId, $chat, $engine, $model, $project);
         if ($state === null) {
             return null;
         }
         $state['warning'] = $state['refusal'] === null && $state['connected'] ? UnitNotice::warning($state) : null;
         $state['serviceLink'] = null;
-        $account = $state['connected'] ? UnitGate::accountFor($siteId, $chat) : null;
+        $account = $state['connected'] ? UnitGate::accountFor($siteId, $chat, $project) : null;
         if ($account !== null && Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
             $deal = (int)(UnitAccount::find($account)['cms_deal_id'] ?? 0);
             $state['serviceLink'] = self::recordLink('cms_deal_', $deal);

@@ -217,7 +217,7 @@ try {
     $ok($bad->hasErrors('form_key'), 'a form without its key is refused');
 
     // Spending, then the three rules of the remainder at a renewal before the end (via the form, with its words).
-    UnitAccount::debit($accountId, ['id' => 980000001, 'engine' => 'codex', 'created_by' => 1, 'site_id' => 1, 'tokens_input' => 1, 'tokens_cached' => 0, 'tokens_output' => 1],
+    UnitAccount::debit($accountId, ['id' => 980000001, 'engine' => 'codex', 'created_by' => 1, 'site_id' => 1, 'ai_project_id' => 1, 'tokens_input' => 1, 'tokens_cached' => 0, 'tokens_output' => 1],
         ['units' => 4000000, 'basis' => 'tokens', 'model' => 'gpt-6.2-sol', 'images' => 0, 'factor' => 1000000, 'rates' => ['input' => 1, 'cached' => 1, 'output' => 1]]);
     $end = $dealEnd((int)$deal->id);
     // cap: 6 млн left, the new package 1,75 млн — 1,75 млн carried, 4,25 млн burnt, the term from the old end.
@@ -282,7 +282,7 @@ try {
     $ok($form->hasErrors('site_id'), 'a project that does not exist is refused');
 
     // The block with an account: balance, term, breakdown, projects, journal (a fresh debit with «Вернуть»), actions.
-    UnitAccount::debit($accountId, ['id' => 980000002, 'engine' => 'codex', 'created_by' => 1, 'site_id' => $site, 'tokens_input' => 1, 'tokens_cached' => 0, 'tokens_output' => 1],
+    UnitAccount::debit($accountId, ['id' => 980000002, 'engine' => 'codex', 'created_by' => 1, 'site_id' => $site, 'ai_project_id' => $site, 'tokens_input' => 1, 'tokens_cached' => 0, 'tokens_output' => 1],
         ['units' => 100000, 'basis' => 'time', 'model' => 'gpt-6.2-sol', 'images' => 0, 'factor' => 1000000, 'rates' => null]);
     $block = UnitCrmActions::block($deal);
     foreach (['Остаток', '7,8 млн юнитов', 'оценка по времени', 'Тариф', 'В этом сроке', 'По проектам', 'По людям', 'По подключениям и моделям', 'Весь журнал',
@@ -366,7 +366,7 @@ try {
 
     // The burn: the term is over while a run of the account is working.
     $termEnd = $dealEnd((int)$deal->id);
-    $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => 1, 'site_id' => $site, 'title' => 'Проверка сгорания', 'engine' => 'codex', 'updated_at' => $now])->execute();
+    $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => 1, 'site_id' => $site, 'ai_project_id' => $site, 'title' => 'Проверка сгорания', 'engine' => 'codex', 'updated_at' => $now])->execute();
     $chat = (int)$db->lastInsertID;
     $db->createCommand()->insert(ChatApi::MESSAGE, ['chat_id' => $chat, 'role' => 'user', 'text' => 'x', 'created_at' => $now])->execute();
     $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chat, 'message_id' => (int)$db->lastInsertID, 'request_key' => str_repeat('d', 64),
@@ -378,7 +378,7 @@ try {
     $ok(in_array($accountId, UnitMaintenance::dueBurns($after), true), 'the account is due to burn after the end');
     UnitMaintenance::run($after);
     $ok($balance($accountId) === $left && UnitAccount::burn($accountId, $after)['status'] === 'active', 'the burn waits for the working run');
-    UnitAccount::debit($accountId, ['site_id' => $site] + ChatApi::findRun($run), ['units' => 50000, 'basis' => 'tokens', 'model' => 'gpt-6.2-sol',
+    UnitAccount::debit($accountId, ['site_id' => $site, 'ai_project_id' => $site] + ChatApi::findRun($run), ['units' => 50000, 'basis' => 'tokens', 'model' => 'gpt-6.2-sol',
         'images' => 0, 'factor' => 1000000, 'rates' => null]);
     $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'finished_at' => $after], ['id' => $run])->execute();
     UnitMaintenance::run($after + 900);

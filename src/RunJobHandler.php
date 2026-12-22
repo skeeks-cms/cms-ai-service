@@ -66,6 +66,11 @@ final class RunJobHandler extends AbstractJobHandler
             self::close($run, 'failed', self::expiredText($run));
             return;
         }
+        $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->one();
+        if (($refusal = Projects::chatRefusal($chat)) !== null) {
+            self::close($run, 'failed', $refusal);
+            return;
+        }
         $token = RunCredentials::decrypt($run['credential']);
         if ($token === null) {
             self::close($run, 'failed', 'Доступ поручения истёк, поручение не выполнено. Отправьте его ещё раз.');
@@ -174,11 +179,12 @@ final class RunJobHandler extends AbstractJobHandler
         if (!$stored) {
             return 'fenced';
         }
-        $site = (int)$chat['site_id'];
+        // The chat's project; the CRM content of the run is bounded by the chat's own site (bridge operation `get`).
+        $project = (int)$chat['ai_project_id'];
         $body = [
             'version' => 1, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
-            'project' => ['kind' => 'site', 'id' => $site],
-            'workspace' => ['project' => $site, 'chat' => (int)$run['chat_id'], 'mode' => 'project'],
+            'project' => ['kind' => 'project', 'id' => $project],
+            'workspace' => ['project' => $project, 'chat' => (int)$run['chat_id'], 'mode' => 'project'],
             'target' => ['kind' => 'crm', 'url' => RunCredentials::resourceOrigin($token)],
             'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
         ];

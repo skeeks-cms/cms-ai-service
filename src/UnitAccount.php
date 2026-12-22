@@ -154,7 +154,7 @@ final class UnitAccount
         return self::endOfDay($base + $days * 86400);
     }
 
-    /** Projects (sites) that spend from the account. A project belongs to one account. */
+    /** The account pays for the installation of the site: for every chat whose project has no payer of its own. */
     public static function bindProject(int $accountId, int $siteId, ?int $userId = null): void
     {
         Yii::$app->db->transaction(static function () use ($accountId, $siteId, $userId) {
@@ -272,7 +272,7 @@ final class UnitAccount
      * without units (not started, unsaved answer, no rate, 0) writes nothing and returns null. The balance may go below
      * zero. The caller holds the chat lock (ChatApi::finish), this takes the account's.
      *
-     * @param array $run cms_ai_run row (id, engine, created_by, tokens_*) with site_id of its chat
+     * @param array $run cms_ai_run row (id, engine, created_by, tokens_*) with site_id and ai_project_id of its chat
      */
     public static function debit(int $accountId, array $run, array $units): ?array
     {
@@ -283,6 +283,7 @@ final class UnitAccount
         $rates = $units['rates'] ?? null;
         return self::write($accountId, $source, static fn(array $account) => self::append($account, 'debit', -(int)$units['units'], $source, [
             'run_id' => (int)$run['id'], 'site_id' => isset($run['site_id']) ? (int)$run['site_id'] : null,
+            'ai_project_id' => isset($run['ai_project_id']) ? (int)$run['ai_project_id'] : null,
             'user_id' => (int)$run['created_by'], 'engine' => (string)$run['engine'], 'model' => ($units['model'] ?? '') !== '' ? $units['model'] : null,
             'tokens_input' => (int)$run['tokens_input'], 'tokens_cached' => (int)$run['tokens_cached'], 'tokens_output' => (int)$run['tokens_output'],
             'images' => (int)($units['images'] ?? 0),
@@ -308,7 +309,7 @@ final class UnitAccount
             if ($amount <= 0 || $amount > -(int)$debit['amount']) {
                 throw new UserException('Вернуть можно не больше списанного за поручение: ' . -(int)$debit['amount'] . '.');
             }
-            return self::append($account, 'refund', $amount, $source, ['run_id' => $runId, 'site_id' => $debit['site_id'],
+            return self::append($account, 'refund', $amount, $source, ['run_id' => $runId, 'site_id' => $debit['site_id'], 'ai_project_id' => $debit['ai_project_id'],
                 'user_id' => $debit['user_id'], 'engine' => $debit['engine'], 'model' => $debit['model'],
                 'comment' => self::comment($comment), 'created_by' => $userId]);
         });

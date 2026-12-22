@@ -149,9 +149,11 @@ try {
     $r = $run($r['id']);
     $post = $posts()[0] ?? [];
     $b = $post['body'] ?? [];
+    // The chat was opened without a project: its hidden one, not the site.
+    $project = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $r['chat_id']])->select('ai_project_id')->scalar();
     $check($outcome === 'deferred' && $job($r)->status === 'queued' && $took < 5, 'delivery took ' . round($took, 2) . ' s, the job requeued itself (no held connection)');
     $check(($b['version'] ?? 0) === 1 && $b['run'] === (int)$r['id'] && $b['chat'] === (int)$r['chat_id'] && strlen((string)$b['lease']) >= 32
-        && $b['project'] === ['kind' => 'site', 'id' => $site] && $b['workspace'] === ['project' => $site, 'chat' => (int)$r['chat_id'], 'mode' => 'project']
+        && $project > 0 && $project !== $site && $b['project'] === ['kind' => 'project', 'id' => $project] && $b['workspace'] === ['project' => $project, 'chat' => (int)$r['chat_id'], 'mode' => 'project']
         && $b['target'] === ['kind' => 'crm', 'url' => 'http://localhost:8080'] && abs($b['timeLimitSeconds'] - 3600) <= 2 && $post['key'] && $post['bearer'],
         'POST /runs: version, run, chat, lease, project, workspace, target, time limit, key and employee token');
     $check($r['lease'] === $b['lease'] && (int)$r['deliveries'] === 1 && abs((int)$r['deadline_at'] - time() - 3600) <= 2, 'lease, delivery count and deadline stored');
@@ -403,8 +405,20 @@ try {
         'the executor gave up its answer (GET /runs: answer «rejected»): closed with the reason, not delivered again');
     $fake(['mode' => 'accept']);
 
+    // --- the employee is no longer in the chat's project: nothing is handed to the executor, the run is closed ---
+    $sent = $send('Чужой проект');
+    $lost = $run($sent['id']);
+    $home = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $lost['chat_id']])->select('ai_project_id')->scalar();
+    $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => skeeks\cms\ai\service\Projects::personal($site, 999999)], ['id' => $lost['chat_id']])->execute();
+    $before = count($posts());
+    $execute($lost);
+    $lost = $run($lost['id']);
+    $check($lost['status'] === 'failed' && count($posts()) === $before && str_contains($last($lost), 'больше не участник проекта'),
+        'the chat\'s project closed to its owner: the run is closed with the reason, the executor gets nothing');
+    $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $home], ['id' => $lost['chat_id']])->execute();
+
     // --- the project's time limit ---
-    ProjectRulesStore::saveRunMinutes($site, 120);
+    ProjectRulesStore::saveRunMinutes($project, 120);
     $sent = $send('Долгое', (int)$r['chat_id']);
     $r = $run($sent['id']);
     $token = RunCredentials::decrypt($r['credential']);
@@ -414,7 +428,7 @@ try {
     $check((int)$r['time_limit'] === 7200 && abs($b['timeLimitSeconds'] - 7200) <= 2 && abs($expires - time() - 7200 - 3600) <= 5,
         'project limit 120 min: time limit, delivery and the token (limit + 1 h of queue) follow it');
     try {
-        ProjectRulesStore::saveRunMinutes($site, 121);
+        ProjectRulesStore::saveRunMinutes($project, 121);
         $check(false, 'limit above 120 minutes refused');
     } catch (yii\web\BadRequestHttpException $e) {
         $check(true, 'limit above 120 minutes refused');

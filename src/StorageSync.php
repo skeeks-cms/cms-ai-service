@@ -21,7 +21,8 @@ use yii\db\Query;
  *    screenshots not expired). The executor removes an object only when two cleanups at least a day apart did not
  *    list it, so a wrong list removes nothing;
  * 4. usage, quota, the last backup and archived drafts are kept on cms_ai_workspace and cms_ai_chat;
- * 5. life cycle (step З1в-7): a project whose site was deleted goes to the executor's trash (its chats «without
+ * 5. moves of chats to another project left unfinished are finished (ChatMove);
+ * 6. life cycle (step З1в-7): a project whose site was deleted goes to the executor's trash (its chats «without
  *    files»), comes back when the site exists again within the term. A disabled site (is_active = 0) keeps its files:
  *    it may stay disabled longer than the trash term and be enabled again (owner decision 20.12.2026); it is
  *    reconciled like an active one. Trash entries the executor removed
@@ -29,7 +30,8 @@ use yii\db\Query;
  *    chats and records are removed (owner decision 6: a removed quick site); drafts of chats that no longer exist in
  *    the CRM are given back to the executor (it keeps them a few days, then removes them).
  *
- * Projects are every site with a working folder record, a chat (so attachments alone count) or a trash entry.
+ * Projects are the ones with a working folder record, a chat (so attachments alone count) or a trash entry, hidden ones
+ * (chats without a project) included; a project in the trash is skipped: its files lie in the executor's trash.
  * Nothing here waits for or stops a run: the executor serves these requests under its own locks; a draft that is
  * busy is simply not archived. The executor unreachable — the pass stops without cleaning anything.
  */
@@ -64,26 +66,37 @@ final class StorageSync
         if (Workspace::syncTrash()) {
             $summary['purged'] = (int)(new Query())->from(Workspace::TRASH)->where(['state' => 'purged'])->count() - $purgedBefore;
         }
-        foreach (self::projects() as $site) {
+        $summary['chatsMoved'] = ChatMove::finishAll($say);
+        foreach (self::projects() as $id) {
             $alive && $alive();
-            $row = (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->one() ?: null;
-            $siteState = self::siteState($site);
+            $row = (new Query())->from(Workspace::TABLE)->where(['ai_project_id' => $id])->one() ?: null;
+            $project = Projects::row($id);
+            if (!$project) {
+                // Never taken for a project of a deleted site: that would end in the removal of its files.
+                $say('warning', 'У файлов SkeekS AI нет записи проекта — пропущены', ['project' => $id]);
+                $summary['skipped']++;
+                continue;
+            }
+            $siteState = self::siteState((int)$project['site_id']);
             if ($siteState !== 'active') {
-                if (($row['state'] ?? null) !== $siteState && !self::trashForSite($site, $siteState, $say, $summary)) {
+                if (($row['state'] ?? null) !== $siteState && !self::trashForSite($id, $siteState, $say, $summary)) {
                     break;
                 }
                 if ($siteState === 'site_deleted') {
-                    self::forgetDeletedSite($site, $say, $summary);
+                    self::forgetDeletedSite($id, $say, $summary);
                 }
                 continue;
             }
             if (in_array($row['state'] ?? null, ['site_deleted', 'site_disabled'], true)) {
-                self::siteBack($site, $say, $summary);
+                self::siteBack($id, $say, $summary);
+            }
+            if ($project['state'] === Projects::DELETED) {
+                continue;
             }
 
-            [$status, $usage] = ExecutorClient::json('GET', '/workspaces/' . $site . '/usage?fresh=1');
+            [$status, $usage] = ExecutorClient::json('GET', '/workspaces/' . $id . '/usage?fresh=1');
             if ($status === 0 || $status === 503) {
-                $say('warning', 'Исполнитель SkeekS AI недоступен — сверка остановлена, хранилище не убиралось', ['site' => $site, 'status' => $status]);
+                $say('warning', 'Исполнитель SkeekS AI недоступен — сверка остановлена, хранилище не убиралось', ['project' => $id, 'status' => $status]);
                 $summary['unavailable'] = true;
                 break;
             }
@@ -93,49 +106,49 @@ final class StorageSync
             $summary['projects']++;
             if ($folder) {
                 // The project's row before the list: a change written meanwhile makes the list stale (Workspace::reconcile).
-                $before = (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->select(['main'])->one() ?: ['main' => null];
-                [$status, $index] = ExecutorClient::json('GET', '/workspaces/' . $site . '/index');
+                $before = (new Query())->from(Workspace::TABLE)->where(['ai_project_id' => $id])->select(['main'])->one() ?: ['main' => null];
+                [$status, $index] = ExecutorClient::json('GET', '/workspaces/' . $id . '/index');
                 if ($status !== 200 || !is_array($index)) {
-                    $say('warning', 'Список файлов проекта не получен', ['site' => $site, 'status' => $status, 'error' => mb_substr((string)($index['error'] ?? ''), 0, 200)]);
+                    $say('warning', 'Список файлов проекта не получен', ['project' => $id, 'status' => $status, 'error' => mb_substr((string)($index['error'] ?? ''), 0, 200)]);
                     $summary['skipped']++;
                     continue;
                 }
-                $diff = Workspace::reconcile($site, is_array($index['files'] ?? null) ? $index['files'] : [], $index['main'] ?? null, $before);
+                $diff = Workspace::reconcile($id, is_array($index['files'] ?? null) ? $index['files'] : [], $index['main'] ?? null, $before);
                 if ($diff === null) {
-                    $say('info', 'Указатель проекта не сверялся: пока шла сверка, проект изменился', ['site' => $site]);
+                    $say('info', 'Указатель проекта не сверялся: пока шла сверка, проект изменился', ['project' => $id]);
                 } elseif ($diff['added'] || $diff['changed'] || $diff['removed']) {
                     $summary['pointerFixed']++;
-                    $say('warning', 'Указатель файлов проекта расходился с папкой исполнителя и исправлен', ['site' => $site,
+                    $say('warning', 'Указатель файлов проекта расходился с папкой исполнителя и исправлен', ['project' => $id,
                         'added' => count($diff['added']), 'changed' => count($diff['changed']), 'removed' => count($diff['removed']),
                         'paths' => array_slice(array_merge($diff['added'], $diff['changed'], $diff['removed']), 0, 20)]);
                 }
             }
 
-            [$status, $swept] = ExecutorClient::json('POST', '/store/' . $site . '/sweep', ['keep' => self::liveObjects($site)]);
+            [$status, $swept] = ExecutorClient::json('POST', '/store/' . $id . '/sweep', ['keep' => self::liveObjects($id)]);
             if ($status === 200 && is_array($swept)) {
                 $summary['removed'] += (int)($swept['removed'] ?? 0);
                 $summary['freedBytes'] += (int)($swept['freedBytes'] ?? 0);
-                Yii::$app->db->createCommand()->update(Workspace::TABLE, ['swept_at' => time()], ['site_id' => $site])->execute();
+                Yii::$app->db->createCommand()->update(Workspace::TABLE, ['swept_at' => time()], ['ai_project_id' => $id])->execute();
                 if (!empty($swept['removed'])) {
-                    $say('info', 'Хранилище проекта убрано', ['site' => $site, 'removed' => (int)$swept['removed'], 'freedBytes' => (int)$swept['freedBytes'], 'marked' => (int)($swept['marked'] ?? 0)]);
+                    $say('info', 'Хранилище проекта убрано', ['project' => $id, 'removed' => (int)$swept['removed'], 'freedBytes' => (int)$swept['freedBytes'], 'marked' => (int)($swept['marked'] ?? 0)]);
                 }
             } else {
-                $say('warning', 'Хранилище проекта не убрано', ['site' => $site, 'status' => $status]);
+                $say('warning', 'Хранилище проекта не убрано', ['project' => $id, 'status' => $status]);
             }
 
             if ($folder) {
-                [$status, $fresh] = ExecutorClient::json('GET', '/workspaces/' . $site . '/usage?fresh=1');
+                [$status, $fresh] = ExecutorClient::json('GET', '/workspaces/' . $id . '/usage?fresh=1');
                 $usage = $status === 200 && is_array($fresh) && isset($fresh['used'], $fresh['quota']) ? $fresh : $usage;
             }
             if ($usage !== null) {
                 if ($folder) {
-                    Workspace::keepUsage($site, $usage);
+                    Workspace::keepUsage($id, $usage);
                 }
                 $chats = (array)($usage['chats'] ?? []);
-                $summary['archived'] += self::draftStates($site, $chats);
-                $summary['orphanDrafts'] += self::orphanDrafts($site, $chats, $say);
+                $summary['archived'] += self::draftStates($id, $chats);
+                $summary['orphanDrafts'] += self::orphanDrafts($id, $chats, $say);
                 if ((int)$usage['used'] > 0.9 * (int)$usage['quota']) {
-                    $say('warning', 'Проект близок к пределу места', ['site' => $site, 'used' => (int)$usage['used'], 'quota' => (int)$usage['quota']]);
+                    $say('warning', 'Проект близок к пределу места', ['project' => $id, 'used' => (int)$usage['used'], 'quota' => (int)$usage['quota']]);
                 }
             }
         }
@@ -146,101 +159,101 @@ final class StorageSync
     /** Projects: a working folder record, a chat (attachments alone count — remark of the step З1в-6), a trash entry. */
     public static function projects(): array
     {
-        $sites = array_merge(
-            (new Query())->from(Workspace::TABLE)->select('site_id')->column(),
-            (new Query())->from(ChatApi::CHAT)->select('site_id')->distinct()->column(),
-            (new Query())->from(Workspace::TRASH)->where(['state' => 'trashed'])->select('site_id')->distinct()->column()
+        $projects = array_merge(
+            (new Query())->from(Workspace::TABLE)->select('ai_project_id')->column(),
+            (new Query())->from(ChatApi::CHAT)->select('ai_project_id')->distinct()->column(),
+            (new Query())->from(Workspace::TRASH)->where(['state' => 'trashed'])->select('ai_project_id')->distinct()->column(),
+            // Projects of a deleted site without anything of their own: their records go with the others.
+            (new Query())->from(['p' => Projects::TABLE])->leftJoin(['s' => '{{%cms_site}}'], 's.id = p.site_id')->where(['s.id' => null])->select('p.id')->column()
         );
-        $sites = array_values(array_unique(array_map('intval', $sites)));
-        sort($sites);
-        return array_values(array_filter($sites, static fn(int $s) => $s > 0));
+        $projects = array_values(array_unique(array_map('intval', $projects)));
+        sort($projects);
+        return array_values(array_filter($projects, static fn(int $p) => $p > 0));
     }
 
     /**
-     * active / site_deleted — the site of the project in cms_site. A disabled site (is_active = 0) is «active» here:
+     * active / site_deleted — the site a project belongs to, in cms_site. A disabled site (is_active = 0) is «active» here:
      * its files are never trashed, because the trash term ends in a final removal and a site may stay disabled longer
      * than that (owner decision 20.12.2026). The state «site_disabled» is only read: entries trashed with it before
      * this decision come back by siteBack.
      */
-    public static function siteState(int $site): string
+    public static function siteState(int $siteId): string
     {
-        return (new Query())->from('{{%cms_site}}')->where(['id' => $site])->exists() ? 'active' : 'site_deleted';
+        return (new Query())->from('{{%cms_site}}')->where(['id' => $siteId])->exists() ? 'active' : 'site_deleted';
     }
 
     /** The site is deleted: its project goes to the trash (or is only marked when it has no folder). */
-    private static function trashForSite(int $site, string $state, callable $say, array &$summary): bool
+    private static function trashForSite(int $id, string $state, callable $say, array &$summary): bool
     {
         try {
-            $result = Workspace::moveToTrash($site, $state, null);
+            $result = Workspace::moveToTrash($id, $state, null);
         } catch (\yii\web\HttpException $e) {
             if ($e->statusCode === 503) {
-                $say('warning', 'Исполнитель SkeekS AI недоступен — сверка остановлена, хранилище не убиралось', ['site' => $site, 'status' => 503]);
+                $say('warning', 'Исполнитель SkeekS AI недоступен — сверка остановлена, хранилище не убиралось', ['project' => $id, 'status' => 503]);
                 $summary['unavailable'] = true;
                 return false;
             }
             // A busy project (a run is going) is moved at the next pass.
-            $say('warning', 'Файлы проекта удалённого сайта не перенесены в корзину', ['site' => $site, 'error' => $e->getMessage()]);
+            $say('warning', 'Файлы проекта удалённого сайта не перенесены в корзину', ['project' => $id, 'error' => $e->getMessage()]);
             $summary['skipped']++;
             return true;
         }
         if ($result['state'] === 'trashed') {
             $summary['trashed']++;
-            $say('warning', 'Сайт удалён — файлы проекта перенесены в корзину', ['site' => $site,
+            $say('warning', 'Сайт удалён — файлы проекта перенесены в корзину', ['project' => $id,
                 'until' => date('Y-m-d', $result['trash']['until']), 'chats' => $result['trash']['chats']]);
         }
         return true;
     }
 
     /** The site is active again: the project its deletion or disabling trashed comes back (unless a new one has files). */
-    private static function siteBack(int $site, callable $say, array &$summary): void
+    private static function siteBack(int $id, callable $say, array &$summary): void
     {
-        $entry = (new Query())->from(Workspace::TRASH)->where(['site_id' => $site, 'state' => 'trashed', 'reason' => ['site_deleted', 'site_disabled']])
+        $entry = (new Query())->from(Workspace::TRASH)->where(['ai_project_id' => $id, 'state' => 'trashed', 'reason' => ['site_deleted', 'site_disabled']])
             ->orderBy(['id' => SORT_DESC])->one();
         if ($entry) {
             try {
                 Workspace::restoreEntry($entry, null);
                 $summary['restored']++;
-                $say('info', 'Сайт снова работает — файлы проекта возвращены из корзины', ['site' => $site]);
+                $say('info', 'Сайт снова работает — файлы проекта возвращены из корзины', ['project' => $id]);
                 return;
             } catch (\yii\web\HttpException $e) {
-                $say('warning', 'Сайт снова работает, но файлы проекта из корзины не возвращены — их может вернуть администратор', ['site' => $site, 'error' => $e->getMessage()]);
+                $say('warning', 'Сайт снова работает, но файлы проекта из корзины не возвращены — их может вернуть администратор', ['project' => $id, 'error' => $e->getMessage()]);
             }
         }
-        Workspace::markState($site, 'active');
+        Workspace::markState($id, 'active');
     }
 
     /**
      * A deleted site, DELETED_SITE_DAYS after it was found deleted and with nothing of it left in the trash: its chats
      * (with messages, attachments, runs), the pointer, the project's row, rules and trash records are removed.
      */
-    private static function forgetDeletedSite(int $site, callable $say, array &$summary): void
+    private static function forgetDeletedSite(int $id, callable $say, array &$summary): void
     {
-        $row = (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->one();
+        $row = (new Query())->from(Workspace::TABLE)->where(['ai_project_id' => $id])->one();
         if (!$row || ($row['state'] ?? '') !== 'site_deleted' || (int)$row['state_at'] > time() - self::DELETED_SITE_DAYS * 86400
-            || (new Query())->from(Workspace::TRASH)->where(['site_id' => $site, 'state' => 'trashed'])->exists()) {
+            || (new Query())->from(Workspace::TRASH)->where(['ai_project_id' => $id, 'state' => 'trashed'])->exists()) {
             return;
         }
         $db = Yii::$app->db;
-        $chats = (new Query())->from(ChatApi::CHAT)->where(['site_id' => $site])->select('id')->column();
-        $db->transaction(static function () use ($db, $site, $chats) {
+        $chats = (new Query())->from(ChatApi::CHAT)->where(['ai_project_id' => $id])->select('id')->column();
+        $db->transaction(static function () use ($db, $id, $chats) {
             foreach ($chats as $chatId) {
                 ChatApi::remove((int)$chatId);
             }
-            $db->createCommand()->delete(Workspace::FILE, ['site_id' => $site])->execute();
-            $db->createCommand()->delete(Workspace::TRASH, ['site_id' => $site])->execute();
-            $db->createCommand()->delete(Workspace::TABLE, ['site_id' => $site])->execute();
-            foreach (['{{%cms_ai_project_rules_edition}}', '{{%cms_ai_project}}'] as $table) {
-                if ($db->getTableSchema($table, true) !== null) {
-                    $db->createCommand()->delete($table, ['site_id' => $site])->execute();
-                }
-            }
+            $db->createCommand()->delete(Workspace::FILE, ['ai_project_id' => $id])->execute();
+            $db->createCommand()->delete(Workspace::TRASH, ['ai_project_id' => $id])->execute();
+            $db->createCommand()->delete(Workspace::TABLE, ['ai_project_id' => $id])->execute();
+            $db->createCommand()->delete('{{%cms_ai_project_rules_edition}}', ['ai_project_id' => $id])->execute();
+            // Members and links go with the project (foreign keys).
+            $db->createCommand()->delete(Projects::TABLE, ['id' => $id])->execute();
         });
         $summary['chatsRemoved'] += count($chats);
-        $say('warning', 'Сайт удалён больше ' . self::DELETED_SITE_DAYS . ' дней назад — его чаты и записи SkeekS AI удалены', ['site' => $site, 'chats' => count($chats)]);
+        $say('warning', 'Сайт удалён больше ' . self::DELETED_SITE_DAYS . ' дней назад — его чаты и записи SkeekS AI удалены', ['project' => $id, 'chats' => count($chats)]);
     }
 
     /** Drafts the executor keeps for chats that no longer exist in the CRM: given back (the executor removes them after its term). */
-    private static function orphanDrafts(int $site, array $chats, callable $say): int
+    private static function orphanDrafts(int $id, array $chats, callable $say): int
     {
         $ids = array_values(array_filter(array_map(static fn($c) => is_array($c) ? (int)($c['chat'] ?? 0) : 0, $chats)));
         if (!$ids) {
@@ -249,24 +262,24 @@ final class StorageSync
         $known = array_map('intval', (new Query())->from(ChatApi::CHAT)->where(['id' => $ids])->select('id')->column());
         $count = 0;
         foreach (array_diff($ids, $known) as $chatId) {
-            if (Workspace::forgetChat($site, (int)$chatId)) {
+            if (Workspace::forgetChat($id, (int)$chatId)) {
                 $count++;
             }
         }
         if ($count) {
-            $say('info', 'Черновики удалённых чатов отданы исполнителю на удаление', ['site' => $site, 'chats' => $count]);
+            $say('info', 'Черновики удалённых чатов отданы исполнителю на удаление', ['project' => $id, 'chats' => $count]);
         }
         return $count;
     }
 
     /** sha256 of every live object of the project's store: every attachment row that still has its key. */
-    public static function liveObjects(int $site): array
+    public static function liveObjects(int $id): array
     {
-        $keys = (new Query())->from(ChatApi::ATTACHMENT)->where(['like', 'store_key', $site . '/%', false])->select('store_key')->distinct()->column();
+        $keys = (new Query())->from(ChatApi::ATTACHMENT)->where(['like', 'store_key', $id . '/%', false])->select('store_key')->distinct()->column();
         $live = [];
         foreach ($keys as $key) {
-            if (Workspace::validKey($site, (string)$key)) {
-                $live[] = substr((string)$key, strlen((string)$site) + 1);
+            if (Workspace::validKey($id, (string)$key)) {
+                $live[] = substr((string)$key, strlen((string)$id) + 1);
             }
         }
         return $live;
@@ -280,7 +293,7 @@ final class StorageSync
     }
 
     /** A draft the executor packed into its archive: the chat's draft state «archived»; back to «active» once used. */
-    private static function draftStates(int $site, array $chats): int
+    private static function draftStates(int $id, array $chats): int
     {
         $archived = $active = [];
         foreach ($chats as $chat) {
@@ -290,9 +303,9 @@ final class StorageSync
         }
         $db = Yii::$app->db;
         $count = $archived ? $db->createCommand()->update(ChatApi::CHAT, ['workspace_state' => 'archived'],
-            ['and', ['id' => $archived, 'site_id' => $site], ['or', ['workspace_state' => null], ['!=', 'workspace_state', 'archived']]])->execute() : 0;
+            ['and', ['id' => $archived, 'ai_project_id' => $id], ['or', ['workspace_state' => null], ['!=', 'workspace_state', 'archived']]])->execute() : 0;
         if ($active) {
-            $db->createCommand()->update(ChatApi::CHAT, ['workspace_state' => 'active'], ['id' => $active, 'site_id' => $site, 'workspace_state' => 'archived'])->execute();
+            $db->createCommand()->update(ChatApi::CHAT, ['workspace_state' => 'active'], ['id' => $active, 'ai_project_id' => $id, 'workspace_state' => 'archived'])->execute();
         }
         return $count;
     }

@@ -19,6 +19,7 @@ use skeeks\cms\models\CmsDeal;
  * @property int         $balance_after
  * @property int|null    $run_id
  * @property int|null    $site_id
+ * @property int|null    $ai_project_id
  * @property int|null    $user_id
  * @property string|null $engine
  * @property string|null $model
@@ -49,7 +50,7 @@ class AiUnitEntry extends ActiveRecord
     {
         return array_merge(parent::attributeLabels(), [
             'account_id' => 'Счёт юнитов', 'kind' => 'Запись', 'amount' => 'Юнитов', 'balance_after' => 'Остаток после записи',
-            'source' => 'Ключ записи', 'run_id' => 'Поручение', 'site_id' => 'Проект', 'user_id' => 'Человек', 'engine' => 'Подключение',
+            'source' => 'Ключ записи', 'run_id' => 'Поручение', 'site_id' => 'Сайт', 'ai_project_id' => 'Проект', 'user_id' => 'Человек', 'engine' => 'Подключение',
             'model' => 'Модель', 'tokens_input' => 'Вход, токенов', 'tokens_cached' => 'Из них из кеша', 'tokens_output' => 'Выход, токенов',
             'images' => 'Картинок', 'rate_input' => 'Вес входа', 'rate_cached' => 'Вес кеша', 'rate_output' => 'Вес выхода',
             'rate_factor' => 'Поправка', 'basis' => 'Основание расчёта', 'tariff' => 'Тариф', 'term_end' => 'Срок до', 'bill_id' => 'Счёт на оплату',

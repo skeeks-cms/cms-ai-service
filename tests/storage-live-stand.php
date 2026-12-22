@@ -65,10 +65,10 @@ try {
             }
         }
         ksort($files);
-        $pointer = (new Query())->from(Workspace::FILE)->where(['site_id' => $site])->select(['sha', 'path'])->indexBy('path')->orderBy('path')->column();
+        $pointer = (new Query())->from(Workspace::FILE)->where(['ai_project_id' => $site])->select(['sha', 'path'])->indexBy('path')->orderBy('path')->column();
         ksort($pointer);
         $check($pointer === $files, "project $site: the pointer equals the executor's folder (" . count($files) . ' files)');
-        $ws = (new Query())->from(Workspace::TABLE)->where(['site_id' => $site])->one();
+        $ws = (new Query())->from(Workspace::TABLE)->where(['ai_project_id' => $site])->one();
         $check((int)$ws['usage_at'] >= $started && (int)$ws['used_bytes'] > 0 && (int)$ws['quota_bytes'] > 0 && (int)$ws['swept_at'] >= $started,
             "project $site: usage " . round((int)$ws['used_bytes'] / 1048576, 1) . ' MB of ' . round((int)$ws['quota_bytes'] / 1048576) . ' MB and the time of the store cleanup kept');
         $live = StorageSync::liveObjects($site);

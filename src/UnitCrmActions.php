@@ -362,8 +362,9 @@ JS;
         // The last entries of the journal.
         $entries = (new Query())->from(UnitAccount::ENTRY)->where(['account_id' => (int)$account['id']])->orderBy(['id' => SORT_DESC])->limit(self::RECENT)->all();
         $names = UnitCrm::userNames(array_merge(array_column($entries, 'user_id'), array_column($entries, 'created_by')));
+        $projects = Projects::labels(array_column($entries, 'ai_project_id'));
         foreach ($entries as $entry) {
-            $rows .= self::entryRow($deal, $entry, $names, $sites);
+            $rows .= self::entryRow($deal, $entry, $names, $projects);
         }
         $count = (int)(new Query())->from(UnitAccount::ENTRY)->where(['account_id' => (int)$account['id']])->count();
         if (!$entries) {
@@ -409,13 +410,13 @@ JS;
         return implode(' · ', $parts);
     }
 
-    private static function entryRow(CmsDeal $deal, array $entry, array $names, array $sites): string
+    private static function entryRow(CmsDeal $deal, array $entry, array $names, array $projects): string
     {
         $kind = UnitCrm::KIND_NAMES[$entry['kind']] ?? $entry['kind'];
         $amount = (int)$entry['amount'];
         $note = [];
-        if ($entry['site_id'] !== null) {
-            $note[] = $sites[(int)$entry['site_id']] ?? 'проект №' . $entry['site_id'];
+        if (isset($projects[(int)$entry['ai_project_id']])) {
+            $note[] = $projects[(int)$entry['ai_project_id']];
         }
         if ($entry['user_id'] !== null) {
             $note[] = $names[(int)$entry['user_id']] ?? 'сотрудник №' . $entry['user_id'];

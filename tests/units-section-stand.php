@@ -37,6 +37,7 @@ if (getenv('SKEEKS_AI_TEST') !== 'local') {
     throw new RuntimeException('Set SKEEKS_AI_TEST=local.');
 }
 define('ROOT_DIR', '/app');
+require __DIR__ . '/support/projects.php';
 require ROOT_DIR . '/vendor/skeeks/cms/bootstrap.php';
 if (!defined('SKEEKS_LOCAL_STAND') || SKEEKS_LOCAL_STAND !== true) {
     throw new RuntimeException('Local stand required.');
@@ -294,14 +295,15 @@ try {
     $site = (int)(new Query())->from('{{%cms_site}}')->orderBy(['id' => SORT_ASC])->select('id')->scalar();
     $db->createCommand()->delete(UnitAccount::PROJECT, ['site_id' => $site])->execute();
     UnitAccount::bindProject($fine, $site, 1);
-    $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => 1, 'site_id' => $site, 'title' => 'Проверка раздела', 'engine' => 'codex', 'updated_at' => $now])->execute();
+    testSiteProject($site);
+    $db->createCommand()->insert(ChatApi::CHAT, ['owner_id' => 1, 'site_id' => $site, 'ai_project_id' => $site, 'title' => 'Проверка раздела', 'engine' => 'codex', 'updated_at' => $now])->execute();
     $chat = (int)$db->lastInsertID;
     $run = static function (int $account, int $created, int $units, ?int $siteId, int $user = 1) use ($db, $chat): int {
         $db->createCommand()->insert(ChatApi::MESSAGE, ['chat_id' => $chat, 'role' => 'user', 'text' => 'x', 'created_at' => $created])->execute();
         $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chat, 'message_id' => (int)$db->lastInsertID, 'request_key' => bin2hex(random_bytes(32)), 'engine' => 'codex',
             'status' => 'succeeded', 'state' => '{}', 'created_by' => $user, 'created_at' => $created, 'updated_at' => $created, 'account_id' => $account])->execute();
         $id = (int)$db->lastInsertID;
-        UnitAccount::debit($account, ['site_id' => $siteId] + ChatApi::findRun($id), ['units' => $units, 'basis' => 'tokens', 'model' => 'gpt-6.2-sol', 'images' => 0, 'factor' => 1000000, 'rates' => null]);
+        UnitAccount::debit($account, ['site_id' => $siteId, 'ai_project_id' => $siteId] + ChatApi::findRun($id), ['units' => $units, 'basis' => 'tokens', 'model' => 'gpt-6.2-sol', 'images' => 0, 'factor' => 1000000, 'rates' => null]);
         $db->createCommand()->update(UnitAccount::ENTRY, ['created_at' => $created], ['account_id' => $account, 'source' => 'run:' . $id])->execute();
         return $id;
     };
@@ -359,8 +361,9 @@ try {
     $check('deal', (string)$set['fine'][0], ['account_id' => $fine], '«Услуга»');
     $check('company', (string)$companyB, ['account_id' => array_column($set, 1)], '«Компания»');
     $check('kind', ['debit', 'burn'], ['kind' => ['debit', 'burn']], '«Запись», several kinds');
-    $check('project', (string)$site, ['site_id' => $site], '«Проект»');
-    $check('project', 'none', ['site_id' => null, 'kind' => ['debit', 'refund']], '«Самостоятельные чаты» without grants');
+    $check('project', (string)$site, ['ai_project_id' => $site], '«Проект»');
+    $hidden = (new Query())->from(\skeeks\cms\ai\service\Projects::TABLE)->where(['<>', 'kind', 'project'])->select('id');
+    $check('project', 'none', ['and', ['or', ['ai_project_id' => null], ['ai_project_id' => $hidden]], ['kind' => ['debit', 'refund']]], '«Чаты без проекта» without grants');
     $check('person', '1', ['or', ['user_id' => 1], ['user_id' => null, 'created_by' => 1]], '«Человек»');
     $ok($ids($filtered($journal, AiUnitEntry::class, 'client', '1')) === [], 'the filter «Клиент»: nobody\'s services');
     $period = UnitAccount::format('d.m.Y', $now - 5 * $day);

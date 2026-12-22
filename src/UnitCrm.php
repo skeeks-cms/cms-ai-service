@@ -45,6 +45,8 @@ final class UnitCrm
     public const WARN_SHARE = 0.2;
     public const WARN_DAYS = 3;
 
+    /** Spending of chats without a project (and of hidden ones, Projects). */
+    public const NO_PROJECT = 'Чаты без проекта';
     public const KIND_NAMES = ['grant' => 'Начисление', 'topup' => 'Докупка', 'debit' => 'Расход', 'burn' => 'Сгорание',
         'adjust' => 'Корректировка', 'refund' => 'Возврат'];
     public const REMAINDER_NAMES = [
@@ -280,7 +282,7 @@ final class UnitCrm
     }
 
     /**
-     * Spending of the account between $from and $to by projects (site_id), people (user_id) and connections with
+     * Spending of the account between $from and $to by projects (ai_project_id), people (user_id) and connections with
      * models (engine, model): debits minus refunds, the largest first. [projects => [[key, label, units]], …].
      */
     public static function breakdown(int $accountId, ?int $from, ?int $to = null): array
@@ -291,12 +293,16 @@ final class UnitCrm
             return (clone $base)->select(array_merge($columns, ['units' => 'SUM(-amount)']))->groupBy($columns)
                 ->orderBy(['units' => SORT_DESC])->all();
         };
-        $sites = self::siteNames();
+        // Projects of SkeekS AI; chats without one (no project or a hidden one) are one line.
+        $rows = $group(['ai_project_id']);
+        $labels = Projects::labels(array_column($rows, 'ai_project_id'));
         $projects = [];
-        foreach ($group(['site_id']) as $row) {
-            $site = $row['site_id'] === null ? null : (int)$row['site_id'];
-            $projects[] = ['key' => $site, 'label' => $site === null ? 'Самостоятельные чаты' : ($sites[$site] ?? 'Проект №' . $site), 'units' => (int)$row['units']];
+        foreach ($rows as $row) {
+            $project = isset($labels[(int)$row['ai_project_id']]) ? (int)$row['ai_project_id'] : null;
+            $projects[(int)$project] ??= ['key' => $project, 'label' => $project === null ? self::NO_PROJECT : $labels[$project], 'units' => 0];
+            $projects[(int)$project]['units'] += (int)$row['units'];
         }
+        usort($projects, static fn(array $a, array $b) => $b['units'] <=> $a['units']);
         $rows = $group(['user_id']);
         $names = self::userNames(array_filter(array_column($rows, 'user_id')));
         $people = [];

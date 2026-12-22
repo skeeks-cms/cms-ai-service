@@ -6,6 +6,7 @@ namespace skeeks\cms\ai\service\controllers;
 
 use skeeks\cms\ai\service\models\AiUnitEntry;
 use skeeks\cms\ai\service\models\AiUnitEntryQuery;
+use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\ai\service\UnitCrm;
 use skeeks\cms\ai\service\UnitCrmActions;
@@ -39,7 +40,7 @@ class AdminAiUnitEntryController extends BackendModelStandartController
     /** A term of the service [from, to (null — running)] the list is limited to (UnitCrm::terms). */
     public ?array $term = null;
 
-    private ?array $siteNames = null;
+    private array $projectNames = [];
     /** @var array user id => name, of the page of the list */
     private array $userNames = [];
 
@@ -146,8 +147,8 @@ class AdminAiUnitEntryController extends BackendModelStandartController
         ];
         // Only projects and people of the entries the employee sees; asked for when a field is drawn.
         $sites = function (): array {
-            $ids = $this->scope(AiUnitEntry::find())->select(AiUnitEntry::tableName() . '.site_id')->andWhere(['not', [AiUnitEntry::tableName() . '.site_id' => null]])->distinct()->column();
-            return [AiUnitEntryQuery::NO_SITE => 'Самостоятельные чаты'] + array_intersect_key($this->siteNames(), array_flip(array_map('intval', $ids)));
+            $ids = $this->scope(AiUnitEntry::find())->select(AiUnitEntry::tableName() . '.ai_project_id')->andWhere(['not', [AiUnitEntry::tableName() . '.ai_project_id' => null]])->distinct()->column();
+            return [AiUnitEntryQuery::NO_SITE => UnitCrm::NO_PROJECT] + array_filter(Projects::labels($ids), 'is_string');
         };
         $people = function (): array {
             $table = AiUnitEntry::tableName();
@@ -168,7 +169,7 @@ class AdminAiUnitEntryController extends BackendModelStandartController
             'kind' => ['class' => SelectField::class, 'label' => 'Запись', 'multiple' => true, 'items' => UnitCrm::KIND_NAMES,
                 'on apply' => $apply(static fn(AiUnitEntryQuery $query, $value) => $query->andWhere([AiUnitEntry::tableName() . '.kind' => array_map('strval', (array)$value)]))],
             'project' => ['class' => SelectField::class, 'label' => 'Проект', 'items' => $sites,
-                'on apply' => $apply(static fn(AiUnitEntryQuery $query, $value) => $query->site((string)$value))],
+                'on apply' => $apply(static fn(AiUnitEntryQuery $query, $value) => $query->project((string)$value))],
             'person' => ['class' => SelectField::class, 'label' => 'Человек', 'items' => $people,
                 'on apply' => $apply(static fn(AiUnitEntryQuery $query, $value) => $query->person((int)$value))],
             'period' => ['class' => WidgetField::class, 'label' => 'Период', 'widgetClass' => DaterangeInputWidget::class,
@@ -236,7 +237,7 @@ class AdminAiUnitEntryController extends BackendModelStandartController
                         ? UnitCrmActions::dealCell($entry->account->deal) : ''],
                 'who' => ['label' => 'Проект и человек', 'format' => 'raw',
                     'value' => function (AiUnitEntry $entry, $key = null, $index = null, $column = null) use ($stack, $muted) {
-                        $site = $entry->site_id !== null ? ($this->siteNames()[(int)$entry->site_id] ?? 'Проект №' . $entry->site_id) : '';
+                        $site = $this->projectName($entry, $column);
                         $person = $this->personName($entry, $column);
                         return $site !== '' ? $stack(Html::encode($site), $muted($person)) : $stack(Html::encode($person));
                     }],
@@ -252,9 +253,15 @@ class AdminAiUnitEntryController extends BackendModelStandartController
         ];
     }
 
-    private function siteNames(): array
+    /** The project of the run's chat, '' for a chat without one; names of the whole page in one go. */
+    private function projectName(AiUnitEntry $entry, $column): string
     {
-        return $this->siteNames ??= UnitCrm::siteNames();
+        $id = (int)$entry->ai_project_id;
+        if ($id && !array_key_exists($id, $this->projectNames)) {
+            $entries = $column && $column->grid && $column->grid->dataProvider ? $column->grid->dataProvider->getModels() : [$entry];
+            $this->projectNames += Projects::labels(array_merge([$id], array_map(static fn(AiUnitEntry $one) => (int)$one->ai_project_id, $entries)));
+        }
+        return (string)($this->projectNames[$id] ?? '');
     }
 
     /** The person of the run, else who made the entry; names of the whole page in one query. */
