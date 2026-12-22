@@ -22,7 +22,7 @@ use yii\db\Query;
  * permission of its own.
  *
  *     'cmsAi' => ['units' => [
- *         'dealType' => 'SkeekS AI',            // the name of the service type (CmsDealType has no code)
+ *         'dealType' => 'SkeekS AI',            // the name a new service type gets; the type is found by DEAL_TYPE_CODE
  *         'tariffs' => [                         // the grant form's list; units — the package of the tariff
  *             ['code' => 'start', 'name' => 'Старт', 'price' => 350, 'days' => 7, 'units' => 1750000],
  *             ['code' => 'pro20', 'name' => 'Pro 20', 'price' => 2000, 'days' => 30, 'units' => 10000000],
@@ -33,6 +33,8 @@ use yii\db\Query;
  */
 final class UnitCrm
 {
+    /** The code of the service type (CmsDealType::$code): people may rename the type, the code stays. */
+    public const DEAL_TYPE_CODE = 'skeeks-ai';
     public const DEAL_TYPE = 'SkeekS AI';
     /** The resource type of the account in dealAccess.resourceProviders. */
     public const RESOURCE = 'skeeks_ai_units';
@@ -59,17 +61,41 @@ final class UnitCrm
         return is_array($units) ? $units : [];
     }
 
+    /** The project set up units: without it the section «SkeekS AI» and its menu item do not exist. */
+    public static function configured(): bool
+    {
+        return self::params() !== [];
+    }
+
     public static function dealTypeName(): string
     {
         $name = trim((string)(self::params()['dealType'] ?? ''));
         return $name !== '' ? $name : self::DEAL_TYPE;
     }
 
-    /** The service type «SkeekS AI» (found by its name: types have no code); $create — make it when missing. */
+    /** skeeks/cms keeps codes of service types (an older core has none: the type is then found by its name). */
+    public static function hasTypeCodes(): bool
+    {
+        return method_exists(CmsDealType::class, 'hasCodeColumn') && CmsDealType::hasCodeColumn();
+    }
+
+    /**
+     * The service type «SkeekS AI»: by its code, whatever its name is now. While no type has the code — by the name among
+     * the types without a code (an older core, or the code not set yet: the migration m261222_120000, `cms-ai-units/deal-type`).
+     * $create — give the code to the type found by the name, or make the type.
+     */
     public static function dealTypeId(bool $create = false): ?int
     {
-        $id = CmsDealType::find()->andWhere(['name' => self::dealTypeName()])->select('id')->scalar();
+        $codes = self::hasTypeCodes();
+        if ($codes && ($id = CmsDealType::find()->andWhere(['code' => self::DEAL_TYPE_CODE])->select('id')->scalar())) {
+            return (int)$id;
+        }
+        $id = CmsDealType::find()->andWhere(['name' => self::dealTypeName()] + ($codes ? ['code' => null] : []))
+            ->orderBy(['id' => SORT_ASC])->select('id')->scalar();
         if ($id) {
+            if ($create && $codes) {
+                CmsDealType::updateAll(['code' => self::DEAL_TYPE_CODE], ['id' => (int)$id, 'code' => null]);
+            }
             return (int)$id;
         }
         if (!$create) {
@@ -77,7 +103,7 @@ final class UnitCrm
         }
         // A regular service; the term is set by every grant (a 7-day tariff exists), the period only hints the bill.
         $type = new CmsDealType(['name' => self::dealTypeName(), 'is_periodic' => 1, 'period' => CmsDealType::PERIOD_MONTH,
-            'description' => 'Помощник SkeekS AI: юниты по тарифу на срок услуги.']);
+            'description' => 'Помощник SkeekS AI: юниты по тарифу на срок услуги.'] + ($codes ? ['code' => self::DEAL_TYPE_CODE] : []));
         if (!$type->save()) {
             throw new \RuntimeException('Тип услуги не создан: ' . implode('; ', $type->getFirstErrors()));
         }
@@ -149,6 +175,12 @@ final class UnitCrm
         return $result;
     }
 
+    /** The name of a tariff by its code (the code itself for a tariff no longer in params), null without one. */
+    public static function tariffName(?string $code): ?string
+    {
+        return $code === null || $code === '' ? null : (self::tariffs()[$code]['name'] ?? $code);
+    }
+
     public static function warnShare(): float
     {
         $share = self::params()['warnShare'] ?? self::WARN_SHARE;
@@ -181,7 +213,7 @@ final class UnitCrm
             ->andFilterWhere(['>=', 'created_at', $since])->sum('amount');
         $balance = (int)$account['balance'];
         $granted = (int)$account['granted'];
-        $tariff = $account['tariff'] !== null ? (self::tariffs()[$account['tariff']]['name'] ?? $account['tariff']) : null;
+        $tariff = self::tariffName($account['tariff']);
         return [
             'balance' => $balance, 'debt' => $balance < 0 ? -$balance : 0, 'granted' => $granted, 'spent' => max(0, $spent),
             'termStart' => $since, 'termEnd' => $end, 'expired' => $end !== null && $end <= $now, 'tariff' => $tariff,
@@ -202,6 +234,49 @@ final class UnitCrm
     public static function isExpiring(?int $end, int $now): bool
     {
         return $end !== null && $end > $now && $end - $now <= self::warnDays() * 86400;
+    }
+
+    /**
+     * The tone of an account in lists, as in the other service lists: danger — a debt or the term is over, warning — low or
+     * ending soon, '' — neither. In SQL — AiUnitAccountQuery::toneOrder.
+     */
+    public static function tone(int $balance, int $granted, ?int $end, int $now): string
+    {
+        if ($balance < 0 || ($end !== null && $end <= $now)) {
+            return 'danger';
+        }
+        return self::isLow($balance, $granted) || self::isExpiring($end, $now) ? 'warning' : '';
+    }
+
+    /**
+     * Facts of the accounts of one page of the list, a query each: account id => [spent in the term, sites, last run
+     * [id, created_at, created_by, site_id]].
+     *
+     * @param int[] $accountIds
+     */
+    public static function listFacts(array $accountIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $accountIds)));
+        $facts = array_fill_keys($ids, ['spent' => 0, 'sites' => [], 'run' => null]);
+        if (!$ids) {
+            return [];
+        }
+        $spent = (new Query())->from(['e' => UnitAccount::ENTRY])->innerJoin(['a' => UnitAccount::ACCOUNT], 'a.id = e.account_id')
+            ->select(['id' => 'e.account_id', 'spent' => 'SUM(-e.amount)'])->where(['e.account_id' => $ids, 'e.kind' => ['debit', 'refund']])
+            ->andWhere(['or', ['a.term_started_at' => null], 'e.created_at >= a.term_started_at'])->groupBy('e.account_id')->all();
+        foreach ($spent as $row) {
+            $facts[(int)$row['id']]['spent'] = max(0, (int)$row['spent']);
+        }
+        foreach ((new Query())->from(UnitAccount::PROJECT)->where(['account_id' => $ids])->orderBy(['site_id' => SORT_ASC])->all() as $row) {
+            $facts[(int)$row['account_id']]['sites'][] = (int)$row['site_id'];
+        }
+        $last = (new Query())->from(ChatApi::RUN)->select(['id' => 'MAX(id)'])->where(['account_id' => $ids])->groupBy('account_id');
+        $runs = (new Query())->from(['r' => ChatApi::RUN])->leftJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')
+            ->select(['r.id', 'r.account_id', 'r.created_at', 'r.created_by', 'c.site_id'])->where(['r.id' => $last])->all();
+        foreach ($runs as $run) {
+            $facts[(int)$run['account_id']]['run'] = $run;
+        }
+        return $facts;
     }
 
     /**

@@ -9,6 +9,7 @@ use skeeks\cms\ai\service\RunUnits;
 use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\ai\service\UnitCrm;
 use skeeks\cms\ai\service\UnitMaintenance;
+use skeeks\cms\models\CmsDealType;
 use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;
@@ -26,7 +27,8 @@ use yii\db\Query;
  *                                          after its last entry; exit code 1 when one does not add up.
  *   php yii cms-ai-units/maintain          the scheduled pass by hand (UnitMaintenance, job cms-ai.units): burns the
  *                                          terms that are over, gives the warnings that are due.
- *   php yii cms-ai-units/deal-type         creates the service type «SkeekS AI» (cmsAi.units.dealType) when missing.
+ *   php yii cms-ai-units/deal-type         the service type «SkeekS AI»: gives the code `skeeks-ai` to the type found by the
+ *                                          name cmsAi.units.dealType, or creates the type.
  *
  * A repeated recalc gives the same numbers: the calculation reads only the run, its events and the catalog.
  */
@@ -104,7 +106,9 @@ final class UnitsController extends Controller
     {
         $existed = UnitCrm::dealTypeId() !== null;
         $id = UnitCrm::dealTypeId(true);
-        $this->stdout(($existed ? 'Тип услуги уже есть' : 'Создан тип услуги') . ' «' . UnitCrm::dealTypeName() . "» №$id.\n");
+        $name = CmsDealType::find()->andWhere(['id' => $id])->select('name')->scalar();
+        $this->stdout(($existed ? 'Тип услуги уже есть' : 'Создан тип услуги') . " «{$name}» №$id"
+            . (UnitCrm::hasTypeCodes() ? ', код ' . UnitCrm::DEAL_TYPE_CODE : ', без кода: skeeks/cms ещё не хранит коды типов, тип ищется по названию') . ".\n");
         return ExitCode::OK;
     }
 }

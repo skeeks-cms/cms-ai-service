@@ -6,7 +6,11 @@ namespace skeeks\cms\ai\service;
 
 use skeeks\cms\backend\actions\BackendModelAction;
 use skeeks\cms\backend\actions\BackendModelUpdateAction;
+use skeeks\cms\ai\service\controllers\AdminAiUnitEntryController;
+use skeeks\cms\ai\service\models\AiUnitAccount;
 use skeeks\cms\backend\helpers\BackendUrlHelper;
+use skeeks\cms\backend\widgets\BackendEntityLink;
+use skeeks\cms\backend\widgets\BackendEntityMedia;
 use skeeks\cms\backend\widgets\BackendSurfaceWidget;
 use skeeks\cms\models\CmsDeal;
 use skeeks\cms\widgets\admin\CrmContactBlockWidget;
@@ -29,6 +33,10 @@ use yii\web\Response;
  * (UnitCrmBootstrap): it opens only a service the employee sees (ManagerScopedModel → 404) and only for who may act
  * on the service (UnitCrm::canManage — the accessCallback replaces the section's own check, so it repeats it). The
  * operations are UnitForm scenarios; the block is a card block (CrmCardBlocksWidget::EVENT_BLOCKS, POSITION_MAIN).
+ *
+ * The section «SkeekS AI» (AdminAiUnitAccountController) uses the same windows for its rows (rowActions): their record is
+ * the account, dealOf() gives its service. The journal of the tab and of the section is one standard list
+ * (AdminAiUnitEntryController).
  */
 final class UnitCrmActions
 {
@@ -53,7 +61,6 @@ final class UnitCrmActions
         UnitForm::UNBIND => ['Отвязать проект', 'Проект отвязан'],
     ];
     private const RECENT = 6;
-    private const PAGE = 50;
 
     /** The actions to merge into AdminCmsDealController::$actionsMap. */
     public static function actionsMap(): array
@@ -77,20 +84,38 @@ final class UnitCrmActions
             'accessCallback' => static fn($action) => self::allowed($action, true),
             'callback' => [self::class, 'journal'],
         ];
-        // The column of the services list: the balance and the term of a service with an account.
-        $map['index'] = ['grid' => [
-            // Merged before the section's own list: these keep their places, the column goes after the name.
-            'visibleColumns' => ['checkbox', 'actions', 'customName', 'aiUnits'],
-            'columns' => ['aiUnits' => ['format' => 'raw', 'label' => 'SkeekS AI', 'value' => [self::class, 'column']]],
-        ]];
+        // The column of the services list: the balance and the term of a service with an account. Only defined, not shown:
+        // most services have nothing to do with SkeekS AI, an employee adds the column in the settings of the list.
+        $map['index'] = ['grid' => ['columns' => ['aiUnits' => ['format' => 'raw', 'label' => 'SkeekS AI', 'value' => [self::class, 'column']]]]];
         return $map;
+    }
+
+    /** The same windows as actions of a row of the section «SkeekS AI»: «Начислить», «Докупить», «Корректировка». */
+    public static function rowActions(): array
+    {
+        $map = [];
+        foreach ([UnitForm::GRANT => ['Начислить', 'fas fa-plus', 20], UnitForm::TOPUP => ['Докупить', 'fas fa-cart-plus', 30],
+                     UnitForm::ADJUST => ['Корректировка', 'fas fa-edit', 40]] as $scenario => [$name, $icon, $priority]) {
+            $map[$scenario] = ['name' => $name, 'icon' => $icon, 'priority' => $priority, 'isVisible' => true] + self::window($scenario);
+        }
+        return $map;
+    }
+
+    /** The service an action works on: the record of the services section, or the service of the account of a row. */
+    public static function dealOf($action): ?CmsDeal
+    {
+        $model = $action->controller->model ?? null;
+        if ($model instanceof AiUnitAccount) {
+            $model = $model->deal;
+        }
+        return $model instanceof CmsDeal ? $model : null;
     }
 
     /** The account's actions are allowed: the service is the employee's, and the account exists ($account) or not. */
     public static function allowed($action, ?bool $account): bool
     {
-        $deal = $action->controller->model ?? null;
-        if (!$deal instanceof CmsDeal || !UnitCrm::ready() || !UnitCrm::canManage($deal)) {
+        $deal = self::dealOf($action);
+        if (!$deal || !UnitCrm::ready() || !UnitCrm::canManage($deal)) {
             return false;
         }
         $exists = UnitCrm::account((int)$deal->id) !== null;
@@ -112,7 +137,7 @@ final class UnitCrmActions
             'accessCallback' => static fn($action) => self::allowed($action, $scenario === UnitForm::CONNECT ? false : true),
             'fields' => static fn($action) => self::fields($action->formModels['units']),
             'on initFormModels' => static function (Event $event) use ($scenario) {
-                $form = new UnitForm(['scenario' => $scenario, 'deal' => $event->sender->model]);
+                $form = new UnitForm(['scenario' => $scenario, 'deal' => self::dealOf($event->sender)]);
                 $request = Yii::$app->request;
                 if ($scenario === UnitForm::REFUND) {
                     $form->run_id = (int)$request->get('run');
@@ -262,7 +287,7 @@ JS;
     public static function preview(BackendModelAction $action)
     {
         Yii::$app->response->format = Response::FORMAT_JSON;
-        $form = new UnitForm(['scenario' => UnitForm::GRANT, 'deal' => $action->controller->model]);
+        $form = new UnitForm(['scenario' => UnitForm::GRANT, 'deal' => self::dealOf($action)]);
         $form->load(Yii::$app->request->get());
         if (!in_array($form->remainder, UnitAccount::REMAINDER, true)) {
             $form->remainder = 'cap';
@@ -456,153 +481,88 @@ JS;
     }
 
     /**
-     * The tab «SkeekS AI» of the service: the whole journal with filters (kind, project, person, term) and the
-     * spending of the chosen term.
+     * The tab «SkeekS AI» of the service: the balance and the spending of a chosen term, and the journal of the service —
+     * the standard list of the journal (AdminAiUnitEntryController) with its filters.
      */
     public static function journal(BackendModelAction $action): string
     {
-        /** @var CmsDeal $deal */
-        $deal = $action->controller->model;
+        $deal = self::dealOf($action);
         $account = UnitCrm::account((int)$deal->id);
-        $request = Yii::$app->request;
         $terms = UnitCrm::terms((int)$account['id']);
-        $kind = (string)$request->get('kind', '');
-        $site = (string)$request->get('site', '');
-        $user = (string)$request->get('user', '');
-        $term = (string)$request->get('term', '');
-        $page = max(1, (int)$request->get('page', 1));
-
-        $query = (new Query())->from(UnitAccount::ENTRY)->where(['account_id' => (int)$account['id']]);
-        if (isset(UnitCrm::KIND_NAMES[$kind])) {
-            $query->andWhere(['kind' => $kind]);
-        }
-        if ($site !== '') {
-            $query->andWhere(['site_id' => $site === 'none' ? null : (int)$site]);
-        }
-        if ($user !== '') {
-            $query->andWhere(['or', ['user_id' => (int)$user], ['and', ['user_id' => null], ['created_by' => (int)$user]]]);
-        }
-        $chosen = $term !== '' && isset($terms[(int)$term]) ? $terms[(int)$term] : null;
-        if ($chosen) {
-            $query->andWhere(['>=', 'created_at', $chosen['from']])->andFilterWhere(['<', 'created_at', $chosen['to']]);
-        }
-        $total = (int)(clone $query)->count();
-        $entries = $query->orderBy(['id' => SORT_DESC])->offset(($page - 1) * self::PAGE)->limit(self::PAGE)->all();
-
-        $sites = UnitCrm::siteNames();
-        $peopleIds = (new Query())->from(UnitAccount::ENTRY)->where(['account_id' => (int)$account['id']])
-            ->select(['u' => 'COALESCE(user_id, created_by)'])->distinct()->column();
-        $names = UnitCrm::userNames(array_merge($peopleIds, array_column($entries, 'user_id'), array_column($entries, 'created_by')));
-        $termItems = ['' => 'Все сроки'];
-        foreach ($terms as $i => $row) {
-            $termItems[$i] = 'С ' . UnitAccount::format('d.m.Y', $row['from']) . ($row['to'] ? ' по ' . UnitAccount::format('d.m.Y', $row['to']) : ' (текущий)')
-                . ($row['tariff'] ? ', ' . (UnitCrm::tariffs()[$row['tariff']]['name'] ?? $row['tariff']) : '');
-        }
-        $siteItems = ['' => 'Все проекты', 'none' => 'Самостоятельные чаты'] + $sites;
-        $userItems = ['' => 'Все люди'] + array_intersect_key($names, array_flip(array_map('intval', array_filter($peopleIds))));
-
-        $filters = Html::beginForm('', 'get', ['class' => 'sx-ai-units-filters', 'style' => 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;', 'data-pjax' => '0'])
-            . self::hiddenParams()
-            . Html::dropDownList('kind', $kind, ['' => 'Все записи'] + UnitCrm::KIND_NAMES, ['class' => 'form-control', 'style' => 'width:auto;'])
-            . Html::dropDownList('site', $site, $siteItems, ['class' => 'form-control', 'style' => 'width:auto;'])
-            . Html::dropDownList('user', $user, $userItems, ['class' => 'form-control', 'style' => 'width:auto;'])
-            . Html::dropDownList('term', $term, $termItems, ['class' => 'form-control', 'style' => 'width:auto;'])
-            . Html::submitButton('Показать', ['class' => 'sx-button sx-button--secondary sx-button--sm'])
-            . Html::endForm();
-
-        $breakdown = '';
-        $state = UnitCrm::summary($account);
-        $from = $chosen ? $chosen['from'] : $state['termStart'];
-        $parts = UnitCrm::breakdown((int)$account['id'], $from, $chosen ? $chosen['to'] : null);
-        $sum = max(1, array_sum(array_column($parts['projects'], 'units')));
-        foreach (['projects' => 'По проектам', 'people' => 'По людям', 'models' => 'По подключениям и моделям'] as $key => $label) {
-            if ($parts[$key]) {
-                $breakdown .= Html::tag('p', Html::tag('strong', Html::encode($label) . ': ') . Html::encode(self::top($parts[$key], $sum, 10)));
-            }
-        }
-        $breakdown = Html::tag('p', Html::encode('Остаток ' . UnitCrm::units($state['balance']) . ' юнитов, срок ' . UnitCrm::termText($state['termEnd'])
-                . '. Расход ' . ($chosen ? 'выбранного' : 'текущего') . ' срока — ' . UnitCrm::units(array_sum(array_column($parts['projects'], 'units'))) . ' юнитов.'))
-            . ($breakdown ?: Html::tag('p', 'Расхода в этом сроке нет.', ['class' => 'text-muted']));
-
-        $head = '';
-        foreach (['Когда', 'Запись', 'Юнитов', 'Остаток', 'Проект и человек', 'Подключение и модель', 'Из чего посчитано', 'Комментарий', ''] as $title) {
-            $head .= Html::tag('th', Html::encode($title));
-        }
-        $body = '';
-        foreach ($entries as $entry) {
-            $amount = (int)$entry['amount'];
-            $who = array_filter([
-                $entry['site_id'] !== null ? ($sites[(int)$entry['site_id']] ?? 'проект №' . $entry['site_id']) : null,
-                $entry['user_id'] !== null ? ($names[(int)$entry['user_id']] ?? '№' . $entry['user_id'])
-                    : ($entry['created_by'] !== null ? ($names[(int)$entry['created_by']] ?? '№' . $entry['created_by']) : null),
-            ]);
-            $basis = '';
-            if ($entry['kind'] === 'debit') {
-                $basis = $entry['basis'] === 'time' ? 'оценка по времени (движок не сообщил расход)'
-                    : 'вход ' . number_format((int)$entry['tokens_input'], 0, ',', ' ') . ', кеш ' . number_format((int)$entry['tokens_cached'], 0, ',', ' ')
-                        . ', выход ' . number_format((int)$entry['tokens_output'], 0, ',', ' ')
-                        . ((int)$entry['images'] ? ', картинок ' . (int)$entry['images'] : '')
-                        . ($entry['rate_input'] !== null ? '; веса ' . (float)$entry['rate_input'] . ' / ' . (float)$entry['rate_cached'] . ' / ' . (float)$entry['rate_output']
-                            . ($entry['rate_factor'] !== null && (float)$entry['rate_factor'] !== 1.0 ? ' × ' . (float)$entry['rate_factor'] : '') : '');
-            } elseif ($entry['kind'] === 'grant') {
-                $basis = trim(($entry['tariff'] ? 'тариф ' . (UnitCrm::tariffs()[$entry['tariff']]['name'] ?? $entry['tariff']) . '; ' : '')
-                    . ($entry['term_end'] ? 'до ' . UnitAccount::format('d.m.Y', (int)$entry['term_end']) : '') . ($entry['bill_id'] ? '; счёт №' . $entry['bill_id'] : ''), '; ');
-            } elseif ($entry['bill_id']) {
-                $basis = 'счёт №' . $entry['bill_id'];
-            }
-            $refund = $entry['kind'] === 'debit' && $entry['run_id'] !== null
-                ? Html::a('Вернуть', '#', ['onclick' => self::open($deal, UnitForm::REFUND, ['run' => (int)$entry['run_id']]), 'data-pjax' => '0']) : '';
-            $body .= Html::tag('tr',
-                Html::tag('td', UnitAccount::format('d.m.Y H:i', (int)$entry['created_at']), ['style' => 'white-space:nowrap'])
-                . Html::tag('td', Html::encode((UnitCrm::KIND_NAMES[$entry['kind']] ?? $entry['kind']) . ($entry['run_id'] !== null ? ' · поручение №' . $entry['run_id'] : '')))
-                . Html::tag('td', Html::encode(($amount > 0 ? '+' : '') . number_format($amount, 0, ',', ' ')), ['style' => 'white-space:nowrap;text-align:right'])
-                . Html::tag('td', Html::encode(number_format((int)$entry['balance_after'], 0, ',', ' ')), ['style' => 'white-space:nowrap;text-align:right'])
-                . Html::tag('td', Html::encode(implode(' · ', $who)))
-                . Html::tag('td', Html::encode(trim((string)$entry['engine'] . ($entry['model'] ? ' · ' . $entry['model'] : ''))))
-                . Html::tag('td', Html::encode($basis))
-                . Html::tag('td', Html::encode((string)$entry['comment']))
-                . Html::tag('td', $refund));
-        }
-        if (!$entries) {
-            $body = Html::tag('tr', Html::tag('td', 'Записей нет', ['colspan' => 9, 'class' => 'text-muted']));
-        }
-        $pages = '';
-        $last = max(1, (int)ceil($total / self::PAGE));
-        if ($last > 1) {
-            $links = [];
-            for ($i = 1; $i <= $last; $i++) {
-                $links[] = $i === $page ? Html::tag('strong', (string)$i)
-                    : Html::a((string)$i, \yii\helpers\Url::current(['page' => $i]), ['data-pjax' => '0']);
-            }
-            $pages = Html::tag('p', 'Страницы: ' . implode(' ', $links));
-        }
-        $table = Html::tag('div', Html::tag('table', Html::tag('thead', Html::tag('tr', $head)) . Html::tag('tbody', $body),
-            ['class' => 'table table-sm table-hover']), ['style' => 'overflow-x:auto']);
-
-        $content = BackendSurfaceWidget::widget(['title' => 'Юниты SkeekS AI', 'titleTag' => 'h2', 'raised' => true, 'responsive' => true,
-                'content' => $breakdown])
-            . BackendSurfaceWidget::widget(['title' => 'Журнал (' . $total . ')', 'titleTag' => 'h2', 'raised' => true, 'responsive' => true,
-                'content' => $filters . $table . $pages]);
-        return $action->controller->renderContent(Html::tag('div', $content, ['class' => 'sx-surface-stack']));
+        $term = (string)Yii::$app->request->get('term', '');
+        $chosen = ctype_digit($term) ? ($terms[(int)$term] ?? null) : null;
+        return AdminAiUnitEntryController::renderTab($action, $deal, $chosen, $chosen ? ['term' => (int)$term] : [],
+            self::journalSummary($account, $terms, $chosen, $term));
     }
 
-    /** Backend parameters of the current page (pk, layout flags) kept by the filter form. */
+    /** The balance, and the spending of the chosen (or the running) term by projects, people, connections and models. */
+    private static function journalSummary(array $account, array $terms, ?array $chosen, string $term): string
+    {
+        $items = ['' => 'Все сроки'];
+        foreach ($terms as $i => $row) {
+            $items[$i] = 'С ' . UnitAccount::format('d.m.Y', $row['from']) . ($row['to'] ? ' по ' . UnitAccount::format('d.m.Y', $row['to']) : ' (текущий)')
+                . ($row['tariff'] ? ', ' . UnitCrm::tariffName($row['tariff']) : '');
+        }
+        $choice = count($terms) < 2 ? '' : Html::beginForm('', 'get', ['style' => 'margin-bottom:12px;', 'data-pjax' => '0'])
+            . self::hiddenParams()
+            . Html::dropDownList('term', $chosen ? $term : '', $items, ['class' => 'form-control', 'style' => 'width:auto;max-width:100%;',
+                'aria-label' => 'Срок услуги', 'onchange' => 'this.form.submit();'])
+            . Html::endForm();
+
+        $state = UnitCrm::summary($account);
+        $parts = UnitCrm::breakdown((int)$account['id'], $chosen ? $chosen['from'] : $state['termStart'], $chosen ? $chosen['to'] : null);
+        $spent = array_sum(array_column($parts['projects'], 'units'));
+        $lines = '';
+        foreach (['projects' => 'По проектам', 'people' => 'По людям', 'models' => 'По подключениям и моделям'] as $key => $label) {
+            if ($parts[$key]) {
+                $lines .= Html::tag('p', Html::tag('strong', Html::encode($label) . ': ') . Html::encode(self::top($parts[$key], max(1, $spent), 10)));
+            }
+        }
+        return Html::tag('div', BackendSurfaceWidget::widget(['title' => 'Юниты SkeekS AI', 'titleTag' => 'h2', 'raised' => true, 'responsive' => true,
+            'content' => $choice . Html::tag('p', Html::encode('Остаток ' . UnitCrm::units($state['balance']) . ' юнитов, срок ' . UnitCrm::termText($state['termEnd'])
+                    . '. Расход ' . ($chosen ? 'выбранного' : 'текущего') . ' срока — ' . UnitCrm::units($spent) . ' юнитов.'))
+                . ($lines ?: Html::tag('p', 'Расхода в этом сроке нет.', ['class' => 'text-muted']))]), ['style' => 'margin-bottom:16px;']);
+    }
+
+    /** Backend parameters of the current page (pk, layout flags) kept by the choice of the term; filters start anew. */
     private static function hiddenParams(): string
     {
         $html = '';
         foreach (Yii::$app->request->get() as $name => $value) {
-            if (in_array($name, ['kind', 'site', 'user', 'term', 'page'], true)) {
+            if ($name === 'term' || $name === 'findex' || $name === 'page') {
                 continue;
             }
-            if (is_array($value)) {
-                foreach (\yii\helpers\ArrayHelper::flatten([$name => $value]) as $flatName => $flatValue) {
-                    $html .= Html::hiddenInput($flatName, $flatValue);
+            foreach (is_array($value) ? $value : [null => $value] as $key => $one) {
+                if (is_scalar($one)) {
+                    $html .= Html::hiddenInput(is_array($value) ? $name . '[' . $key . ']' : (string)$name, (string)$one);
                 }
-                continue;
             }
-            $html .= Html::hiddenInput((string)$name, (string)$value);
         }
         return $html;
+    }
+
+    /** The service and its client in a list: the service opens its card, the client theirs; $media — with the picture of the client. */
+    public static function dealCell(CmsDeal $deal, bool $media = false): string
+    {
+        $client = $deal->company ?: $deal->user;
+        $text = Html::tag('div', BackendEntityLink::widget(['controllerId' => UnitCrm::DEAL_ROUTE, 'modelId' => (int)$deal->id, 'label' => (string)$deal->asShortText,
+                'options' => ['class' => 'sx-collection-cell__primary']])
+            . ($client ? BackendEntityLink::widget(['controllerId' => $deal->company ? '/cms/admin-cms-company' : '/cms/admin-user', 'modelId' => (int)$client->id,
+                'content' => '<i class="fas fa-' . ($deal->company ? 'users' : 'user') . '"></i> ' . Html::encode((string)$client->asText),
+                'options' => ['class' => 'sx-preview-card__related']]) : ''),
+            ['class' => 'sx-preview-card__content sx-collection-cell sx-collection-cell--stack']);
+        if (!$media) {
+            return $text;
+        }
+        return Html::tag('div', Html::tag('div', BackendEntityMedia::widget(['image' => $deal->company ? $deal->company->cmsImage : ($deal->user ? $deal->user->image : null),
+                'icon' => $deal->company ? 'building' : 'user', 'alt' => $client ? (string)$client->asText : '']), ['class' => 'sx-preview-card__media']) . $text, ['class' => 'sx-preview-card']);
+    }
+
+    /** The balance as a status of a list: «7,8 млн юнитов», «Долг 120 тыс.». */
+    public static function balanceStatus(int $balance, string $tone): string
+    {
+        $text = $balance < 0 ? 'Долг ' . UnitCrm::units(-$balance) : UnitCrm::units($balance) . ' юнитов';
+        return Html::tag('span', Html::encode($text), ['class' => trim('sx-status ' . ($tone !== '' ? 'sx-status--' . $tone : ''))]);
     }
 
     /** @var array|null deal id => account row of the page of the services list */
@@ -630,11 +590,8 @@ JS;
         $balance = (int)$account['balance'];
         $end = $deal->end_at ? (int)$deal->end_at : null;
         $now = time();
-        $expired = $end !== null && $end <= $now;
-        $tone = $balance < 0 || $expired ? 'danger' : (UnitCrm::isLow($balance, (int)$account['granted']) || UnitCrm::isExpiring($end, $now) ? 'warning' : '');
-        $text = $balance < 0 ? 'Долг ' . UnitCrm::units(-$balance) : UnitCrm::units($balance) . ' юнитов';
         return Html::tag('div',
-            Html::tag('span', Html::encode($text), ['class' => trim('sx-status ' . ($tone ? 'sx-status--' . $tone : ''))])
+            self::balanceStatus($balance, UnitCrm::tone($balance, (int)$account['granted'], $end, $now))
             . Html::tag('span', Html::encode(UnitCrm::termText($end, $now)), ['class' => 'sx-collection-cell__secondary']),
             ['class' => 'sx-collection-cell sx-collection-cell--stack']);
     }

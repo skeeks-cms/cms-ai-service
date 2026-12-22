@@ -54,6 +54,7 @@ final class UnitDealResourceProvider extends BaseObject implements DealResourceP
             'dealId' => (int)$account['cms_deal_id'],
             'url' => [UnitCrm::DEAL_ROUTE . '/' . UnitCrmActions::JOURNAL, 'pk' => (int)$account['cms_deal_id']],
             'clientUrl' => null,
-        ]);
+            // skeeks/cms offers no move for such a resource; an older core has no such property and is refused by move().
+        ] + (property_exists(DealResource::class, 'isMovable') ? ['isMovable' => false] : []));
     }
 }

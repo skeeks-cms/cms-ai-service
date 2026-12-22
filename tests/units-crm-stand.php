@@ -127,8 +127,9 @@ try {
     Yii::$app->controller = $controller;
     $actions = $controller->actions();
     $ok(isset($actions['ai-units-grant'], $actions['ai-units-connect'], $actions['ai-units-refund'], $actions['ai-units-bind'], $actions['ai-units'], $actions['ai-units-preview'])
-        && in_array('aiUnits', $actions['index']['grid']['visibleColumns'], true) && isset($actions['index']['grid']['columns']['contract']),
-        'the windows, the journal tab and the list column are actions of the services section; the section keeps its own columns');
+        && isset($actions['index']['grid']['columns']['aiUnits'], $actions['index']['grid']['columns']['contract'])
+        && !in_array('aiUnits', $actions['index']['grid']['visibleColumns'], true),
+        'the windows, the journal tab and the list column (off by default) are actions of the services section; the section keeps its own columns');
     $allow = static function (string $id) use ($controller): bool {
         return (bool)$controller->createAction($id)->isAllow;
     };

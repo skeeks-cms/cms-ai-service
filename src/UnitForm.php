@@ -46,6 +46,8 @@ final class UnitForm extends Model
 
     /** @var CmsDeal */
     public $deal;
+    /** The key of the form that creates the service together with its account (UnitServiceForm); connect only. */
+    public ?string $openKey = null;
     /** Set by the window action for a submit: validation then does the operation. */
     public bool $commit = false;
     /** The entry written (or found by the key) by the operation. */
@@ -205,7 +207,7 @@ final class UnitForm extends Model
             $scenario = $this->scenario;
             if ($scenario === self::CONNECT) {
                 $existed = $this->account() !== null;
-                $id = UnitAccount::open((int)$this->deal->id, $userId);
+                $id = UnitAccount::open((int)$this->deal->id, $userId, $this->openKey);
                 if (!$existed) {
                     $this->log('Подключён SkeekS AI: создан счёт юнитов №' . $id . ', пока без юнитов.');
                 }

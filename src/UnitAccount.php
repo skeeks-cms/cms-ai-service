@@ -43,11 +43,15 @@ final class UnitAccount
     /** What a renewal before the end of the term does with a positive remainder (owner decision 2: cap). */
     public const REMAINDER = ['cap', 'carry', 'burn'];
 
-    /** The account of a service; created empty when missing. */
-    public static function open(int $dealId, ?int $userId = null): int
+    /**
+     * The account of a service; created empty when missing. $key — the key of the form that creates the service with its
+     * account (UnitServiceForm): one key opens one account, another service with the same key is refused, so a form sent
+     * twice, even at the same moment, leaves one service (UnitAccount::byOpenKey finds it).
+     */
+    public static function open(int $dealId, ?int $userId = null, ?string $key = null): int
     {
         $db = Yii::$app->db;
-        return $db->transaction(static function () use ($db, $dealId, $userId) {
+        return $db->transaction(static function () use ($db, $dealId, $userId, $key) {
             if (!(new Query())->from(self::DEAL)->where(['id' => $dealId])->exists()) {
                 throw new InvalidArgumentException("No service $dealId.");
             }
@@ -55,10 +59,22 @@ final class UnitAccount
             if ($id) {
                 return (int)$id;
             }
-            $db->createCommand('INSERT IGNORE INTO ' . self::ACCOUNT . ' (cms_deal_id, balance, granted, created_at, updated_at) VALUES (:d, 0, 0, :t, :t)',
-                [':d' => $dealId, ':t' => time()])->execute();
-            return (int)(new Query())->from(self::ACCOUNT)->where(['cms_deal_id' => $dealId])->select('id')->scalar();
+            $db->createCommand('INSERT IGNORE INTO ' . self::ACCOUNT . ' (cms_deal_id, balance, granted, created_at, updated_at'
+                . ($key !== null ? ', open_key' : '') . ') VALUES (:d, 0, 0, :t, :t' . ($key !== null ? ', :k' : '') . ')',
+                [':d' => $dealId, ':t' => time()] + ($key !== null ? [':k' => $key] : []))->execute();
+            $id = (int)(new Query())->from(self::ACCOUNT)->where(['cms_deal_id' => $dealId])->select('id')->scalar();
+            if (!$id) {
+                // The insert was ignored: the key already opened the account of another service.
+                throw new UnitAccountOpenedException('The key has already opened an account.');
+            }
+            return $id;
         });
+    }
+
+    /** The account opened with the key of a form, null without one. */
+    public static function byOpenKey(string $key): ?array
+    {
+        return $key !== '' ? ((new Query())->from(self::ACCOUNT)->where(['open_key' => $key])->one() ?: null) : null;
     }
 
     public static function find(int $accountId): array
