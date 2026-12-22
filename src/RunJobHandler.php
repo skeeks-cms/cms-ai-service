@@ -22,6 +22,9 @@ use yii\db\Query;
  * silent for `staleSeconds` — asks it about the run and redelivers with a new lease (the old one is fenced
  * in RunBridge) or closes the run with a reason. A released run (graceful restart of the executor) is
  * redelivered with its checkpoint. The contract with the executor: skeeks-ai-runner README.
+ *
+ * Before every hand-over the targets of the run are put together: the CRM with the employee's token, the project's site with a
+ * key of its own (RunTargets). The executor gets a separate link key for the bridge.
  */
 final class RunJobHandler extends AbstractJobHandler
 {
@@ -36,7 +39,10 @@ final class RunJobHandler extends AbstractJobHandler
         'maxDeliveries' => 3,       // the first delivery and two redeliveries after a lost executor
         'connectSeconds' => 5,
         'requestSeconds' => 15,
+        'slowSeconds' => 25,        // the site made its key longer than this: the hand-over goes to the next pass of the job
     ];
+    /** The contract of POST /runs: 2 — a list of targets, each with its key, and a link key (skeeks-ai-runner after 1.1). */
+    public const CONTRACT = 2;
 
     public static function timing(): array
     {
@@ -72,7 +78,8 @@ final class RunJobHandler extends AbstractJobHandler
             return;
         }
         $token = RunCredentials::decrypt($run['credential']);
-        if ($token === null) {
+        // A run without a CRM token at all works without the CRM; one that cannot be read is lost.
+        if ($token === null && $run['credential'] !== null) {
             self::close($run, 'failed', 'Доступ поручения истёк, поручение не выполнено. Отправьте его ещё раз.');
             return;
         }
@@ -85,7 +92,11 @@ final class RunJobHandler extends AbstractJobHandler
         if ($run['lease'] === null) {
             // Not delivered yet, or released by an executor that stops gracefully.
             $first = (int)$run['deliveries'] === 0;
-            $result = $this->deliver($run, $token, $base, $t);
+            $targets = $this->targets($context, $reporter, $run, $chat, $token);
+            if ($targets === null) {
+                return;
+            }
+            $result = $this->deliver($run, $targets, $base, $t);
             if ($result === 'accepted') {
                 $this->observe($context, $reporter, $t, 'Поручение передано исполнителю');
             }
@@ -148,7 +159,12 @@ final class RunJobHandler extends AbstractJobHandler
             return;
         }
         Yii::$app->db->createCommand()->update(ChatApi::RUN, ['lease' => null], ['id' => $runId, 'lease' => $run['lease']])->execute();
-        $result = $this->deliver(ChatApi::findRun($runId), $token, $base, $t);
+        $run = ChatApi::findRun($runId);
+        $targets = $this->targets($context, $reporter, $run, $chat, $token);
+        if ($targets === null) {
+            return;
+        }
+        $result = $this->deliver($run, $targets, $base, $t);
         $this->observe($context, $reporter, $t, $result === 'accepted' ? 'Поручение передано исполнителю снова' : 'Исполнитель недоступен');
     }
 
@@ -161,19 +177,55 @@ final class RunJobHandler extends AbstractJobHandler
     }
 
     /**
+     * Where the run may work and with what keys, for the body of POST /runs; an empty list — only with its folder. Null — the
+     * run was closed with a reason. The key of a site may take a while: then the job goes on in its next pass.
+     */
+    private function targets(JobContext $context, JobReporterInterface $reporter, array $run, array $chat, ?string $token): ?array
+    {
+        $started = time();
+        $site = RunTargets::prepare($run, $chat, $run['deadline_at'] ? max(60, (int)$run['deadline_at'] - $started) : self::limit($run));
+        if ($site['state'] === 'failed') {
+            self::close($run, 'failed', $site['reason']);
+            return null;
+        }
+        if ($site['state'] === 'wait') {
+            $reporter->setStage('agent', 'Сайт проекта не ответил, спрошу ещё раз');
+            $context->requestRequeue(RunTargets::PAUSE);
+        }
+        // What the engine and the employee are told about a closed site (RunBridge: agentStart).
+        $state = json_decode((string)$run['state'], true) ?: [];
+        $notice = $site['state'] === 'closed' ? $site['reason'] : null;
+        if ($notice !== ($state['siteClosed'] ?? null)) {
+            $state = ($notice === null ? [] : ['siteClosed' => $notice]) + array_diff_key($state, ['siteClosed' => 1]);
+            Yii::$app->db->createCommand()->update(ChatApi::RUN, ['state' => json_encode((object)$state, JSON_THROW_ON_ERROR)], ['id' => $run['id'], 'lease' => null])->execute();
+            $notice !== null && ChatApi::event($run, 'step', 'Сайт проекта закрыт: ' . $notice);
+        }
+        if (time() - $started > self::timing()['slowSeconds']) {
+            $context->requestRequeue(1);
+        }
+        return array_merge($token === null ? [] : [['kind' => 'crm', 'url' => RunCredentials::resourceOrigin($token), 'key' => $token]],
+            $site['state'] === 'ready' ? [['kind' => 'site', 'url' => $site['row']['url'], 'key' => $site['key']]] : []);
+    }
+
+    private static function limit(array $run): int
+    {
+        return max(60, (int)($run['time_limit'] ?: ProjectRulesStore::RUN_MINUTES * 60));
+    }
+
+    /**
      * Posts the run with a new lease. 'accepted' — the executor took it (or answered nothing, but may have:
      * a lost answer is settled by the next observations); 'busy' — busy or restarting; other — refused.
      */
-    private function deliver(array $run, string $token, string $base, array $t): string
+    private function deliver(array $run, array $targets, string $base, array $t): string
     {
         $lease = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
         $now = time();
         $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->one();
-        $limit = max(60, (int)($run['time_limit'] ?: ProjectRulesStore::RUN_MINUTES * 60));
-        $deadline = $run['deadline_at'] ? (int)$run['deadline_at'] : $now + $limit;
+        $deadline = $run['deadline_at'] ? (int)$run['deadline_at'] : $now + self::limit($run);
+        [$link, $hash] = RunCredentials::link();
         // The lease is stored before the post: the executor's first call may come before our answer.
         $stored = Yii::$app->db->createCommand()->update(ChatApi::RUN, [
-            'lease' => $lease, 'deliveries' => (int)$run['deliveries'] + 1, 'delivered_at' => $run['delivered_at'] ?: $now,
+            'lease' => $lease, 'link_hash' => $hash, 'deliveries' => (int)$run['deliveries'] + 1, 'delivered_at' => $run['delivered_at'] ?: $now,
             'deadline_at' => $deadline, 'contact_at' => $now, 'updated_at' => $now,
         ], ['id' => $run['id'], 'status' => ChatApi::ACTIVE, 'lease' => null])->execute();
         if (!$stored) {
@@ -182,13 +234,13 @@ final class RunJobHandler extends AbstractJobHandler
         // The chat's project; the CRM content of the run is bounded by the chat's own site (bridge operation `get`).
         $project = (int)$chat['ai_project_id'];
         $body = [
-            'version' => 1, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
+            'version' => self::CONTRACT, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
             'project' => ['kind' => 'project', 'id' => $project],
             'workspace' => ['project' => $project, 'chat' => (int)$run['chat_id'], 'mode' => 'project'],
-            'target' => ['kind' => 'crm', 'url' => RunCredentials::resourceOrigin($token)],
+            'targets' => $targets,
             'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
         ];
-        [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $token);
+        [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $link);
         if ($status === 202 || $status === 200) {
             return 'accepted';
         }
@@ -208,6 +260,11 @@ final class RunJobHandler extends AbstractJobHandler
         }
         if ($status >= 400 && $status < 500) {
             $reason = is_array($answer) ? (string)($answer['error'] ?? '') : '';
+            if ($status === 400 && str_contains($reason, 'версия договора')) {
+                // An executor from before this contract (skeeks-ai-runner up to 1.1): it is updated first, the CRM after it.
+                self::close($run, 'failed', 'Исполнитель SkeekS AI ещё не обновлён и не принимает поручения от этой версии CRM. Сообщите администратору.');
+                throw new JobPermanentException('Исполнитель не понимает договор ' . self::CONTRACT . ': обновите skeeks-ai-runner. ' . mb_substr($reason, 0, 200));
+            }
             self::close($run, 'failed', 'Исполнитель отклонил поручение' . ($reason !== '' ? ': ' . mb_substr($reason, 0, 300) : '.'));
             throw new JobPermanentException("Исполнитель отклонил поручение ($status).");
         }
@@ -222,11 +279,11 @@ final class RunJobHandler extends AbstractJobHandler
     }
 
     /** @return array{0:int,1:mixed} HTTP status (0 — no answer) and the decoded body (or 'timeout'). */
-    private function request(string $method, string $url, array $t, ?array $body = null, ?string $token = null): array
+    private function request(string $method, string $url, array $t, ?array $body = null, ?string $link = null): array
     {
         $headers = ['X-Skeeks-AI-Bridge: ' . RunCredentials::key()];
-        if ($token !== null) {
-            $headers[] = 'Authorization: Bearer ' . $token;
+        if ($link !== null) {
+            $headers[] = 'Authorization: Bearer ' . $link;
         }
         $curl = curl_init($url);
         $options = [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => $t['connectSeconds'], CURLOPT_TIMEOUT => $t['requestSeconds'],

@@ -99,7 +99,7 @@ final class ChatApi
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
             'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $projectId),
-            'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id'])] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
+            'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => ProjectTargets::view((int)$project['id'])] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
             'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
             + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
     }
@@ -203,7 +203,7 @@ final class ChatApi
             'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'record' => $record,
             // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
-            'project' => $open ? Projects::info($project) + ['links' => $links] : null,
+            'project' => $open ? Projects::info($project) + ['links' => $links, 'target' => ProjectTargets::view((int)$project['id'])] : null,
             'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0), 'movingTo' => self::movingTo($chat),
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
@@ -421,6 +421,9 @@ final class ChatApi
             $pending = json_decode($chat['pending'] ?? 'null', true);
             if (!$pending || ($pending['id'] ?? null) !== $pendingId) {
                 throw new ConflictHttpException('Действие уже обработано.');
+            }
+            if (($refusal = RunTargets::refusal($pending, (int)$chat['ai_project_id'], (int)$chat['owner_id'])) !== null) {
+                throw new ConflictHttpException($refusal);
             }
             if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                 throw new ConflictHttpException('В этом чате уже выполняется поручение.');
@@ -888,6 +891,7 @@ final class ChatApi
         if ($token !== null) {
             RunCredentials::revoke($token);
         }
+        RunTargets::withdraw((int)$run['id']);
         Yii::$app->db->createCommand()->update(self::RUN, [
             'status' => $status, 'credential' => null, 'updated_at' => time(), 'finished_at' => time(),
         ], ['id' => $run['id']])->execute();
@@ -1052,6 +1056,8 @@ final class ChatApi
     /** The executor's internal fields stay on the server; the client needs the tool and arguments to show. */
     private static function publicPending(?array $pending): ?array
     {
-        return $pending ? ['id' => $pending['id'], 'tool' => $pending['tool'] ?? '', 'args' => $pending['args'] ?? []] : null;
+        return $pending ? ['id' => $pending['id'], 'tool' => $pending['tool'] ?? '', 'args' => $pending['args'] ?? [],
+            // Where it will be done: «Действие на сайте …» or «Действие в CRM».
+            'target' => array_intersect_key(($pending['target'] ?? []) + ['kind' => 'crm'], ['kind' => 1, 'name' => 1])] : null;
     }
 }

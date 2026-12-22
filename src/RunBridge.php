@@ -14,7 +14,7 @@ use yii\web\HttpException;
 
 /**
  * Operations of the executor for one run. The caller has authenticated the run's
- * REST token and holds the chat row lock; every call presents the run's lease, the one
+ * link key and holds the chat row lock; every call presents the run's lease, the one
  * of its latest delivery (RunJobHandler): an older delivery is refused (403) and stops.
  * Every accepted call renews the executor's contact (contact_at) that the observer reads.
  */
@@ -165,6 +165,43 @@ final class RunBridge
         return $result;
     }
 
+    /**
+     * The action waiting for the employee, as the executor sent it, with its place: `target` = 'site' becomes the record of the
+     * project's site this run works with, so the button can only ever do it there. No field — the CRM. Null for a site the
+     * run has lost meanwhile: there is nowhere to do it, the answer itself is still saved.
+     */
+    private static function pending(array $run, $pending): ?array
+    {
+        if (!is_array($pending)) {
+            return null;
+        }
+        if (($pending['target'] ?? 'crm') === 'crm') {
+            return ['target' => ['kind' => 'crm']] + $pending;
+        }
+        $site = $pending['target'] === 'site' ? RunTargets::issued((int)$run['id']) : null;
+        return $site ? ['target' => RunTargets::remember($site)] + $pending : null;
+    }
+
+    /**
+     * What a confirmed action has made, as a line of the answer: a record of the CRM in its administration, or a page or a file
+     * of the site — by its path only, on the site's own address.
+     */
+    private static function recordLink(array $run, $record): ?array
+    {
+        if (!is_array($record)) {
+            return null;
+        }
+        if (($record['target'] ?? 'crm') === 'crm') {
+            return ChatApi::recordLink((string)($record['tool'] ?? ''), (int)($record['id'] ?? 0));
+        }
+        $path = $record['path'] ?? null;
+        $site = $record['target'] === 'site' ? RunTargets::issued((int)$run['id']) : null;
+        if (!$site || !is_string($path) || strlen($path) > 1000 || !preg_match('~^/(?!/)[^\s\\\\<>"()\[\]]*$~D', $path)) {
+            return null;
+        }
+        return ['url' => rtrim($site['public_url'] ?: $site['url'], '/') . $path, 'label' => ($record['file'] ?? false) ? 'Открыть файл на сайте' : 'Открыть страницу сайта'];
+    }
+
     /** The agent's proposal to transfer files (project_transfer_propose): paths of the project and a short note. */
     private static function proposal($proposal): ?array
     {
@@ -277,6 +314,9 @@ final class RunBridge
                     'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id']),
                     // What the project is and the record the chat is about, for the engine: data written by employees, never orders
                     // (skeeks-ai-runner).
+                    // The project's site: its name when the run works with it, or why it is closed.
+                    'site' => ($site = RunTargets::issued((int)$run['id'])) ? ['name' => $site['name'], 'url' => $site['public_url'] ?: $site['url']]
+                        : (isset($state['siteClosed']) ? ['closed' => $state['siteClosed']] : null),
                 ] + self::chatContext($chat);
             case 'agentHeartbeat':
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
@@ -319,6 +359,11 @@ final class RunBridge
                 if (!empty($state['claimed'])) {
                     return ['claimed' => false];
                 }
+                // The last look before the write: the site may have been taken away or closed since the hand-over.
+                $refusal = RunTargets::refusal(json_decode($run['confirmation'] ?? 'null', true), (int)$chat['ai_project_id'], (int)$run['created_by']);
+                if ($refusal !== null) {
+                    return ['claimed' => false, 'refused' => $refusal];
+                }
                 $state['claimed'] = true;
                 break;
             case 'agentWriteResult':
@@ -332,15 +377,16 @@ final class RunBridge
                     throw new BadRequestHttpException();
                 }
                 $lost = count($files);
-                $pending = isset($data['pending']) && is_array($data['pending']) ? $data['pending'] : null;
+                $pending = self::pending($run, $data['pending'] ?? null);
                 $status = !empty($data['canceled']) ? 'canceled' : (!empty($data['failed']) || !empty($data['expired']) ? 'failed' : 'succeeded');
                 $text = mb_substr((string)($data['text'] ?? ''), 0, 6000) ?: 'Готово.';
+                if ($pending === null && !empty($data['pending'])) {
+                    $text .= "\n\nДействие на сайте не предложено: за время работы сайт сняли с проекта.";
+                }
                 if ($lost) {
                     $text .= "\n\nСнимки экрана не сохранены: на исполнителе не настроено хранилище файлов.";
                 }
-                $record = $data['record'] ?? null;
-                if (is_array($record) && ($link = ChatApi::recordLink((string)($record['tool'] ?? ''), (int)($record['id'] ?? 0)))
-                    && !str_contains($text, $link['url'])) {
+                if (($link = self::recordLink($run, $data['record'] ?? null)) && !str_contains($text, $link['url'])) {
                     $text .= "\n\n[" . $link['label'] . '](' . $link['url'] . ')';
                 }
                 $attachments = self::answerFiles($chat, $data['attachments'] ?? null);

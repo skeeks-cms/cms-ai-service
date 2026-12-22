@@ -61,6 +61,10 @@ final class StorageSync
         if ($summary['expired']) {
             $say('info', 'Снимки экрана с истёкшим сроком хранения: ' . $summary['expired'], ['count' => $summary['expired']]);
         }
+        // Site keys of runs that are over and whose job was lost (RunTargets).
+        if ($summary['siteKeys'] = RunTargets::sweep()) {
+            $say('warning', 'Ключи сайтов не были отозваны вовремя — отзыв поставлен снова', ['runs' => $summary['siteKeys']]);
+        }
         // Entries the executor removed by their term (it never asks the CRM for that).
         $purgedBefore = (int)(new Query())->from(Workspace::TRASH)->where(['state' => 'purged'])->count();
         if (Workspace::syncTrash()) {

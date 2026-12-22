@@ -60,9 +60,9 @@ file_put_contents("$dir/log.jsonl", json_encode(['method' => $_SERVER['REQUEST_M
 header('Content-Type: application/json');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $uri === '/runs') {
     $mode = $state['mode'] ?? 'accept';
-    $codes = ['accept' => 202, 'busy' => 429, 'draining' => 503, 'reject' => 400, 'disk' => 507];
+    $codes = ['accept' => 202, 'busy' => 429, 'draining' => 503, 'reject' => 422, 'old' => 400, 'disk' => 507];
     http_response_code($codes[$mode] ?? 500);
-    echo json_encode($mode === 'accept' ? ['accepted' => true] : ['error' => 'Неподдерживаемая версия договора: 9']);
+    echo json_encode($mode === 'accept' ? ['accepted' => true] : ['error' => $mode === 'reject' ? 'Цель поручения не разрешена' : 'Неподдерживаемая версия договора: 2']);
     return true;
 }
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && preg_match('~^/runs/(\d+)$~', $uri, $m)) {
@@ -152,10 +152,10 @@ try {
     // The chat was opened without a project: its hidden one, not the site.
     $project = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $r['chat_id']])->select('ai_project_id')->scalar();
     $check($outcome === 'deferred' && $job($r)->status === 'queued' && $took < 5, 'delivery took ' . round($took, 2) . ' s, the job requeued itself (no held connection)');
-    $check(($b['version'] ?? 0) === 1 && $b['run'] === (int)$r['id'] && $b['chat'] === (int)$r['chat_id'] && strlen((string)$b['lease']) >= 32
+    $check(($b['version'] ?? 0) === 2 && !isset($b['target']) && $b['run'] === (int)$r['id'] && $b['chat'] === (int)$r['chat_id'] && strlen((string)$b['lease']) >= 32
         && $project > 0 && $project !== $site && $b['project'] === ['kind' => 'project', 'id' => $project] && $b['workspace'] === ['project' => $project, 'chat' => (int)$r['chat_id'], 'mode' => 'project']
-        && $b['target'] === ['kind' => 'crm', 'url' => 'http://localhost:8080'] && abs($b['timeLimitSeconds'] - 3600) <= 2 && $post['key'] && $post['bearer'],
-        'POST /runs: version, run, chat, lease, project, workspace, target, time limit, key and employee token');
+        && array_column($b['targets'], 'kind') === ['crm'] && $b['targets'][0]['url'] === 'http://localhost:8080' && $b['targets'][0]['key'] === RunCredentials::decrypt($r['credential']) && abs($b['timeLimitSeconds'] - 3600) <= 2 && $post['key'] && $post['bearer'],
+        'POST /runs: contract 2, run, chat, lease, project, workspace, the CRM as the only target with the employee token, time limit, the keys of the bridge and of the link');
     $check($r['lease'] === $b['lease'] && (int)$r['deliveries'] === 1 && abs((int)$r['deadline_at'] - time() - 3600) <= 2, 'lease, delivery count and deadline stored');
     $lease1 = $r['lease'];
 
@@ -281,7 +281,16 @@ try {
     $r = $run($sent['id']);
     $execute($r);
     $r = $run($r['id']);
-    $check($r['status'] === 'failed' && str_contains($last($r), 'отклонил поручение: Неподдерживаемая версия'), 'executor refusal shown with its reason');
+    $check($r['status'] === 'failed' && str_contains($last($r), 'отклонил поручение: Цель поручения не разрешена'), 'executor refusal shown with its reason');
+
+    $check(str_contains($last($r), 'ещё не обновлён') === false, 'and it is not the text about an old executor');
+    $fake(['mode' => 'old']);
+    $sent = $send('Прежний исполнитель', (int)$r['chat_id']);
+    $r = $run($sent['id']);
+    $execute($r);
+    $r = $run($r['id']);
+    $check($r['status'] === 'failed' && str_contains($last($r), 'Исполнитель SkeekS AI ещё не обновлён') && $job($r)->status === 'failed',
+        'an executor from before contract 2: «' . $last($r) . '»');
 
     // --- the executor's disk is full (507): the run is closed at once with a clear text, not retried ---
     $fake(['mode' => 'disk']);

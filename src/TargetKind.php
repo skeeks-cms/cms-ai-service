@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use yii\base\BaseObject;
+
+/**
+ * A kind of targets: records of another package that are sites SkeekS AI may manage (platform-plan crm/ai-quick-sites.md,
+ * section 3; step З7-1). Kinds are listed in params `cmsAiTargets.kinds` — code => class or a config array
+ * (ProjectTargets::kinds()), `false` takes one away. The code is stored, so it never changes. This package has none of its own
+ * and knows nothing of hosting.
+ *
+ * A link (LinkKind) gives no access, a target does: whoever is in the project and has the right to the record works with the
+ * site through a short key of that site. Every method names the employee: the worker asks too, and it has no signed-in user.
+ */
+abstract class TargetKind extends BaseObject
+{
+    public const READY = 'ready';
+    public const CLOSED = 'closed';
+
+    /** Set by the registry. */
+    public string $code = '';
+    /** «Быстрый сайт». */
+    public string $title = '';
+    /** The longest life of a key, seconds. */
+    public int $maxSeconds = 14400;
+
+    /**
+     * The record for the employee now, by the CRM's own data: called for every opened chat and before every write, so no
+     * requests to other machines. Null — there is no such record or he has no right to it (the two are not told apart).
+     *
+     *   name     what people call the site
+     *   url      its address for people, https://…
+     *   address  the origin its REST API answers on: the technical address on the platform's domain, never the client's own
+     *   card     the record's card in the CRM, or null
+     *   state    READY, or CLOSED: being made, switched off, broken, being deleted
+     *   status   the state in a word: «Работает», «Создаётся», «Отключён»
+     *   reason   why it is closed, a sentence for the employee; null when ready
+     *
+     * @return array{name:string,url:string,address:string,card:?string,state:string,status:string,reason:?string}|null
+     */
+    abstract public function describe(int $id, int $user): ?array;
+
+    /**
+     * A new key of the site for $seconds (at most $maxSeconds): content of this one site only. $ref — our name of the key; the
+     * kind keeps it with the key, for revoke(). Must answer within a minute. TargetClosed — the site refused and issued
+     * nothing; any other exception — not known whether a key was made (it is withdrawn by $ref, then asked for anew).
+     *
+     * @return array{key:string,expires_at:int}
+     */
+    abstract public function issue(int $id, int $seconds, string $ref): array;
+
+    /**
+     * Withdraws every key issued under $ref. Repeated and unknown ones, a site that is gone — all are a success; an exception
+     * means «not known» and the call is repeated. Must answer within a minute.
+     */
+    abstract public function revoke(int $id, string $ref): void;
+}

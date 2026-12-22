@@ -328,7 +328,7 @@ final class Projects
     {
         $project = self::require($id);
         return self::info($project) + ['members' => self::members($id), 'runMinutes' => ProjectRulesStore::runMinutes($id),
-            'account' => self::accountInfo($project), 'links' => ProjectLinks::rows($id), 'linkKinds' => ProjectLinks::choice(), 'isAdmin' => self::isAdmin()];
+            'account' => self::accountInfo($project), 'target' => ProjectTargets::view($id), 'links' => ProjectLinks::rows($id), 'linkKinds' => ProjectLinks::choice(), 'isAdmin' => self::isAdmin()];
     }
 
     /**
@@ -351,6 +351,9 @@ final class Projects
      * window's key of this creation: a repeat returns the project made the first time. `links` — records it is about,
      * `['cms_deal:15', 'cms_company:3']`, each open to the employee (else 404 and no project); written together with the
      * project, so there is never one without them. A repeat adds none.
+     *
+     * `target` — the site the project manages, `quick_site:5` (ProjectTargets), open to the employee. A site has one working
+     * project, so it is a key of its own: when there is one already, that project is the answer, whichever key was given.
      *
      * Another package (a project made from a CRM record) passes $sourceKey, `<kind>:<number>` of its own record: one
      * record has one project whoever creates it. A project that exists but is closed to the employee answers 409 with its
@@ -377,7 +380,9 @@ final class Projects
         $db = Yii::$app->db;
         $prior = static fn() => $key === null ? null : (new Query())->from(self::TABLE)->where(['source_key' => $key])->select('id')->scalar();
         $links = empty($data['links']) || $prior() ? [] : ProjectLinks::resolve($data['links']);
-        $id = $db->transaction(static function () use ($db, $fields, $key, $user, $members, $links, $prior): int {
+        $target = empty($data['target']) || $prior() ? null : ProjectTargets::resolve($data['target']);
+        // Null comes back when another project took the site at the same moment: nothing of this one is written.
+        $write = static fn(): ?int => $db->transaction(static function ($db) use ($fields, $key, $user, $members, $links, $target, $prior): ?int {
             if ($found = $prior()) {
                 return (int)$found;
             }
@@ -388,13 +393,22 @@ final class Projects
             if (!$made) {
                 return $id;
             }
+            if ($target && !ProjectTargets::claim($id, ...$target)) {
+                $db->getTransaction()->rollBack();
+                return null;
+            }
             foreach ($members as $member) {
                 self::join($id, $member, $user);
             }
             ProjectLinks::write($id, $links);
             return $id;
         });
-        $project = self::row($id);
+        $id = $target ? ProjectTargets::exclusive($target[0], $target[1], static fn(): ?int => ProjectTargets::holder(...$target) ?? $write()) : $write();
+        $project = self::row($id ?? (int)ProjectTargets::holder(...$target));
+        if (!$project) {
+            throw new ConflictHttpException('Проект для этого сайта сейчас создаётся. Повторите через минуту.');
+        }
+        $id = (int)$project['id'];
         if ((int)$project['site_id'] !== self::site() || self::role($project) === null) {
             throw new ConflictHttpException('Проект уже есть, его ведёт ' . (self::names([(int)$project['owner_id']])[(int)$project['owner_id']] ?? 'другой сотрудник') . '.');
         }

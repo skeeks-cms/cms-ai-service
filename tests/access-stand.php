@@ -5,7 +5,8 @@
  * Every entry point of the panel (ai-panel/*), the executor bridge (ai-chat-store) and the
  * preview (ai-preview) is called as a guest, a client with the only role "user", an employee
  * without the SkeekS AI right, and an employee with the right on another employee's chat,
- * attachment and run. Positive controls prove that the refusals are the rights, not broken
+ * attachment and run. The keys of a run are told apart: the link key opens its bridge and nothing of REST and MCP, the CRM
+ * token opens REST and not the bridge. Positive controls prove that the refusals are the rights, not broken
  * requests. Fixtures (two chats, a message, an attachment, a finished run, a temporary right
  * of one employee, run tokens, companies with a card block) are removed at the end. No engine, no executor, no external
  * network: nothing is queued (each sending call is refused before the queue).
@@ -169,12 +170,26 @@ try {
     $runA = (int)$db->lastInsertID;
     $chatB = $chat($grantee, 'codex', Projects::personal($site, $grantee));
 
-    // Run tokens of the executor bridge for each user (the bridge checks the token, then the right).
-    $tokens = [];
-    foreach (['owner' => $owner, 'employee' => $employee, 'client' => $client, 'grantee' => $grantee] as $name => $id) {
+    // A run of each user with its link key and its CRM token. It is going only while the bridge is called: a working run would
+    // close the chat for the other checks.
+    $tokens = $links = $runs = [];
+    foreach (['owner' => [$owner, $chatA], 'employee' => [$employee, $chatA], 'client' => [$client, $chatA], 'grantee' => [$grantee, $chatB]] as $name => [$id, $chatOf]) {
         $tokens[$name] = $created['tokens'][] = RunCredentials::issue($id);
+        [$links[$name], $hash] = RunCredentials::link();
+        $db->createCommand()->insert('{{%cms_ai_run}}', ['chat_id' => $chatOf, 'message_id' => $messageA, 'request_key' => hash('sha256', $name . $now), 'engine' => 'codex', 'status' => 'succeeded', 'state' => '{}',
+            'created_by' => $id, 'created_at' => $now, 'updated_at' => $now, 'finished_at' => $now, 'credential' => RunCredentials::encrypt($tokens[$name]), 'link_hash' => $hash, 'lease' => 'lease-' . $name])->execute();
+        $runs[$name] = (int)$db->lastInsertID;
     }
-    $bridge = static function (?string $token, array $data): int {
+    $bridge = static function (string $who, array $data, ?string $key = null, string $status = 'running') use ($db, $links, $runs): int {
+        $db->createCommand()->update('{{%cms_ai_run}}', ['status' => $status], ['id' => $runs[$who]])->execute();
+        try {
+            return http('POST', '/ai-chat-store/index', null, ['Content-Type: application/json', 'X-Skeeks-AI-Bridge: ' . AiAccess::bridgeKey(), 'Authorization: Bearer ' . ($key ?? $links[$who])],
+                json_encode($data + ['run' => $runs[$who], 'lease' => 'lease-' . $who]))[0];
+        } finally {
+            $db->createCommand()->update('{{%cms_ai_run}}', ['status' => 'succeeded'], ['id' => $runs[$who]])->execute();
+        }
+    };
+    $bearer = static function (?string $token, array $data): int {
         $headers = ['Content-Type: application/json', 'X-Skeeks-AI-Bridge: ' . AiAccess::bridgeKey()];
         if ($token !== null) {
             $headers[] = 'Authorization: Bearer ' . $token;
@@ -189,7 +204,7 @@ try {
         '/ai-panel/sidebar', '/ai-panel/files?op=list', '/ai-panel/files?op=list&chat={A}', '/ai-panel/files?op=read&path=a.txt',
         '/ai-panel/files?op=read&path=a.txt&chat={A}', '/ai-panel/files?op=archive', '/ai-panel/files?op=diff&chat={A}',
         '/ai-panel/sidebar?q=x', '/ai-panel/api?op=history&new=1', '/ai-panel/projects?op=list', '/ai-panel/projects?op=get&id={P}', '/ai-panel/projects?op=chats&id={P}',
-        '/ai-panel/projects?op=candidates&id={P}', '/ai-panel/projects?op=payers',
+        '/ai-panel/projects?op=candidates&id={P}', '/ai-panel/projects?op=payers', '/ai-panel/projects?op=target&id={P}',
         '/ai-panel/projects?op=records&kind=cms_company', '/ai-panel/projects?op=record&record=cms_company:1', '/ai-panel/projects?op=card&record=cms_company:1',
     ];
     $posts = [
@@ -218,6 +233,7 @@ try {
         '/ai-panel/projects?op=removeMember' => ['id' => '{P}', 'user' => 1],
         '/ai-panel/projects?op=link' => ['id' => '{P}', 'record' => 'cms_company:1'],
         '/ai-panel/projects?op=unlink' => ['id' => '{P}', 'link' => 1],
+        '/ai-panel/projects?op=target' => ['id' => '{P}', 'record' => 'quick_site:1'],
         '/ai-panel/projects?op=createFor' => ['record' => 'cms_company:1', 'name' => 'x', 'after' => 0],
     ];
     $fill = static function ($value) use ($chatA, $fileA, $runA, $project) {
@@ -247,11 +263,40 @@ try {
 
     // 2. The executor bridge: the owner's token reads the owner's chat (control); a token of a user
     //    without the right is refused, a token of another employee with the right finds nothing.
-    expect('bridge owner own chat (control)', $bridge($tokens['owner'], ['op' => 'get', 'id' => $chatA]), 200);
-    expect('bridge without the key', http('POST', '/ai-chat-store/index', null, ['Authorization: Bearer ' . $tokens['owner']], json_encode(['op' => 'get', 'id' => $chatA]))[0], 403);
-    expect('bridge employee without the right', $bridge($tokens['employee'], ['op' => 'get', 'id' => $chatA]), 403);
-    expect('bridge client', $bridge($tokens['client'], ['op' => 'get', 'id' => $chatA]), 403);
-    expect('bridge employee without the right, file', $bridge($tokens['employee'], ['op' => 'file', 'id' => $chatA, 'fileId' => $fileA]), 403);
+    expect('bridge owner own chat (control)', $bridge('owner', ['op' => 'get', 'id' => $chatA]), 200);
+    expect('bridge without the key', http('POST', '/ai-chat-store/index', null, ['Authorization: Bearer ' . $links['owner']], json_encode(['op' => 'get', 'id' => $chatA, 'run' => $runs['owner'], 'lease' => 'lease-owner']))[0], 403);
+    expect('bridge employee without the right', $bridge('employee', ['op' => 'get', 'id' => $chatA]), 403);
+    expect('bridge client', $bridge('client', ['op' => 'get', 'id' => $chatA]), 403);
+    expect('bridge employee without the right, file', $bridge('employee', ['op' => 'file', 'id' => $chatA, 'fileId' => $fileA]), 403);
+
+    // The link key: this run, this chat, the latest lease, while the run is going, operations of a run only.
+    expect('link key: the attachment of its chat (control)', $bridge('owner', ['op' => 'file', 'id' => $chatA, 'fileId' => $fileA]), 200);
+    expect('link key: another lease', $bridge('owner', ['op' => 'get', 'id' => $chatA, 'lease' => 'lease-old']), 403);
+    expect('link key: no lease', $bridge('owner', ['op' => 'get', 'id' => $chatA, 'lease' => null]), 403);
+    expect('link key: another run of the chat', $bridge('owner', ['op' => 'get', 'id' => $chatA, 'run' => $runA]), 403);
+    expect('link key: another chat', $bridge('owner', ['op' => 'get', 'id' => $chatB]), 403);
+    expect('link key: a finished run', $bridge('owner', ['op' => 'get', 'id' => $chatA], null, 'succeeded'), 403);
+    foreach (['settings', 'saveSettings', 'draftStep', 'nothing'] as $op) {
+        expect("link key: $op is no operation of a run", $bridge('owner', ['op' => $op, 'id' => $chatA, 'project' => $project]), 403);
+    }
+    expect('link key: of another employee\'s run', $bridge('owner', ['op' => 'get', 'id' => $chatA], $links['grantee']), 403);
+    expect('no JSON in the bridge', http('POST', '/ai-chat-store/index', null, ['X-Skeeks-AI-Bridge: ' . AiAccess::bridgeKey(), 'Authorization: Bearer ' . $links['owner']], 'x')[0], 400);
+    // The two keys of one run open different doors.
+    $db->createCommand()->update('{{%cms_ai_run}}', ['status' => 'running'], ['id' => $runs['owner']])->execute();
+    $rest = static fn(string $key, string $path, ?string $body = null): int => http($body === null ? 'GET' : 'POST', $path, null, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'X-Skeeks-AI-Bridge: ' . AiAccess::bridgeKey()], $body)[0];
+    $mcp = json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/list']);
+    expect('CRM token: REST of the CRM (control)', $rest($tokens['owner'], '/cms/rest-api/tools/index'), 200);
+    expect('link key: REST of the CRM', [$rest($links['owner'], '/cms/rest-api/tools/index'), $rest($links['owner'], '/cms/rest-api/tools/cms_task_list', '{}'), $rest($links['owner'], '/cms/rest-api')], [[401, 401, 401]]);
+    expect('link key: MCP of the CRM', $rest($links['owner'], '/cms/mcp', $mcp), 401);
+    expect('a key of a site: REST and MCP of the CRM', [$rest('qs' . bin2hex(random_bytes(24)), '/cms/rest-api/tools/index'), $rest('qs' . bin2hex(random_bytes(24)), '/cms/mcp', $mcp)], [[401, 401]]);
+    foreach (['get', 'file', 'agentStart', 'agentEvent', 'agentFinish', 'previewTree'] as $op) {
+        expect("CRM token: the bridge, $op", $bridge('owner', ['op' => $op, 'id' => $chatA, 'fileId' => $fileA, 'treeId' => 1], $tokens['owner']), 403);
+    }
+    // A run handed over by the service before link keys goes on with its only key after the update; no other run does.
+    $db->createCommand()->update('{{%cms_ai_run}}', ['link_hash' => null], ['id' => $runs['owner']])->execute();
+    expect('CRM token: a run handed over before link keys', $bridge('owner', ['op' => 'get', 'id' => $chatA], $tokens['owner']), 200);
+    expect('CRM token: the same key for another run', $bridge('owner', ['op' => 'get', 'id' => $chatA, 'run' => $runs['employee']], $tokens['owner']), 403);
+    $db->createCommand()->update('{{%cms_ai_run}}', ['link_hash' => hash('sha256', $links['owner'])], ['id' => $runs['owner']])->execute();
 
     // 3. An employee with the right (temporary assignment) on the owner's chat, attachment and run.
     $auth->assign($auth->getPermission(AiAccess::PERMISSION), $grantee);
@@ -283,8 +328,8 @@ try {
     expect('grantee new chat without the engine right', $post('message', ['message' => 'x', 'clientKey' => 'access-check-0000000003', 'engine' => 'codex']), 403);
     expect('grantee own chat without the engine right', $post('message', ['chatId' => $chatB, 'message' => 'x', 'clientKey' => 'access-check-0000000004']), 403);
     expect('grantee settings save without a project', $post('settings', ['instructions' => '', 'skills' => '', 'revision' => 0]), 404);
-    expect('bridge grantee other chat', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatA]), 404);
-    expect('bridge grantee own chat (control)', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatB]), 200);
+    expect('bridge grantee other chat', $bridge('grantee', ['op' => 'get', 'id' => $chatA]), 403);
+    expect('bridge grantee own chat (control)', $bridge('grantee', ['op' => 'get', 'id' => $chatB]), 200);
     // 4. Files of the project and of chats (step З1в-5): another employee's draft, its changes, transfer and attachments
     //    are not found.
     $files = static fn(string $op, array $data) => http('POST', '/ai-panel/files?op=' . $op, $jar,
@@ -328,9 +373,9 @@ try {
     // 6. The operations of the window on projects (step П2): by the number of a project he is not in, of a hidden one, of none.
     $change = static fn(string $op, array $data): int => http('POST', '/ai-panel/projects?op=' . $op, $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode($data))[0];
     $name = 'Проверка прав ' . $now;
-    $manage = ['update' => ['name' => 'Угнан'], 'archive' => [], 'unarchive' => [], 'delete' => ['confirm' => $name], 'restore' => [], 'addMember' => ['user' => $grantee], 'removeMember' => ['user' => $owner], 'link' => ['record' => 'cms_company:1'], 'unlink' => ['link' => 1]];
+    $manage = ['update' => ['name' => 'Угнан'], 'archive' => [], 'unarchive' => [], 'delete' => ['confirm' => $name], 'restore' => [], 'addMember' => ['user' => $grantee], 'removeMember' => ['user' => $owner], 'link' => ['record' => 'cms_company:1'], 'unlink' => ['link' => 1], 'target' => ['record' => null]];
     foreach (['another project' => $project, 'the hidden project of the owner\'s chats' => $hidden, 'the hidden project of the site' => $site, 'no such project' => 999999999, 'zero' => 0] as $what => $number) {
-        foreach (['projects?op=get&id=', 'projects?op=chats&id=', 'projects?op=candidates&id='] as $path) {
+        foreach (['projects?op=get&id=', 'projects?op=target&id=', 'projects?op=chats&id=', 'projects?op=candidates&id='] as $path) {
             expect("grantee $path, $what", http('GET', '/ai-panel/' . $path . $number, $jar)[0], 404);
         }
         foreach ($manage as $op => $data) {
@@ -371,17 +416,17 @@ try {
     $page = json_decode($body, true);
     expect('member: the page of the project', [$status, $page['project']['role'] ?? null, $page['project']['canEdit'] ?? null, $page['project']['canManage'] ?? null, array_column($page['chats'] ?? [], 'id')],
         [[200, 'member', true, false, [$chatB]]]);
-    foreach (array_diff_key($manage, ['removeMember' => 1, 'link' => 1, 'unlink' => 1]) + ['removeMember' => ['user' => $owner]] as $op => $data) {
+    foreach (array_diff_key($manage, ['removeMember' => 1, 'link' => 1, 'unlink' => 1, 'target' => 1]) + ['removeMember' => ['user' => $owner]] as $op => $data) {
         expect("member: projects $op", $change($op, ['id' => $project] + $data), 403);
     }
     expect('member: candidates', http('GET', '/ai-panel/projects?op=candidates&id=' . $project, $jar)[0], 403);
     expect('member: the search finds the project', array_column(json_decode(http('GET', '/ai-panel/sidebar?q=' . rawurlencode($name), $jar)[1], true)['projects'] ?? [], 'id'), [[$project]]);
-    expect('member: the bridge gives his chat', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatB]), 200);
+    expect('member: the bridge gives his chat', $bridge('grantee', ['op' => 'get', 'id' => $chatB]), 200);
     $db->createCommand()->delete('{{%cms_ai_project_member}}', ['ai_project_id' => $project])->execute();
     foreach (['get', 'file', 'previewTree', 'bindEngine', 'agentStart'] as $op) {
-        expect("removed from the project: the bridge, $op", $bridge($tokens['grantee'], ['op' => $op, 'id' => $chatB, 'fileId' => $fileA, 'treeId' => 1]), 403);
+        expect("removed from the project: the bridge, $op", $bridge('grantee', ['op' => $op, 'id' => $chatB, 'fileId' => $fileA, 'treeId' => 1]), 403);
     }
-    expect('removed from the project: the bridge, settings of it', $bridge($tokens['grantee'], ['op' => 'settings', 'project' => $project]), 404);
+    expect('removed from the project: the bridge, settings of it', $bearer($tokens['grantee'], ['op' => 'settings', 'project' => $project]), 404);
     expect('removed from the project: his draft', http('GET', "/ai-panel/files?op=list&chat=$chatB", $jar)[0], 403);
     expect('removed from the project: his chat stays as history', http('GET', '/ai-panel/api?op=history&chat=' . $chatB, $jar)[0], 200);
 
@@ -493,9 +538,9 @@ try {
     expect('owner: deleting the project\'s files needs the project\'s name typed (control, nothing deleted)', $ownerPost('removeProject', ['project' => $project, 'confirm' => 'не то название']), 400);
 
     expect('owner chat untouched', (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => $chatA])->select('title')->scalar(), 'Проверка прав SkeekS AI ' . $now);
-    expect('no run was created', (int)(new yii\db\Query())->from('{{%cms_ai_run}}')->where(['chat_id' => $created['chats']])->count(), 1);
+    expect('no run was created', (int)(new yii\db\Query())->from('{{%cms_ai_run}}')->where(['chat_id' => $created['chats']])->count(), 5);
 
-    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, engine rights, files of the project and of another employee's draft, a project of SkeekS AI by its number: a stranger, a member, a removed member; links to records of the CRM, the card of a company, six presses of «Создать проект» at once.\n";
+    echo $failures ? '' : "OK: $checks checks — guest, client, employee without the right, another employee's chat, attachment and run, the bridge, the link key and the CRM token of a run, engine rights, files of the project and of another employee's draft, a project of SkeekS AI by its number: a stranger, a member, a removed member; links to records of the CRM, the card of a company, six presses of «Создать проект» at once.\n";
     if ($failures) {
         fwrite(STDERR, implode("\n", $failures) . "\nFAILED: " . count($failures) . " of $checks\n");
         $exit = 1;

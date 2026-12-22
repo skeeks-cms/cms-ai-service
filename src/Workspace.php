@@ -41,8 +41,8 @@ final class Workspace
     /** An attachment of a message: 25 MB a file, 4 files a message (technical project, 3.4). */
     public const MAX_ATTACHMENT = 26214400;
     public const MAX_FILES = 4;
-    /** Attachments of one answer: up to 4 screenshots and 4 files of the draft. */
-    public const MAX_ANSWER_FILES = 8;
+    /** Attachments of one answer: up to 4 screenshots, 4 files of the draft and the file proposed for the site. */
+    public const MAX_ANSWER_FILES = 9;
     /** Pointer paths are kept up to this length (a longer path is listed by the executor, not kept here). */
     private const PATH_LENGTH = 700;
     private const INLINE = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp', 'gif' => 'image/gif'];

@@ -35,18 +35,31 @@ final class ProjectLinks
     /** Kinds of this installation: params `cmsAiLinks.kinds`, code => class or config. @return array<string,LinkKind> */
     public static function kinds(): array
     {
+        return self::registry('cmsAiLinks', LinkKind::class);
+    }
+
+    /**
+     * A registry of kinds in params `<name>.kinds`: code => class or config, a false one is left out. Links and targets
+     * (ProjectTargets) are listed the same way.
+     *
+     * @template T of \yii\base\BaseObject
+     * @param class-string<T> $base
+     * @return array<string,T>
+     */
+    public static function registry(string $name, string $base): array
+    {
         $result = [];
-        foreach ((array)(Yii::$app->params['cmsAiLinks']['kinds'] ?? []) as $code => $config) {
+        foreach ((array)(Yii::$app->params[$name]['kinds'] ?? []) as $code => $config) {
             if (!$config) {
                 continue;
             }
             $code = (string)$code;
             if (!preg_match('/^[a-z][a-z0-9_]{1,31}$/D', $code)) {
-                throw new \InvalidArgumentException('Bad code of a kind of links: ' . $code);
+                throw new \InvalidArgumentException('Bad code of a kind in ' . $name . ': ' . $code);
             }
             $kind = Yii::createObject((is_array($config) ? $config : ['class' => $config]) + ['code' => $code]);
-            if (!$kind instanceof LinkKind) {
-                throw new \InvalidArgumentException('A kind of links must extend ' . LinkKind::class . ': ' . $code);
+            if (!$kind instanceof $base) {
+                throw new \InvalidArgumentException('A kind in ' . $name . ' must extend ' . $base . ': ' . $code);
             }
             $result[$code] = $kind;
         }

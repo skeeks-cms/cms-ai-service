@@ -13,7 +13,9 @@ use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\CrmLinkKind;
 use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\StorageJobHandler;
+use skeeks\cms\ai\service\RunTargets;
 use skeeks\cms\ai\service\StorageSync;
+use skeeks\cms\ai\service\TargetKeysJobHandler;
 use skeeks\cms\ai\service\TaskToolProvider;
 use skeeks\cms\ai\service\UnitCrm;
 use skeeks\cms\ai\service\UnitDealResourceProvider;
@@ -24,7 +26,8 @@ $config = [
     // Yii Config gives the params group to config files only: carry cmsAi into Yii::$app->params.
     // cmsAiLinks.kinds — records a project can be linked to (ProjectLinks): the CRM's own here, another package adds its kind
     // in params of its config; `false` in the project's params takes one away.
-    'params' => ['cmsAi' => $params['cmsAi'] ?? [], 'cmsAiLinks' => ['kinds' => ($params['cmsAiLinks']['kinds'] ?? []) + CrmLinkKind::config()]],
+    // cmsAiTargets.kinds — sites a project can manage (ProjectTargets): none here, the package of the sites adds its kind.
+    'params' => ['cmsAi' => $params['cmsAi'] ?? [], 'cmsAiTargets' => ['kinds' => $params['cmsAiTargets']['kinds'] ?? []], 'cmsAiLinks' => ['kinds' => ($params['cmsAiLinks']['kinds'] ?? []) + CrmLinkKind::config()]],
     'components' => [
         // Rights of SkeekS AI: rbac/init creates them and gives them to administrators.
         'authManager' => [
@@ -78,6 +81,12 @@ if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
         'timeout' => 120, 'leaseSeconds' => 150,
     ];
     $config['components']['jobQueueFactory']['queues']['ai-agent'] = [];
+    // Keys of project sites are withdrawn after the run, repeatedly until the site answers (RunTargets::revoke).
+    $config['components']['jobRegistry']['types'][RunTargets::JOB_TYPE] = [
+        'type' => RunTargets::JOB_TYPE, 'handler' => TargetKeysJobHandler::class, 'queue' => 'ai-agent',
+        'title' => 'Отзыв ключей сайта SkeekS AI', 'maxAttempts' => 5, 'idempotent' => true,
+        'timeout' => 120, 'leaseSeconds' => 150,
+    ];
 
     // The daily reconciliation of storage (StorageSync): the pointer against the executor's folders, the store's
     // cleanup by the list of live keys, expired screenshots, usage. Installation-wide, one at a time, on maintenance.

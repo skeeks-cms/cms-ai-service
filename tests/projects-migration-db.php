@@ -106,10 +106,10 @@ try {
         $db->createCommand("CREATE TABLE `$table` LIKE `$standName`.`$table`")->execute();
     }
     $migrate('up');
-    // The record of a chat (m261223_100000) is above it and has its own part at the end.
-    $migrate('down', [2]);
+    // Above it: the record of a chat (m261223_100000), with its own part at the end, and the targets (m261224_100000, migrations-db.php).
+    $migrate('down', [3]);
     if ($db->getTableSchema('cms_ai_chat', true)->getColumn('ai_project_id') !== null) {
-        throw new RuntimeException('The migration of projects must be the last but one of the package.');
+        throw new RuntimeException('The migration of projects must be the third from the end of the package.');
     }
 
     // ---------- the former data ----------

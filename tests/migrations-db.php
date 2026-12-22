@@ -147,9 +147,9 @@ $utf8Database = static function () use ($stand, $test, $testName, $migrate, $cle
         }
 
         // The state the old migrations left: the tables they created without options are utf8 except the columns
-        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions). Down 8: the record of a chat (m261223_100000), the projects (m261222_200000), the section of units (m261222_120000, m261222_130000), the pictures of runs (m261221_220000),
+        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions). Down 9: the targets (m261224_100000), the record of a chat (m261223_100000), the projects (m261222_200000), the section of units (m261222_120000, m261222_130000), the pictures of runs (m261221_220000),
         // the units of runs (m261221_200000) and the units (m261221_180000, its tables did not exist then), then the conversion.
-        if ($migrate('down', [8]) !== 0) {
+        if ($migrate('down', [9]) !== 0) {
             $fail("utf8 database: down of the conversion failed:\n" . $GLOBALS['migrateOutput']);
         }
         $old = ['cms_ai_task_request', 'cms_ai_chat', 'cms_ai_chat_message', 'cms_ai_project', 'cms_ai_attachment',
@@ -265,12 +265,46 @@ try {
     if ($migrate('up') !== 0 || (int)(new yii\db\Query())->from($history)->count('*', $test) !== $rows) {
         $fail('Repeated up was not empty.');
     }
+    // Targets (m261224_100000): the down waits for the keys of sites and drops confirmations of actions on a site, which the
+    // code before it would do in the CRM; the others stay.
+    $key = ['run_id' => 1, 'kind' => 'quick_site', 'record_id' => 1, 'ref' => 'r1', 'state' => 'issued', 'expires_at' => time() + 600, 'created_at' => time(), 'updated_at' => time()];
+    $test->createCommand()->insert('{{%cms_ai_run_target}}', $key)->execute();
+    $test->createCommand()->insert('{{%cms_ai_project}}', ['site_id' => 1, 'kind' => 'project', 'name' => 'x', 'created_at' => 1, 'instructions' => '', 'skills' => '', 'revision' => 0])->execute();
+    $testProject = (int)$test->lastInsertID;
+    $testChats = [];
+    foreach (['{"target":{"kind":"site","record":"quick_site:1"},"id":"a"}', '{"target":{"kind":"crm"},"id":"b"}', '{"id":"c","tool":"cms_task_create"}'] as $pending) {
+        $test->createCommand()->insert('{{%cms_ai_chat}}', ['owner_id' => 1, 'site_id' => 1, 'ai_project_id' => $testProject, 'engine' => 'codex', 'title' => 'x', 'updated_at' => 1, 'pending' => $pending])->execute();
+        $testChats[] = (int)$test->lastInsertID;
+    }
+    $checks++;
+    if ($migrate('down', [1]) === 0 || !str_contains((string)$GLOBALS['migrateOutput'], 'ещё не отозваны ключи сайтов (1)') || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('link_hash') === null) {
+        $fail("The down of targets did not wait for a key:\n" . $GLOBALS['migrateOutput']);
+    }
+    $test->createCommand()->update('{{%cms_ai_run_target}}', ['state' => 'revoked'])->execute();
+    $checks++;
+    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_project_target}}', true) !== null || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('link_hash') !== null
+        || array_map('boolval', (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => $testChats])->orderBy('id')->select('pending')->column($test)) !== [false, true, true]) {
+        $fail("The down of targets:\n" . $GLOBALS['migrateOutput']);
+    }
+    $test->createCommand()->delete('{{%cms_ai_chat}}', ['id' => $testChats])->execute();
+    $test->createCommand()->delete('{{%cms_ai_project}}', ['id' => $testProject])->execute();
+    $checks++;
+    if ($migrate('up') !== 0) {
+        $fail("The up of targets again:\n" . $GLOBALS['migrateOutput']);
+    }
+    foreach (['cms_ai_run', 'cms_ai_run_target', 'cms_ai_project_target'] as $table) {
+        $checks++;
+        if ($schemaOf($test, $table) !== $schemaOf($stand, $table)) {
+            $fail("Targets again: schema of $table differs from the stand.\nclean: " . $schemaOf($test, $table));
+        }
+    }
+
     // Units (m261221_180000): the down refuses while an account holds rows (the pictures of runs, m261221_220000, and the
-    // units of runs, m261221_200000, the section of units, the projects and the record of a chat, m261222_*, m261223_*, go down first: down 7); a run stopped after its first statements (the units column added, the tables not yet) is finished
+    // units of runs, m261221_200000, the section of units, the projects, the record of a chat and the targets, m261222_*, m261223_*, m261224_*, go down first: down 8); a run stopped after its first statements (the units column added, the tables not yet) is finished
     // by the next up to the stand's schema, the units of runs with it.
     $test->createCommand()->insert('{{%cms_ai_account}}', ['cms_deal_id' => 1, 'balance' => 5, 'created_at' => time(), 'updated_at' => time()])->execute();
     $checks++;
-    if ($migrate('down', [7]) === 0 || $test->getTableSchema('{{%cms_ai_account}}', true) === null
+    if ($migrate('down', [8]) === 0 || $test->getTableSchema('{{%cms_ai_account}}', true) === null
         || !str_contains((string)$GLOBALS['migrateOutput'], 'Откат невозможен')
         || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('account_id') !== null
         || $test->getTableSchema('{{%cms_ai_chat}}', true)->getColumn('account_id') !== null
@@ -295,8 +329,8 @@ try {
     }
 
     // The removal of the old files in the database (step З1в-7) refuses while anything is not moved to the executor
-    // (down 8: the projects, the section of units, the pictures of runs, the units of runs, the units and the utf8mb4 conversion after it, then the removal itself).
-    if ($migrate('down', [9]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
+    // (down 10 with it: the targets, the record of a chat, the projects, the section of units, the pictures of runs, the units of runs, the units and the utf8mb4 conversion after it, then the removal itself).
+    if ($migrate('down', [10]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
         || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') === null) {
         $fail("down of the legacy drop did not bring the structure back:\n" . $GLOBALS['migrateOutput']);
     }

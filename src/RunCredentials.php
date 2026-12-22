@@ -10,10 +10,12 @@ use Yii;
 use yii\helpers\Json;
 
 /**
- * Short-lived REST credentials of one run, issued on this installation for the
- * authenticated employee. They replace the interactive OAuth sign-in of the
- * pilot service: the executor receives a token bound to the REST resource and
- * the employee, the target API still checks the employee's current rights.
+ * Keys of one run on this installation (platform-plan crm/ai-quick-sites.md, section 2).
+ *
+ * - The key of the target `crm`: a short-lived REST token of the authenticated employee, instead of the interactive OAuth
+ *   sign-in of the pilot service. It is bound to the REST resource and the employee, the API still checks his current rights.
+ * - The link key: opens the bridge (ai-chat-store) for this run and nothing else. It is no OAuth token, so REST and MCP of
+ *   the CRM do not know it. Made anew for every hand-over; only its sha256 is kept, in the run.
  */
 final class RunCredentials
 {
@@ -43,6 +45,27 @@ final class RunCredentials
             throw new \RuntimeException('Не удалось выдать доступ для поручения.');
         }
         return $plain;
+    }
+
+    /** A new link key of the run; the hash to keep with the lease of this hand-over. @return array{0:string,1:string} */
+    public static function link(): array
+    {
+        $plain = Yii::$app->security->generateRandomString(64);
+        return [$plain, hash('sha256', $plain)];
+    }
+
+    /** The run whose link key it is, in any state; null — not a link key. */
+    public static function linkedRun(string $plain): ?array
+    {
+        return $plain === '' ? null : ((new \yii\db\Query())->from(ChatApi::RUN)->where(['link_hash' => hash('sha256', $plain)])->one() ?: null);
+    }
+
+    /** The live CRM token of a run, for operations of the bridge that read the CRM; null — the run has none. */
+    public static function accessToken(array $run): ?CmsOauthAccessToken
+    {
+        $plain = self::decrypt($run['credential'] ?? null);
+        $token = $plain === null ? null : CmsOauthAccessToken::findActiveByToken($plain);
+        return $token && (int)$token->cms_user_id === (int)$run['created_by'] ? $token : null;
     }
 
     /** Origin of the REST resource the token was issued for: the target of the run (the executor calls it). */
