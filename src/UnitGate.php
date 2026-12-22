@@ -17,8 +17,8 @@ use yii\web\TooManyRequestsHttpException;
  *
  * - a run spends from the account chosen for the chat's project (cms_ai_project.account_id), else from the chat's own, else
  *   from the installation's — the one bound to the site (cms_ai_account_project). The chat gets the account when it is created
- *   or when its next run is accepted, and takes it anew after a move or a change of the project's payer; a run copies it
- *   (ChatApi::createRun). A run accepted with accounting
+ *   or when its next run is accepted (the payer of a project is not remembered there), and anew after a move; a run copies
+ *   the account it was accepted with (ChatApi::createRun). A run accepted with accounting
  *   on is debited when it closes even if accounting was switched off meanwhile; a run accepted with it off never is;
  * - before a new order (ChatApi::send, after the repeat check and UsageLimits) the order is accepted only if the
  *   service is active, its term is not over, the model has a rate, and the balance minus the estimate of every run of
@@ -73,16 +73,31 @@ final class UnitGate
         return $id ? (int)$id : null;
     }
 
+    /** The account chosen for a project of SkeekS AI itself, null — the installation pays. */
+    public static function payer(int $project): ?int
+    {
+        $id = $project ? (new Query())->from(Projects::TABLE)->where(['id' => $project])->select('account_id')->scalar() : null;
+        return $id ? (int)$id : null;
+    }
+
+    /**
+     * What a chat remembers as its account: the installation's one it began with. The payer of its project is never written
+     * there — it is asked anew for every run, so a change of the payer touches no chat.
+     */
+    public static function remembered(?int $account, int $project): ?int
+    {
+        return $account !== null && self::payer($project) === null ? $account : null;
+    }
+
     /**
      * The account a new run of the chat spends from: the payer of its project, else the chat's own, else the
      * installation's. $project — the project of a chat not written yet; a chat brings its own.
      */
     public static function accountFor(int $siteId, ?array $chat, ?int $project = null): ?int
     {
-        $project = (int)($chat['ai_project_id'] ?? $project ?? 0);
-        $own = $project ? (new Query())->from(Projects::TABLE)->where(['id' => $project])->select('account_id')->scalar() : null;
-        if ($own) {
-            return (int)$own;
+        $own = self::payer((int)($chat['ai_project_id'] ?? $project ?? 0));
+        if ($own !== null) {
+            return $own;
         }
         if ($chat !== null && !empty($chat['account_id'])) {
             return (int)$chat['account_id'];

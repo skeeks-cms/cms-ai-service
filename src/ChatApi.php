@@ -258,9 +258,10 @@ final class ChatApi
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // Locks: the chat (above), then the account. A chat created before accounting gets its project's account now.
                 $account = UnitGate::accept($scope['site_id'], $chat, (string)$chat['engine'], $model, true, $projectId);
-                if ($account !== null && (int)($chat['account_id'] ?? 0) !== $account) {
-                    $db->createCommand()->update(self::CHAT, ['account_id' => $account], ['id' => $chatId])->execute();
-                    $chat['account_id'] = $account;
+                $own = UnitGate::remembered($account, $projectId);
+                if ($own !== null && (int)($chat['account_id'] ?? 0) !== $own) {
+                    $db->createCommand()->update(self::CHAT, ['account_id' => $own], ['id' => $chatId])->execute();
+                    $chat['account_id'] = $own;
                 }
             } else {
                 // A repeated first message (the client lost the answer and has no chat ID yet)
@@ -284,7 +285,7 @@ final class ChatApi
                 $company = (int)($data['company'] ?? 0) ?: null;
                 $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $projectId] + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(), 'company_id' => $company,
-                ] + ($account !== null ? ['account_id' => $account] : []))->execute();
+                ] + (($own = UnitGate::remembered($account, $projectId)) !== null ? ['account_id' => $own] : []))->execute();
                 $chatId = (int)$db->lastInsertID;
                 $chat = self::find($chatId);
             }
@@ -874,8 +875,8 @@ final class ChatApi
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
         ])->execute();
         $runId = (int)$db->lastInsertID;
-        if ($account !== null && empty($chat['account_id'])) {
-            $db->createCommand()->update(self::CHAT, ['account_id' => $account], ['id' => $chat['id']])->execute();
+        if (empty($chat['account_id']) && ($own = UnitGate::remembered($account, (int)$chat['ai_project_id'])) !== null) {
+            $db->createCommand()->update(self::CHAT, ['account_id' => $own], ['id' => $chat['id']])->execute();
         }
         self::event(self::findRun($runId), 'queued', $confirmation ? 'Выполняю подтверждённое действие.' : 'Поручение принято.');
         return $runId;

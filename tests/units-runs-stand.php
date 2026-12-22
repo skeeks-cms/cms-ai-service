@@ -393,6 +393,8 @@ try {
     // Pictures of the executor's shared generator (agentFinish.usage.images, cms_ai_run.images): units by tokens plus
     // pictures × perImage (100 000 by default), the number in the journal; without the field (an older executor) — 0.
     $setBalance($account, 2000000);
+    // The recalculation tells an unsaved answer by its message within the run's seconds: the unsaved ones above end first.
+    sleep(1);
     $pictures = static fn(array $answer) => $work((int)$send('Картинки', $chat)['id'], $answer) === ['done' => true]
         ? (new Query())->from(ChatApi::RUN)->where(['chat_id' => $chat])->orderBy(['id' => SORT_DESC])->one() : null;
     $r = $pictures(['text' => 'Две картинки', 'usage' => ['images' => 2] + $usage(10000, 0, 1000)]);

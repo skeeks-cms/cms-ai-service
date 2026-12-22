@@ -326,18 +326,16 @@ final class Projects
             }
             $changes['owner_id'] = self::eligible((int)$data['owner']);
         }
-        $account = false;
         if (array_key_exists('account', $data)) {
             $account = $data['account'] === null || $data['account'] === '' ? null : (int)$data['account'];
-            if ($account === ($project['account_id'] === null ? null : (int)$project['account_id'])) {
-                $account = false;
-            } elseif (($account !== null && !self::paysFor($account)) || ($project['account_id'] !== null && !self::isAdmin() && !self::paysFor((int)$project['account_id']))) {
+            $was = $project['account_id'] === null ? null : (int)$project['account_id'];
+            if ($account !== $was && (($account !== null && !self::paysFor($account)) || ($was !== null && !self::isAdmin() && !self::paysFor($was)))) {
                 throw new ForbiddenHttpException('Выбрать можно только услугу SkeekS AI, которой вы управляете.');
-            } else {
-                $changes['account_id'] = $account;
             }
+            // Every next run asks the project for its payer (UnitGate::accountFor); the runs going now keep theirs.
+            $changes['account_id'] = $account;
         }
-        Yii::$app->db->transaction(static function () use ($id, $project, $changes, $data, $account) {
+        Yii::$app->db->transaction(static function () use ($id, $project, $changes, $data) {
             $db = Yii::$app->db;
             if ($changes) {
                 $db->createCommand()->update(self::TABLE, $changes, ['id' => $id])->execute();
@@ -348,10 +346,6 @@ final class Projects
                 if ($project['owner_id'] !== null) {
                     self::join($id, (int)$project['owner_id'], self::user(), false);
                 }
-            }
-            if ($account !== false) {
-                // Chats take the account of the project with their next run; the runs going now keep theirs.
-                $db->createCommand()->update(ChatApi::CHAT, ['account_id' => null], ['ai_project_id' => $id])->execute();
             }
             if (array_key_exists('runMinutes', $data)) {
                 ProjectRulesStore::saveRunMinutes($id, $data['runMinutes']);
@@ -430,7 +424,7 @@ final class Projects
     }
 
     /** The last trash entry made by deleting the project itself. */
-    private static function trashEntry(int $id): ?array
+    public static function trashEntry(int $id): ?array
     {
         return (new Query())->from(Workspace::TRASH)->where(['ai_project_id' => $id, 'reason' => self::TRASH_REASON])->orderBy(['id' => SORT_DESC])->one() ?: null;
     }

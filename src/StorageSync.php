@@ -91,6 +91,7 @@ final class StorageSync
                 self::siteBack($id, $say, $summary);
             }
             if ($project['state'] === Projects::DELETED) {
+                self::finishDeletion($id, $say, $summary);
                 continue;
             }
 
@@ -204,6 +205,22 @@ final class StorageSync
                 'until' => date('Y-m-d', $result['trash']['until']), 'chats' => $result['trash']['chats']]);
         }
         return true;
+    }
+
+    /** A project deleted by an employee whose files did not get to the trash (the process was cut off in between). */
+    private static function finishDeletion(int $id, callable $say, array &$summary): void
+    {
+        if (in_array(Projects::trashEntry($id)['state'] ?? null, ['trashed', 'purged'], true)) {
+            return;
+        }
+        try {
+            if (Workspace::moveToTrash($id, Projects::TRASH_REASON, null)['state'] === 'trashed') {
+                $summary['trashed']++;
+                $say('info', 'Файлы удалённого проекта перенесены в корзину', ['project' => $id]);
+            }
+        } catch (\yii\web\HttpException $e) {
+            $say('warning', 'Файлы удалённого проекта не перенесены в корзину', ['project' => $id, 'error' => $e->getMessage()]);
+        }
     }
 
     /** The site is active again: the project its deletion or disabling trashed comes back (unless a new one has files). */

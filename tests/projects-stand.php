@@ -405,7 +405,11 @@ try {
     $ok(Workspace::restoreProject($filesEntry)['state'] === 'restored', 'the author does');
     $send(['chatId' => $chat]);
     $finish((int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chat])->max('id'));
-    Projects::delete($p, 'Пекарня');
+    // Cut off between the record and the executor: the daily reconciliation takes the files to the trash.
+    $db->createCommand()->update(Projects::TABLE, ['state' => 'deleted', 'state_at' => time()], ['id' => $p])->execute();
+    $was = $asked();
+    StorageSync::run();
+    $ok(in_array('POST /workspaces/' . $p . '/trash', array_column(array_slice($calls, $was), 0), true) && Projects::trashEntry($p)['state'] === 'trashed', 'a deletion cut off half-way is finished by the reconciliation');
     $trash = [];
     $ok($code(fn() => Projects::restore($p)) === 410 && Projects::row($p)['state'] === 'deleted', 'the term is over at the executor: 410, it stays deleted');
     $db->createCommand()->update(Projects::TABLE, ['state' => 'active'], ['id' => $p])->execute();
@@ -490,6 +494,7 @@ try {
     $two = $send(['chatId' => $payChat]);
     $work((int)$two['id']);
     $entry = UnitAccount::entry($own, 'run:' . $two['id']);
+    $ok($row($payChat)['account_id'] !== null && (int)$row($payChat)['account_id'] === $common, 'the chat remembers the installation\'s account, not the payer of its project');
     $ok($account((int)$two['id']) === $own && (int)$entry['amount'] === -30000 && (int)$entry['ai_project_id'] === $p && (int)$entry['site_id'] === $site, 'the next one — from the project\'s service, with the project in the journal');
     ChatApi::move($payChat, null);
     $three = $send(['chatId' => $payChat]);
