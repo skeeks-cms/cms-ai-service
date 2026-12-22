@@ -188,6 +188,8 @@ try {
         '/ai-panel/api?op=file&chat={A}&id={F}', '/ai-panel/api?op=settings', '/ai-panel/api?op=usage&chat={A}',
         '/ai-panel/sidebar', '/ai-panel/files?op=list', '/ai-panel/files?op=list&chat={A}', '/ai-panel/files?op=read&path=a.txt',
         '/ai-panel/files?op=read&path=a.txt&chat={A}', '/ai-panel/files?op=archive', '/ai-panel/files?op=diff&chat={A}',
+        '/ai-panel/sidebar?q=x', '/ai-panel/api?op=history&new=1', '/ai-panel/projects?op=list', '/ai-panel/projects?op=get&id={P}', '/ai-panel/projects?op=chats&id={P}',
+        '/ai-panel/projects?op=candidates&id={P}', '/ai-panel/projects?op=payers',
     ];
     $posts = [
         '/ai-panel/api?op=message' => ['message' => 'Проверка', 'clientKey' => 'access-check-0000000001', 'engine' => 'codex'],
@@ -205,9 +207,17 @@ try {
         '/ai-panel/files?op=refresh' => ['chat' => '{A}'],
         '/ai-panel/files?op=dismiss' => ['chat' => '{A}'],
         '/ai-panel/files?op=save' => ['chat' => '{A}', 'id' => '{F}', 'path' => 'a.txt'],
+        '/ai-panel/projects?op=create' => ['name' => 'x'],
+        '/ai-panel/projects?op=update' => ['id' => '{P}', 'name' => 'x'],
+        '/ai-panel/projects?op=archive' => ['id' => '{P}'],
+        '/ai-panel/projects?op=unarchive' => ['id' => '{P}'],
+        '/ai-panel/projects?op=delete' => ['id' => '{P}', 'confirm' => 'x'],
+        '/ai-panel/projects?op=restore' => ['id' => '{P}'],
+        '/ai-panel/projects?op=addMember' => ['id' => '{P}', 'user' => 1],
+        '/ai-panel/projects?op=removeMember' => ['id' => '{P}', 'user' => 1],
     ];
-    $fill = static function ($value) use ($chatA, $fileA, $runA) {
-        $map = ['{A}' => $chatA, '{F}' => $fileA, '{R}' => $runA];
+    $fill = static function ($value) use ($chatA, $fileA, $runA, $project) {
+        $map = ['{A}' => $chatA, '{F}' => $fileA, '{R}' => $runA, '{P}' => $project];
         if (is_string($value)) {
             return $map[$value] ?? strtr($value, array_map('strval', $map));
         }
@@ -311,6 +321,28 @@ try {
         expect("grantee new chat in $what", $post('message', ['message' => 'x', 'clientKey' => 'access-check-0000000005', 'engine' => 'codex', 'project' => $number]), 404);
         expect("grantee own chat into $what", http('POST', '/ai-panel/sidebar', $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode(['id' => $chatB, 'project' => $number]))[0], 404);
     }
+    // 6. The operations of the window on projects (step П2): by the number of a project he is not in, of a hidden one, of none.
+    $change = static fn(string $op, array $data): int => http('POST', '/ai-panel/projects?op=' . $op, $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode($data))[0];
+    $name = 'Проверка прав ' . $now;
+    $manage = ['update' => ['name' => 'Угнан'], 'archive' => [], 'unarchive' => [], 'delete' => ['confirm' => $name], 'restore' => [], 'addMember' => ['user' => $grantee], 'removeMember' => ['user' => $owner]];
+    foreach (['another project' => $project, 'the hidden project of the owner\'s chats' => $hidden, 'the hidden project of the site' => $site, 'no such project' => 999999999, 'zero' => 0] as $what => $number) {
+        foreach (['projects?op=get&id=', 'projects?op=chats&id=', 'projects?op=candidates&id='] as $path) {
+            expect("grantee $path, $what", http('GET', '/ai-panel/' . $path . $number, $jar)[0], 404);
+        }
+        foreach ($manage as $op => $data) {
+            expect("grantee projects $op, $what", $change($op, ['id' => $number] + $data), 404);
+        }
+        if ($number > 0) {
+            expect("grantee a new chat in $what", http('GET', '/ai-panel/api?op=history&new=1&project=' . $number, $jar)[0], 404);
+        }
+    }
+    foreach (['archived', 'deleted', 'active'] as $state) {
+        expect("grantee projects of the state $state", http('GET', '/ai-panel/projects?op=list&state=' . $state, $jar), [[200, '{"projects":[]}']]);
+    }
+    $found = json_decode(http('GET', '/ai-panel/sidebar?q=' . rawurlencode($name), $jar)[1], true);
+    expect('grantee search by the name of another project', [$found['projects'] ?? null, $found['chats'] ?? null], [[[], []]]);
+    expect('grantee: a wrong method', [http('GET', '/ai-panel/projects?op=archive&id=' . $project, $jar)[0], $change('get', ['id' => $project]), $change('nothing', [])], [[405, 405, 405]]);
+    expect('grantee: without the CSRF token', http('POST', '/ai-panel/projects?op=create', $jar, ['Content-Type: application/json'], json_encode(['name' => 'x']))[0], 400);
     expect('grantee upload into other draft', $upload(['chat' => $chatA]), 404);
     expect('grantee sees no project in the list', json_decode(http('GET', '/ai-panel/sidebar', $jar)[1], true)['projects'] ?? null, [[]]);
     expect('grantee own draft before any run', http('GET', "/ai-panel/files?op=list&chat=$chatB", $jar)[0], 200);
@@ -330,6 +362,16 @@ try {
     expect('member: another member\'s chat', http('GET', '/ai-panel/api?op=history&chat=' . $chatA, $jar)[0], 404);
     expect('member: another member\'s attachment', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $jar)[0], 404);
     expect('member: own chat into the project', http('POST', '/ai-panel/sidebar', $jar, ['Content-Type: application/json', 'X-CSRF-Token: ' . $token], json_encode(['id' => $chatB, 'project' => $project]))[0], 200);
+    // The page of the project: what a member sees, what he may not do.
+    [$status, $body] = http('GET', '/ai-panel/projects?op=get&id=' . $project, $jar);
+    $page = json_decode($body, true);
+    expect('member: the page of the project', [$status, $page['project']['role'] ?? null, $page['project']['canEdit'] ?? null, $page['project']['canManage'] ?? null, array_column($page['chats'] ?? [], 'id')],
+        [[200, 'member', true, false, [$chatB]]]);
+    foreach (array_diff_key($manage, ['removeMember' => 1]) + ['removeMember' => ['user' => $owner]] as $op => $data) {
+        expect("member: projects $op", $change($op, ['id' => $project] + $data), 403);
+    }
+    expect('member: candidates', http('GET', '/ai-panel/projects?op=candidates&id=' . $project, $jar)[0], 403);
+    expect('member: the search finds the project', array_column(json_decode(http('GET', '/ai-panel/sidebar?q=' . rawurlencode($name), $jar)[1], true)['projects'] ?? [], 'id'), [[$project]]);
     expect('member: the bridge gives his chat', $bridge($tokens['grantee'], ['op' => 'get', 'id' => $chatB]), 200);
     $db->createCommand()->delete('{{%cms_ai_project_member}}', ['ai_project_id' => $project])->execute();
     foreach (['get', 'file', 'previewTree', 'bindEngine', 'agentStart'] as $op) {
@@ -345,6 +387,8 @@ try {
     expect('owner own attachment (control)', http('GET', "/ai-panel/api?op=file&chat=$chatA&id=$fileA", $ownerJar), [[200, 'secret']]);
     expect('owner project list (control)', http('GET', '/ai-panel/files?op=list&project=' . $project, $ownerJar)[0], 200);
     expect('owner (administrator) trash list (control)', http('GET', '/ai-panel/files?op=trash&project=' . $project, $ownerJar)[0], 200);
+    $ownerPage = json_decode(http('GET', '/ai-panel/projects?op=get&id=' . $project, $ownerJar)[1], true);
+    expect('owner page of the project (control): his own chat only', [$ownerPage['project']['canManage'] ?? null, array_column($ownerPage['chats'] ?? [], 'id')], [[true, [$chatA]]]);
     $ownerPost = static fn(string $op, array $body) => http('POST', '/ai-panel/files?op=' . $op, $ownerJar, ['Content-Type: application/json', 'X-CSRF-Token: ' . csrf($ownerJar)], json_encode($body))[0];
     expect('owner: deleting the project\'s files needs the project\'s name typed (control, nothing deleted)', $ownerPost('removeProject', ['project' => $project, 'confirm' => 'не то название']), 400);
 

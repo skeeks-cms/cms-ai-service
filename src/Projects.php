@@ -229,35 +229,80 @@ final class Projects
         if (!in_array($state, [self::ACTIVE, self::ARCHIVED, self::DELETED], true)) {
             throw new BadRequestHttpException('Неизвестное состояние проекта.');
         }
-        $user = self::user();
-        $query = (new Query())->from(['p' => self::TABLE])->where(['p.site_id' => self::site(), 'p.kind' => self::PROJECT, 'p.state' => $state]);
-        if (!self::isAdmin()) {
-            $mine = (new Query())->from(self::MEMBER)->where(['user_id' => $user])->select('ai_project_id');
-            $query->andWhere($state === self::DELETED ? ['p.owner_id' => $user] : ['or', ['p.owner_id' => $user], ['p.id' => $mine]]);
-        }
-        $chats = (new Query())->from(ChatApi::CHAT)->where(['owner_id' => $user, 'site_id' => self::site()])
+        $projects = self::seen([$state]);
+        $trash = $state === self::DELETED ? self::trashEntries(array_map('intval', array_column($projects, 'id'))) : [];
+        $chats = (new Query())->from(ChatApi::CHAT)->where(['owner_id' => self::user(), 'site_id' => self::site()])
             ->select(['n' => 'COUNT(*)', 'ai_project_id'])->groupBy('ai_project_id')->indexBy('ai_project_id')->column();
+        $result = [];
+        foreach ($projects as $project) {
+            $entry = $trash[(int)$project['id']] ?? null;
+            // Its files are gone for good: there is nothing to bring back.
+            if ($entry === null || $entry['state'] !== 'purged') {
+                $result[] = self::info($project, $project['role'], $entry ?? []) + ['chats' => (int)($chats[$project['id']] ?? 0)];
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Every project the employee may open, in any state: [number => [id, name, state, role, canEdit, canManage, createdAt]].
+     * For lists that have to tell many projects apart at once (ChatList); one query, no counters and no descriptions.
+     */
+    public static function visible(): array
+    {
+        AiAccess::ensure();
+        $result = $deleted = [];
+        foreach (self::seen([self::ACTIVE, self::ARCHIVED, self::DELETED]) as $project) {
+            $id = (int)$project['id'];
+            $result[$id] = array_intersect_key(self::info($project, $project['role'], []), array_flip(['id', 'name', 'state', 'role', 'canEdit', 'canManage', 'createdAt']));
+            if ($project['state'] === self::DELETED) {
+                $deleted[] = $id;
+            }
+        }
+        foreach (self::trashEntries($deleted) as $id => $entry) {
+            if ($entry['state'] === 'purged') {
+                unset($result[$id]);
+            }
+        }
+        return $result;
+    }
+
+    /** Rows of the site's ordinary projects open to the signed-in employee, by name, each with his `role` in it. */
+    private static function seen(array $states): array
+    {
+        $user = self::user();
         $admin = self::isAdmin();
-        return array_map(static fn(array $p) => self::info($p, (int)$p['owner_id'] === $user ? 'owner' : ($admin ? 'admin' : 'member')) + ['chats' => (int)($chats[$p['id']] ?? 0)],
+        $query = (new Query())->from(['p' => self::TABLE])->where(['p.site_id' => self::site(), 'p.kind' => self::PROJECT, 'p.state' => $states])
+            ->select(['p.id', 'p.site_id', 'p.kind', 'p.name', 'p.description', 'p.state', 'p.state_at', 'p.owner_id', 'p.created_at']);
+        if (!$admin) {
+            $mine = (new Query())->from(self::MEMBER)->where(['user_id' => $user])->select('ai_project_id');
+            // One in the trash is seen only by its author.
+            $query->andWhere(['or', ['p.owner_id' => $user], ['and', ['p.id' => $mine], ['<>', 'p.state', self::DELETED]]]);
+        }
+        return array_map(static fn(array $p) => $p + ['role' => (int)$p['owner_id'] === $user ? 'owner' : ($admin ? 'admin' : 'member')],
             $query->orderBy(['p.name' => SORT_ASC, 'p.id' => SORT_ASC])->all());
     }
 
-    /** The project's page: what list() gives, members, the time limit of a run and who pays. */
+    /** The project's page: what list() gives, members, the time limit of a run and who pays; isAdmin — may hand the project over. */
     public static function get(int $id): array
     {
         $project = self::require($id);
         return self::info($project) + ['members' => self::members($id), 'runMinutes' => ProjectRulesStore::runMinutes($id),
-            'account' => self::accountInfo($project), 'links' => []];
+            'account' => self::accountInfo($project), 'links' => [], 'isAdmin' => self::isAdmin()];
     }
 
-    /** What the window shows of a project everywhere: no counters, no members; $role — when the caller knows it already. */
-    public static function info(array $project, ?string $role = null): array
+    /**
+     * What the window shows of a project everywhere: no counters, no members; $role and $trash (its trash entry, empty —
+     * none) — when the caller knows them already. `stateAt` — since when it is in this state.
+     */
+    public static function info(array $project, ?string $role = null, ?array $trash = null): array
     {
         $role ??= self::role($project);
-        $trash = $project['state'] === self::DELETED ? self::trashEntry((int)$project['id']) : null;
+        $trash ??= $project['state'] === self::DELETED ? self::trashEntry((int)$project['id']) : null;
         return ['id' => (int)$project['id'], 'name' => (string)$project['name'], 'description' => (string)$project['description'], 'state' => (string)$project['state'],
             'role' => $role, 'canEdit' => $role !== null && $project['state'] === self::ACTIVE, 'canManage' => in_array($role, ['owner', 'admin'], true),
-            'owner' => $project['owner_id'] !== null ? (int)$project['owner_id'] : null, 'createdAt' => (int)$project['created_at']]
+            'owner' => $project['owner_id'] !== null ? (int)$project['owner_id'] : null, 'createdAt' => (int)$project['created_at'],
+            'stateAt' => (int)($project['state_at'] ?? 0)]
             + ($trash && $trash['state'] === 'trashed' ? ['until' => (int)$trash['purge_at']] : []);
     }
 
@@ -429,6 +474,13 @@ final class Projects
         return (new Query())->from(Workspace::TRASH)->where(['ai_project_id' => $id, 'reason' => self::TRASH_REASON])->orderBy(['id' => SORT_DESC])->one() ?: null;
     }
 
+    /** The same for many projects at once: [project => entry]. */
+    private static function trashEntries(array $ids): array
+    {
+        return $ids ? (new Query())->from(Workspace::TRASH)->where(['id' => (new Query())->from(Workspace::TRASH)->where(['ai_project_id' => $ids, 'reason' => self::TRASH_REASON])
+            ->groupBy('ai_project_id')->select('MAX(id)')])->indexBy('ai_project_id')->all() : [];
+    }
+
     private static function state(int $id, string $state, array $from): void
     {
         Yii::$app->db->createCommand()->update(self::TABLE, ['state' => $state, 'state_at' => time()], ['and', ['id' => $id, 'state' => $from], ['<>', 'state', $state]])->execute();
@@ -444,7 +496,7 @@ final class Projects
 
     // ---------- members ----------
 
-    /** Everybody in the project, the author first: [id, name, role, active] — active: may use SkeekS AI now. */
+    /** Everybody in the project, the author first: [id, name, role, active, me] — active: may use SkeekS AI now, me — the one asking. */
     public static function members(int $id): array
     {
         $project = self::require($id);
@@ -453,7 +505,7 @@ final class Projects
         $ids = array_values(array_unique(array_merge($owner !== null ? [$owner] : [], $ids)));
         $names = self::names($ids);
         return array_map(static fn(int $user) => ['id' => $user, 'name' => $names[$user] ?? 'Сотрудник №' . $user, 'role' => $user === $owner ? 'owner' : 'member',
-            'active' => self::usesAi($user)], $ids);
+            'active' => self::usesAi($user), 'me' => $user === self::user()], $ids);
     }
 
     /** Only somebody with the SkeekS AI right can be a member; a repeated call changes nothing. */
@@ -566,10 +618,16 @@ final class Projects
 
     // ---------- who pays ----------
 
-    /** Accounts of SkeekS AI services the employee manages, for the choice of the project's payer: [id, name]. */
+    /**
+     * Accounts of SkeekS AI services the employee manages, for the choice of the project's payer: [id, name]; none while
+     * accounting is off. Goes through every account — asked for only when the settings of a project are opened.
+     */
     public static function payers(): array
     {
         AiAccess::ensure();
+        if (!UnitGate::enabled()) {
+            return [];
+        }
         $result = [];
         foreach ((new Query())->from(UnitAccount::ACCOUNT)->select(['cms_deal_id', 'id'])->indexBy('id')->column() as $account => $deal) {
             $model = CmsDeal::findOne((int)$deal);

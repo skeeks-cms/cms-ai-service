@@ -17,6 +17,7 @@ use skeeks\cms\ai\AiToolProvider;
 use skeeks\cms\ai\PanelBootstrap;
 use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\ChatList;
 use skeeks\cms\ai\service\TaskToolProvider;
 use skeeks\cms\backend\widgets\BackendShellHeaderWidget;
 use skeeks\cms\widgets\admin\CrmCardBlocksWidget;
@@ -110,6 +111,9 @@ foreach ([
     'usage' => static fn() => ChatApi::usage(null),
     'panel' => static fn() => Yii::$app->runAction('ai-panel/api', ['op' => 'history']),
     'panel sidebar' => static fn() => Yii::$app->runAction('ai-panel/sidebar'),
+    'panel projects' => static fn() => Yii::$app->runAction('ai-panel/projects', ['op' => 'list']),
+    'lists' => static fn() => ChatList::sidebar(),
+    'new chat' => static fn() => ChatApi::blank(),
     'bridge' => static fn() => Yii::$app->runAction('ai-chat-store/index'),
     'preview' => static fn() => Yii::$app->runAction('ai-preview/view', ['id' => 1]),
 ] as $label => $call) {

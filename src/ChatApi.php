@@ -62,7 +62,47 @@ final class ChatApi
         return ['owner_id' => (int)Yii::$app->user->id, 'site_id' => (int)Yii::$app->skeeks->site->id];
     }
 
-    /** Chat state for opening; without an ID the latest chat of the card context is chosen. */
+    /** Where a chat is going whose move is not finished (`id` null — out of projects), or null when it goes nowhere. */
+    private static function movingTo(array $chat): ?array
+    {
+        $to = (int)($chat['move_project_id'] ?? 0);
+        if (!$to) {
+            return null;
+        }
+        $name = Projects::labels([$to])[$to] ?? null;
+        return ['id' => $name === null ? null : $to, 'name' => $name];
+    }
+
+    private static function models(array $engines): array
+    {
+        $models = [];
+        foreach ($engines as $engine) {
+            $models[$engine] = ModelCatalog::forEngine($engine);
+        }
+        return $models;
+    }
+
+    /**
+     * The state of a chat not started yet, in the project it is going to be opened in (null — without one): engines,
+     * models, limits and the unit account of that project. The chat itself appears with its first message (send).
+     */
+    public static function blank(?int $projectId = null, ?int $company = null): array
+    {
+        $scope = self::scope();
+        $project = $projectId !== null ? Projects::require($projectId) : null;
+        $engines = self::engines($scope['owner_id']);
+        return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
+            'models' => self::models($engines), 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
+            'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
+            'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
+            // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
+            'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $projectId),
+            'project' => $project ? Projects::info($project) : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
+            'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
+            + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
+    }
+
+    /** Chat state for opening; without an ID the latest chat of the card context is chosen, else a new one without a project. */
     public static function chat(?int $id, ?int $company = null): array
     {
         $scope = self::scope();
@@ -70,25 +110,11 @@ final class ChatApi
             $id = (new Query())->from(self::CHAT)->where($scope + ['company_id' => $company ?: null])
                 ->orderBy(['updated_at' => SORT_DESC, 'id' => SORT_DESC])->select('id')->scalar() ?: null;
         }
-        $engines = self::engines($scope['owner_id']);
-        $models = [];
-        foreach ($engines as $engine) {
-            $models[$engine] = ModelCatalog::forEngine($engine);
-        }
         if ($id === null) {
-            $site = Projects::siteProject();
-            $site = $site && $site['state'] === Projects::ACTIVE ? $site : null;
-            return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
-                'models' => $models, 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
-                'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
-                'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
-                // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
-                'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $site ? (int)$site['id'] : null),
-                // The project a window without a choice of projects opens a new chat in: the site's former one, for its members.
-                'project' => $site ? Projects::info($site) : null, 'projectNotice' => null, 'moving' => false,
-                'company' => $company ?: null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
-                + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $site);
+            return self::blank(null, $company);
         }
+        $engines = self::engines($scope['owner_id']);
+        $models = self::models($engines);
         $chat = self::find((int)$id);
         self::reconcile((int)$chat['id']);
         $chat = self::find((int)$id);
@@ -143,7 +169,7 @@ final class ChatApi
             'company' => $chat['company_id'] ? (int)$chat['company_id'] : null,
             // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
             'project' => $project && $project['kind'] === Projects::PROJECT && $refusal === null ? Projects::info($project) : null,
-            'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0),
+            'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0), 'movingTo' => self::movingTo($chat),
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
             'files' => array_map(static fn(array $f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'size' => (int)$f['size'], 'message_id' => (int)$f['message_id'],
@@ -562,6 +588,13 @@ final class ChatApi
                 ->groupBy('r.created_by')->orderBy($order)->all());
         }
         return $result;
+    }
+
+    /** To «Закреплённые» of the list and back. */
+    public static function pin(int $chatId, bool $pinned): void
+    {
+        self::find($chatId);
+        Yii::$app->db->createCommand()->update(self::CHAT, ['is_pinned' => (int)$pinned], ['id' => $chatId])->execute();
     }
 
     public static function rename(int $chatId, string $title): void
