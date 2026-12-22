@@ -119,7 +119,7 @@ final class ChatApi
             ->where(['e.chat_id' => $chat['id'], 'e.type' => ['tool', 'step']])
             ->andWhere(['not in', 'r.status', self::ACTIVE])
             ->select(['r.message_id', 'r.id', 'e.text'])->orderBy('e.id')->all() as $row) {
-            $steps[$row['message_id']][] = $row['text'];
+            $steps[$row['message_id']][] = self::stepText((string)$row['text']);
         }
         return [
             'chatId' => (int)$chat['id'],
@@ -865,7 +865,16 @@ final class ChatApi
     private static function castEvent(array $event): array
     {
         return ['id' => (int)$event['id'], 'run' => (int)$event['run_id'], 'type' => $event['type'],
-            'text' => $event['text'], 'at' => (int)$event['created_at']];
+            'text' => self::stepText((string)$event['text']), 'at' => (int)$event['created_at']];
+    }
+
+    /**
+     * A step of the run for the window. The executor ends the line of a ready picture with «; токены генератора: …»
+     * (skeeks-ai-runner, image_generate): like the other tokens, only for those who may see them (showTokens).
+     */
+    private static function stepText(string $text): string
+    {
+        return self::showTokens() ? $text : (string)preg_replace('/; токены генератора: [^;]*\z/u', '', $text);
     }
 
     private static function runSummary(array $run): array

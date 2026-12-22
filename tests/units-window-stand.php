@@ -241,6 +241,26 @@ try {
         $sent = $send('Без токенов', $chats[$user]);
         $work((int)$sent['id'], ['text' => 'Ответ', 'usage' => $usage(0, 0, 0)]);
     }
+    // A picture in the progress: its line ends with the tokens of the generator (skeeks-ai-runner), only for the administrator.
+    $ready = 'Картинка готова за 54 с: interior.png · 1086×1448 · 2,5 МБ';
+    $tail = '; токены генератора: 115718 вх. (из кеша 103316) / 526 вых.';
+    foreach ([[1, true, true], [$employee, true, false], [$employee, false, true]] as [$user, $enabled, $seen]) {
+        $params['units']['enabled'] = $enabled;
+        $as($user);
+        $sent = $send('Картинка');
+        $bridge('agentStart', (int)$sent['id']);
+        $bridge('agentEvent', (int)$sent['id'], ['type' => 'tool', 'text' => $ready . $tail]);
+        $bridge('agentEvent', (int)$sent['id'], ['type' => 'tool', 'text' => 'Читаю; токены генератора — тема задачи']);
+        $expected = [$ready . ($seen ? $tail : ''), 'Читаю; токены генератора — тема задачи'];
+        $texts = static fn(array $events) => array_column(array_values(array_filter($events, static fn($e) => $e['type'] === 'tool')), 'text');
+        $live = $texts(ChatApi::events((int)$sent['chatId'], 0)['events']);
+        $opened = $texts(ChatApi::chat((int)$sent['chatId'])['events']);
+        $bridge('agentFinish', (int)$sent['id'], $answer);
+        $steps = array_merge(...array_values((array)ChatApi::chat((int)$sent['chatId'])['steps']));
+        $ok($live === $expected && $opened === $expected && array_values(array_intersect($steps, array_merge($expected, [$ready . $tail]))) === $expected,
+            ($enabled ? 'on' : 'off') . ", user $user: the generator's tokens are " . ($seen ? 'shown' : 'cut') . ' in the live progress, the opened chat and the finished steps');
+    }
+    $params['units']['enabled'] = true;
     // A run accepted with accounting off on a model without a rate, answered with accounting on: no units.
     $as($employee);
     $params['units']['enabled'] = false;
