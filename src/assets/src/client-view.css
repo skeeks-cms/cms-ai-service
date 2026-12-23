@@ -1,0 +1,13 @@
+/* «Переписка клиента»: reading only. Colours — semantic tokens of the backend, both themes. */
+.sx-ai-client-view { display: grid; gap: 16px; min-width: 0; }
+.sx-ai-client-view > * { min-width: 0; }
+.sx-ai-client-message { max-width: 760px; margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--sx-color-border); border-radius: 10px; background: var(--sx-color-surface); }
+.sx-ai-client-message--own { margin-left: auto; background: var(--sx-color-surface-muted); }
+.sx-ai-client-message header { margin-bottom: 6px; font-weight: 600; }
+.sx-ai-client-message time, .sx-ai-client-message li span { color: var(--sx-color-text-muted); font-weight: 400; font-size: .875em; }
+.sx-ai-client-message ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.sx-ai-client-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.sx-ai-client-text { padding: 12px; border: 1px solid var(--sx-color-border); border-radius: 8px; background: var(--sx-color-surface-muted); color: inherit; }
+/* A client's page is drawn on white, as a browser would draw it, whatever the theme of the CRM is. */
+.sx-ai-client-frame { display: block; width: 100%; height: min(75vh, 900px); border: 1px solid var(--sx-color-border); border-radius: 8px; background: #fff; }
+.sx-ai-client-picture { display: block; max-width: 100%; height: auto; border-radius: 8px; }

@@ -53,6 +53,12 @@ abstract class TargetKind extends BaseObject
         return null;
     }
 
+    /** Numbers of the records that belong to the client of this service, for the choice of an employee (Clients::openSite). @return int[] */
+    public function ofClient(int $deal): array
+    {
+        return [];
+    }
+
     /**
      * A new key of the site for $seconds (at most $maxSeconds): content of this one site only. $ref — our name of the key; the
      * kind keeps it with the key, for revoke(). Must answer within a minute. TargetClosed — the site refused and issued

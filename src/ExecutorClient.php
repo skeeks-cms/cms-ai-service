@@ -37,6 +37,13 @@ final class ExecutorClient
         return [$status, is_string($text) ? (json_decode($text, true) ?: null) : null];
     }
 
+    /** The same of a local file, read as it goes: a large one is never in memory. @return array{0:int,1:?array} */
+    public static function putFile(string $path, string $file, array $headers = []): array
+    {
+        [$status, , $text] = self::send('PUT', $path, $headers + ['Content-Type' => 'application/octet-stream'], null, null, $file);
+        return [$status, is_string($text) ? (json_decode($text, true) ?: null) : null];
+    }
+
     /**
      * A file or an archive: [status, headers, body] — the body is the bytes, or '' when $sink (a local file the
      * answer is written to) is given; a JSON error answer is returned as the body either way.
@@ -49,11 +56,11 @@ final class ExecutorClient
     }
 
     /** @return array{0:int,1:array,2:?string} */
-    private static function send(string $method, string $path, array $headers, ?string $body, ?string $sink = null): array
+    private static function send(string $method, string $path, array $headers, ?string $body, ?string $sink = null, ?string $source = null): array
     {
         $lines = ['X-Skeeks-AI-Bridge' => RunCredentials::key()] + $headers;
         if (self::$transport !== null) {
-            return (self::$transport)($method, $path, $lines, $body, $sink);
+            return (self::$transport)($method, $path, $lines, $source !== null ? (string)file_get_contents($source) : $body, $sink);
         }
         $base = AiAccess::executorBase();
         if ($base === '') {
@@ -77,6 +84,11 @@ final class ExecutorClient
         if ($body !== null) {
             $options[CURLOPT_POSTFIELDS] = $body;
         }
+        $in = null;
+        if ($source !== null) {
+            $in = fopen($source, 'rb');
+            $options += [CURLOPT_UPLOAD => true, CURLOPT_INFILE => $in, CURLOPT_INFILESIZE => (int)filesize($source)];
+        }
         if ($sink !== null) {
             $file = fopen($sink, 'wb');
             $options[CURLOPT_FILE] = $file;
@@ -86,6 +98,7 @@ final class ExecutorClient
         $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         $failed = $text === false;
         curl_close($curl);
+        $in && fclose($in);
         if ($file) {
             fclose($file);
             // An error answer (JSON) went into the sink: give it back as the body.

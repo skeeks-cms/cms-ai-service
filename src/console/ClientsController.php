@@ -6,6 +6,7 @@ namespace skeeks\cms\ai\service\console;
 
 use skeeks\cms\ai\service\ClientModels;
 use skeeks\cms\ai\service\Clients;
+use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\UnitCrm;
 use skeeks\cms\deal\DealAccess;
 use Yii;
@@ -17,10 +18,14 @@ class ClientsController extends Controller
 {
     /** Write the change; without it the command only tells what it would do. */
     public bool $apply = false;
+    /** Address the sign-in server returns people to, several — through a comma. */
+    public ?string $redirect = null;
+    /** Make another secret; the former one stops at once. */
+    public bool $newSecret = false;
 
     public function options($actionID)
     {
-        return array_merge(parent::options($actionID), $actionID === 'open-type' ? ['apply'] : []);
+        return array_merge(parent::options($actionID), ['open-type' => ['apply'], 'site' => ['redirect', 'newSecret']][$actionID] ?? []);
     }
 
     /**
@@ -46,6 +51,28 @@ class ClientsController extends Controller
         }
         $access->saveTypeOpenLevels($type, [Clients::AREA => Clients::LEVEL] + $levels);
         $this->stdout("Область «SkeekS AI» открыта в типе услуги №$type.\n");
+        return ExitCode::OK;
+    }
+
+    /**
+     * The site with the chat as a client of the sign-in server: made the first time with --redirect=https://…, changed later. The secret is
+     * shown once, when it is made (--new-secret makes another); the CRM keeps only its hash. Without options — what is there.
+     */
+    public function actionSite(): int
+    {
+        try {
+            $client = ClientSite::client();
+            $uris = $this->redirect === null ? null : array_values(array_filter(array_map('trim', explode(',', $this->redirect))));
+            $secret = $uris !== null || $this->newSecret || !$client ? ClientSite::save($uris, $this->newSecret) : null;
+        } catch (\yii\base\InvalidArgumentException $e) {
+            $this->stderr($e->getMessage() . "\n");
+            return ExitCode::USAGE;
+        }
+        $client = ClientSite::client();
+        $this->stdout('Клиент: ' . $client->client_id . ((int)$client->is_active ? '' : ' (выключен)') . "\nПраво: " . implode(' ', $client->getScopes()) . "\nАдреса возврата: " . implode(', ', $client->getRedirectUris()) . "\n");
+        if ($secret !== null) {
+            $this->stdout("Секрет (показывается один раз, сохраните в настройках сайта): $secret\n");
+        }
         return ExitCode::OK;
     }
 

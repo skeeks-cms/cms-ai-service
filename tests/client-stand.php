@@ -54,6 +54,7 @@ final class ClientSiteTarget extends skeeks\cms\ai\service\TargetKind
     public function issue(int $id, int $seconds, string $ref): array { return (new TestSiteTarget())->issue($id, $seconds, $ref); }
     public function revoke(int $id, string $ref): void { (new TestSiteTarget())->revoke($id, $ref); }
     public function offered(int $user): bool { return true; }
+    public function ofClient(int $deal): array { return array_keys(array_filter(self::$clients, fn(int $c): bool => $c === (int)(new Query())->from('{{%cms_deal}}')->where(['id' => $deal])->select('cms_company_id')->scalar())); }
     public function search(string $q, int $limit, int $user, array $except = []): array { return array_diff_key(array_map(static fn($s) => $s['name'], TestSiteTarget::$sites), array_flip($except)); }
 }
 Yii::$app->params['cmsAiTargets'] = ['kinds' => ['quick_site' => ['class' => ClientSiteTarget::class]]];

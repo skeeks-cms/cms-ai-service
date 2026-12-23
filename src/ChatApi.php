@@ -254,7 +254,7 @@ final class ChatApi
      * A client chooses $data['model'] by its plain name (ClientModels), nothing else of the engine is taken from him. His first
      * message in the personal profile makes the service and its free units (Gifts), after everything that can refuse the message itself.
      *
-     * @param array $files [['name' => string, 'bytes' => string]]
+     * @param array $files [['name' => string, 'bytes' => string]], or `path` — a local file instead of `bytes`
      */
     public static function send(array $data, array $files): array
     {
@@ -270,7 +270,7 @@ final class ChatApi
         foreach ($files as $file) {
             $name = (string)($file['name'] ?? '');
             if (trim($name) === '' || mb_strlen($name) > 200 || preg_match('~[[:cntrl:]/\\\\]~', $name)
-                || strlen((string)($file['bytes'] ?? '')) > Workspace::MAX_ATTACHMENT) {
+                || (isset($file['path']) ? (int)@filesize($file['path']) : strlen((string)($file['bytes'] ?? ''))) > Workspace::MAX_ATTACHMENT) {
                 throw new BadRequestHttpException('Некорректное вложение: до 4 файлов, каждый до 25 МБ.');
             }
         }
@@ -324,7 +324,7 @@ final class ChatApi
             $projectId = Projects::personal($scope['site_id'], $scope['owner_id'], $scope['space_deal_id']);
         }
         foreach ($repeat ? [] : $files as $file) {
-            $stored[] = ['name' => (string)$file['name']] + Workspace::store($projectId, (string)$file['bytes']);
+            $stored[] = ['name' => (string)$file['name']] + (isset($file['path']) ? Workspace::storeFile($projectId, $file['path']) : Workspace::store($projectId, (string)$file['bytes']));
         }
         $files = $stored;
         $db = Yii::$app->db;
@@ -746,8 +746,8 @@ final class ChatApi
         return ($f['store_key'] ?? null) === null && !empty($f['expires_at']) && (int)$f['expires_at'] <= time();
     }
 
-    /** An attachment of the employee's own chat from the executor's store: ['name', 'mime', 'inline', 'content']. */
-    public static function file(int $chatId, int $fileId): array
+    /** An attachment of the employee's own chat from the executor's store: ['name', 'mime', 'inline', 'content']; with $sink the bytes go to that local file. */
+    public static function file(int $chatId, int $fileId, ?string $sink = null): array
     {
         $chat = self::find($chatId);
         Projects::ofChat($chat);
@@ -763,7 +763,7 @@ final class ChatApi
             throw new NotFoundHttpException('Файл недоступен.');
         }
         try {
-            $content = Workspace::stored((int)$chat['ai_project_id'], (string)$file['store_key']);
+            $content = Workspace::stored((int)$chat['ai_project_id'], (string)$file['store_key'], $sink);
         } catch (NotFoundHttpException $e) {
             // The chat's project is in the trash (or removed by its term): its attachments went with it.
             throw ($chat['workspace_state'] ?? null) === 'removed' ? new \yii\web\HttpException(410, 'Файл удалён вместе с файлами проекта.') : $e;
@@ -866,6 +866,12 @@ final class ChatApi
     {
         self::scope();
         return ChatMove::start($chatId, $projectId);
+    }
+
+    /** The run of the chat that is queued or going: [id, status, created_at], null — none; the caller has checked the chat. */
+    public static function activeRun(int $chatId): ?array
+    {
+        return (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->select(['id', 'status', 'created_at'])->orderBy(['id' => SORT_DESC])->one() ?: null;
     }
 
     /** A run of the chat is queued or going. */

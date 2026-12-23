@@ -237,17 +237,17 @@ final class Workspace
         Yii::$app->db->createCommand()->upsert(self::TABLE, self::key($project) + ['state' => 'active', 'created_at' => time()] + $values, $values)->execute();
     }
 
-    /** A file of the project or of the draft: [name, content, sha, kind]. */
-    public static function read(?int $chatId, string $path, ?int $projectId = null): array
+    /** A file of the project or of the draft: [name, content, sha, kind]; with $sink the bytes are written to that local file, `content` is empty. */
+    public static function read(?int $chatId, string $path, ?int $projectId = null, ?string $sink = null): array
     {
         $path = self::path($path);
-        return self::fetch($chatId ? (int)self::chat($chatId)['ai_project_id'] : self::project($projectId), $chatId, $path);
+        return self::fetch($chatId ? (int)self::chat($chatId)['ai_project_id'] : self::project($projectId), $chatId, $path, $sink);
     }
 
     /** @internal read() without a look at the rights: the caller has checked them (ClientView). $path — from path(). */
-    public static function fetch(int $project, ?int $chatId, string $path): array
+    public static function fetch(int $project, ?int $chatId, string $path, ?string $sink = null): array
     {
-        [$status, $headers, $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/files?path=' . rawurlencode($path));
+        [$status, $headers, $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/files?path=' . rawurlencode($path), $sink);
         if ($status !== 200) {
             self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение файла');
         }
@@ -278,9 +278,10 @@ final class Workspace
 
     /**
      * An upload into the project (commit «Загружено: …» from the employee) or into the chat's draft. $expect — the git
-     * id of the version the employee replaces, '' when the file must not exist yet, null without a check.
+     * id of the version the employee replaces, '' when the file must not exist yet, null without a check. $file — a local file to take the
+     * bytes from instead of $bytes.
      */
-    public static function upload(?int $chatId, string $path, string $bytes, ?string $expect, ?int $projectId = null): array
+    public static function upload(?int $chatId, string $path, string $bytes, ?string $expect, ?int $projectId = null, ?string $file = null): array
     {
         $path = self::path($path);
         if ($expect !== null && $expect !== '' && !preg_match('/^[0-9a-f]{40,64}$/D', $expect)) {
@@ -291,7 +292,8 @@ final class Workspace
         if ($expect !== null) {
             $headers['X-Skeeks-AI-Expect'] = $expect === '' ? 'none' : $expect;
         }
-        [$status, $data] = ExecutorClient::put(self::base($project, $chatId) . '/files?path=' . rawurlencode($path), $bytes, $headers);
+        $to = self::base($project, $chatId) . '/files?path=' . rawurlencode($path);
+        [$status, $data] = $file !== null ? ExecutorClient::putFile($to, $file, $headers) : ExecutorClient::put($to, $bytes, $headers);
         if ($status === 409 && array_key_exists('sha', (array)$data)) {
             throw new ConflictHttpException($data['sha'] === null ? 'Файл удалён, пока вы его редактировали.' : 'Файл изменился, пока вы его редактировали. Откройте его заново.');
         }
@@ -401,22 +403,33 @@ final class Workspace
     /** Keeps bytes in the executor's store for the project: ['key' => …, 'sha256' => …, 'size' => …]. */
     public static function store(int $project, string $bytes): array
     {
-        [$status, $data] = ExecutorClient::put('/store/' . $project, $bytes);
-        $data = self::answer($status, $data, 'Сохранение вложения');
-        $key = (string)($data['key'] ?? '');
-        if (!self::validKey($project, $key) || ($data['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1) || (int)($data['size'] ?? -1) !== strlen($bytes)) {
-            throw new ServerErrorHttpException('Исполнитель вернул некорректный ключ вложения.');
-        }
-        return ['key' => $key, 'sha256' => $data['sha256'], 'size' => strlen($bytes)];
+        return self::kept($project, strlen($bytes), ExecutorClient::put('/store/' . $project, $bytes));
     }
 
-    /** The bytes of a stored attachment of the project; the caller checked the rights on the attachment. */
-    public static function stored(int $project, string $key): string
+    /** The same of a local file. */
+    public static function storeFile(int $project, string $file): array
+    {
+        return self::kept($project, (int)filesize($file), ExecutorClient::putFile('/store/' . $project, $file));
+    }
+
+    private static function kept(int $project, int $size, array $answer): array
+    {
+        [$status, $data] = $answer;
+        $data = self::answer($status, $data, 'Сохранение вложения');
+        $key = (string)($data['key'] ?? '');
+        if (!self::validKey($project, $key) || ($data['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1) || (int)($data['size'] ?? -1) !== $size) {
+            throw new ServerErrorHttpException('Исполнитель вернул некорректный ключ вложения.');
+        }
+        return ['key' => $key, 'sha256' => $data['sha256'], 'size' => $size];
+    }
+
+    /** The bytes of a stored attachment of the project ('' when they went to $sink); the caller checked the rights on the attachment. */
+    public static function stored(int $project, string $key, ?string $sink = null): string
     {
         if (!self::validKey($project, $key)) {
             throw new NotFoundHttpException();
         }
-        [$status, , $body] = ExecutorClient::fetch('/store/' . $key);
+        [$status, , $body] = ExecutorClient::fetch('/store/' . $key, $sink);
         if ($status !== 200) {
             self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение вложения');
         }

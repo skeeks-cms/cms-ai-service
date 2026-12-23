@@ -84,7 +84,7 @@ final class Clients
             throw new ForbiddenHttpException('Войдите, чтобы продолжить.');
         }
         if (!self::admits($user)) {
-            throw new ForbiddenHttpException(self::SOON);
+            throw new DoorClosedException(self::SOON);
         }
         $deal = (int)Space::current();
         if ($deal !== Space::PERSONAL && !self::uses($deal, $user)) {

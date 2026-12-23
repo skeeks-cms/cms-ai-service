@@ -25,4 +25,10 @@ if (!empty($params['cmsAi']['units'])) {
     ];
 }
 
+// The interface of the chat for clients (step К1-2): only where the project has clients on; the address does not exist otherwise.
+if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
+    $config['controllerMap']['ai-client'] = \skeeks\cms\ai\service\controllers\ClientApiController::class;
+    $config['components']['urlManager']['rules']['ai-client/<op:[a-z-]+>'] = 'ai-client/index';
+}
+
 return $config;

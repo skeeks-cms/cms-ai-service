@@ -1,0 +1,131 @@
+# Интерфейс `skeeks-ai`: чат клиента
+
+Для пакета `cms-ai-client` (сайт `skeeks-ai.ru`). К интерфейсу обращается **сервер сайта**, не браузер: ключ человека в страницу не попадает. Код — `ClientApiController`, вход — `ClientSite`; проверка — `tests/client-api-http.php`.
+
+## Вход
+
+Один постоянный клиент сервера входа CRM, `client_id` = `skeeks-ai-site`. Заводится на CRM:
+
+```
+php yii cms-ai-client/site --redirect=https://skeeks-ai.ru/<путь возврата>   # первый раз: секрет показывается один раз
+php yii cms-ai-client/site --new-secret                                      # новый секрет, прежний сразу перестаёт действовать; люди остаются в системе
+php yii cms-ai-client/site                                                   # что заведено, без секрета
+```
+
+Адрес возврата — только `https://`; `http://localhost` и `http://127.0.0.1` принимаются на стенде. Секрет хранится в настройках сайта вне репозитория.
+
+1. Сайт запоминает в своём сеансе случайные `state` и `code_verifier` и отправляет браузер на `GET <CRM>/cms/oauth/authorize` с `response_type=code`, `client_id`, `redirect_uri` (точно как заведён), `resource=<CRM>/ai-client`, `scope=skeeks-ai.chat`, `state`, `code_challenge` (S256 от `code_verifier`), `code_challenge_method=S256`.
+2. CRM просит войти и показывает экран согласия. Он показывается при каждом входе.
+3. Человек возвращается с `code` и `state` или с `error=access_denied`. Сайт сверяет `state` со своим сеансом: не совпал — вход не продолжать.
+4. `POST <CRM>/cms/oauth/token`: `grant_type=authorization_code`, `code`, `redirect_uri`, `code_verifier`, `client_id`, `client_secret`. Код живёт 5 минут и годится один раз.
+5. Ответ: `access_token`, `expires_in` (секунд), `refresh_token`, `refresh_token_expires_in`. Хранить в сеансе сайта в зашифрованном виде.
+
+**Обновление.** До конца срока или после ответа 401 — `POST /cms/oauth/token` с `grant_type=refresh_token`, `refresh_token`, `client_id`, `client_secret`. Приходит новая пара. Прежний `refresh_token` использовать второй раз нельзя: сервер сочтёт его украденным и закроет сеанс. Поэтому обновление — под блокировкой сеанса, новая пара сохраняется до первого запроса с ней. Ответ 400 — сеанс закрыт, нужен новый вход.
+
+**Выход.** `POST /ai-client/logout`, затем сайт удаляет свой сеанс. Закрывается только этот сеанс, другие устройства работают. Человек может закрыть все сеансы сам: профиль SkeekS, «Подключённые приложения».
+
+При входе администратора «от имени пользователя» ключ не выдаётся. Ключ чата не открывает REST CRM и MCP; ключи REST, MCP и других приложений не открывают чат.
+
+## Запросы
+
+`GET|POST <CRM>/ai-client/<операция>?profile=<профиль>`, заголовок `Authorization: Bearer <access_token>`. Тело POST — JSON до 256 КБ. `profile` нужен везде, кроме `profiles` и `logout`; берётся из ответа `profiles` и проверяется в каждом запросе. Cookie не используются и не ставятся.
+
+### Ошибки
+
+`{"error": "текст для человека", "code": "…"}`. Текст можно показывать как есть.
+
+| HTTP | `code` | Что делать |
+|---|---|---|
+| 400 | `bad_request` | показать текст |
+| 401 | `unauthorized` | обновить ключ, не вышло — вход |
+| 403 | `door_closed` | экран «Доступ скоро откроется» |
+| 403 | `forbidden` | нет права на это действие |
+| 404 | `not_found` | нет или чужое — не различаются; если профиль пропал, заново спросить `profiles` |
+| 405 | `method` | ошибка сайта: не тот метод |
+| 409 | `conflict` | состояние изменилось или действие сейчас невозможно; показать текст, перечитать чат |
+| 410 | `gone` | файл удалён по сроку или вместе с проектом |
+| 413 | `too_large` | файл или запрос слишком большой |
+| 429 | `limit` | закончились юниты или уже идёт поручение; показать текст |
+| 503, 507 | `unavailable`, `no_space` | повторить позже |
+| 500 | `failed` | повторить позже |
+
+## Профили
+
+`GET profiles` → `person` {id, name}, `profiles` [{key, kind: `company`|`personal`, name, service, active, reason, balance, termEnd, termEndText, default, gift?}].
+
+- `active: false` — новые поручения не принимаются, причина в `reason`; чаты можно читать.
+- У личного профиля без услуги `key` = `personal`; `gift` {units, days} — что появится с первым сообщением, `null` — подарка не будет, причина в `reason`. После первого сообщения `message` возвращает `profile` — дальше использовать его; `personal` тоже продолжает работать.
+- При первом входе открывать профиль с `default: true`, дальше — последний выбор человека.
+
+## Чаты
+
+| Операция | Параметры | Ответ |
+|---|---|---|
+| `GET sidebar` | `recent`? | `pinned`, `projects` (с последними чатами), `recent`, `recentMore`, `closed` |
+| `GET search` | `q` | `projects`, `chats`, `more` |
+| `GET new` | `project`? | состояние ещё не начатого чата |
+| `GET chat` | `chat` | состояние чата и `poll` |
+| `GET events` | `chat`, `after` — номер последнего события | `events` [{id, run, type, text, at}], `run`, `poll` |
+| `POST message` | `message` (до 1800 знаков), `clientKey` (16–64 знака `A-Za-z0-9_-`), `chatId` или `project`?, `model`?, `approval`? | {id, status, chatId, profile, poll} |
+| `POST steer` | `chatId`, `runId`, `message` | дополнение к идущему поручению |
+| `POST cancel` | `chatId`, `runId` | остановка |
+| `POST confirm`, `reject` | `chatId`, `id` действия из `pending` | |
+| `POST approval` | `chatId`, `mode`: `ask`\|`auto` | `approval` |
+| `GET revert-plan` | `chat`, `message` | что вернётся |
+| `POST revert` | `chatId`, `message` | поручение возврата |
+| `POST rename`, `pin`, `move`, `delete` | `chatId` и `title` / `pinned` / `project` (число или `null`) | |
+| `GET usage` | `chat`? | расход в юнитах: `mine`, `mineByChat`, `mineByProject`, `units`, `limits` |
+
+- **Состояние чата**: `chatId`, `title`, `history`, `files`, `models` [{code, title, available}], `model`, `units`, `limitNotice`, `approval`, `pending`, `actions`, `proposal`, `run`, `events`, `steps`, `runStats`, `context`, `project`, `workspace`, `moving`. Имён движков и токенов нет. `available: false` — модель доступна только в новом чате.
+- **Повтор.** `clientKey` создаётся один раз на сообщение. Повтор с тем же ключом возвращает то же поручение: при обрыве связи повторять именно так.
+- **Вложения**: `multipart/form-data`, поле `data` — тот же JSON, файлы — `files[]`, до 4 файлов по 25 МБ.
+- `units.refusal` известен заранее: пока он есть, поле ввода закрыть и показать его. `units.gift` — подарок с первым сообщением.
+- `run.status`: `queued` — ждёт очереди (поручения всех клиентов выполняются по одному, ожидание до 30 минут), `running`, `succeeded`, `failed`, `canceled`.
+
+### Как часто спрашивать о ходе работы
+
+Темп задаёт сервер: `poll` — через сколько миллисекунд спросить `events` снова, `null` — ничего не выполняется, не спрашивать. Сейчас: в очереди 8 с, в работе 2 с первые 20 секунд, 4 с до двух минут, дальше 8 с.
+
+- Спрашивать только об открытом чате и не посылать новый запрос, пока не пришёл ответ.
+- Вкладка скрыта — раз в 30 секунд, при возвращении на вкладку спросить сразу.
+- При ошибке сети или 5xx удваивать паузу до минуты.
+
+Замер 23.12.2026 на стенде в Docker (без отладки, с кешем): один ответ — около 150 мс, столько же занимает пустой ответ сайта; 26 запросов к базе. Опрос раз в 2 секунды: 1 чат — 0,08 ядра, 5 чатов — 0,41, 20 чатов — 1,41, без ошибок. Нагрузку определяет частота, а не сам опрос. На боевом измерить заново.
+
+## Файлы
+
+`chat` — черновик чата, `project` — проект; указывается одно из двух.
+
+| Операция | Параметры |
+|---|---|
+| `GET files` | список: `files` [{path, name, size, kind, sha, …}], `canWrite`, `usage` |
+| `GET file` | `path` → байты; заголовок `X-Skeeks-AI-Sha` — версия |
+| `GET attachment` | `chat`, `id` → байты вложения |
+| `GET archive` | `path`? → ZIP |
+| `GET diff` | `chat`, `path`? |
+| `POST file-upload` | в адресе `path`, `chat` или `project`, `expect` (версия, которую заменяем; `none` — файла не должно быть); тело — байты файла, до 50 МБ |
+| `POST file-delete` | `path`, `chatId` или `project` |
+| `POST file-transfer`, `file-refresh` | `chatId`, `files`?, `resolutions`? |
+| `POST file-dismiss` | `chatId` |
+| `POST file-save` | `chatId`, `id` вложения, `path` |
+| `GET trash`, `POST trash-files`, `trash-restore` | `project`; `confirm` — название проекта; `id` записи |
+
+Показывать на странице можно только растровые картинки, остальное приходит на сохранение. HTML клиента сайт показывает лишь в рамке с пустым `sandbox`, никогда — по адресу самого сайта. Сервер сайта передаёт байты потоком и сохраняет заголовки `Content-Disposition`, `Content-Security-Policy` и `X-Content-Type-Options`.
+
+## Проекты
+
+| Операция | Параметры |
+|---|---|
+| `GET projects` | `state`: `active`, `archived`, `deleted` |
+| `GET project`, `project-chats` | `project`, `offset`? |
+| `GET project-people` | `project`, `q`? — кого можно добавить |
+| `GET project-settings`, `POST project-settings-save` | `project`; `instructions`, `skills`, `revision` |
+| `GET project-sites` | `q`? — сайты, которые студия открыла услуге |
+| `POST project-create` | `name`, `description`?, `key` (как `clientKey`), `site`? |
+| `POST project-update` | `project`, `name`?, `description`? |
+| `POST project-archive`, `project-unarchive`, `project-restore` | `project` |
+| `POST project-delete` | `project`, `confirm` — название |
+| `POST project-member-add`, `project-member-remove` | `project`, `user` |
+| `POST project-site` | `project`, `site` (`quick_site:5`) или `null` — снять |
+
+Проект: `id`, `name`, `description`, `state`, `role`, `canEdit`, `canManage`, `members`, `site`, `canChooseSite`. До первого сообщения в личном профиле проект создать нельзя (409).

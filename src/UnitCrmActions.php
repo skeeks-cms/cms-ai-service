@@ -87,7 +87,7 @@ final class UnitCrmActions
         // The column of the services list: the balance and the term of a service with an account. Only defined, not shown:
         // most services have nothing to do with SkeekS AI, an employee adds the column in the settings of the list.
         $map['index'] = ['grid' => ['columns' => ['aiUnits' => ['format' => 'raw', 'label' => 'SkeekS AI', 'value' => [self::class, 'column']]]]];
-        return $map;
+        return $map + ClientCrmActions::actionsMap();
     }
 
     /** The same windows as actions of a row of the section «SkeekS AI»: «Начислить», «Докупить», «Корректировка». */
@@ -356,9 +356,11 @@ JS;
             $rows .= self::row('globe', 'Проект', $sites[$site] ?? 'Проект №' . $site, 'Новые чаты проекта тратят юниты этой услуги',
                 CrmContactBlockWidget::iconButton('close', 'Отвязать проект', ['onclick' => self::open($deal, UnitForm::UNBIND, ['site' => $site])]));
         }
-        if (!$state['projects']) {
+        $client = ClientCrmActions::rows($deal);
+        if (!$state['projects'] && $client === '') {
             $rows .= Html::tag('div', 'Проектов нет: никто не тратит юниты этой услуги. Привяжите проект.', ['class' => 'sx-contact-empty']);
         }
+        $rows .= $client;
         // The last entries of the journal.
         $entries = (new Query())->from(UnitAccount::ENTRY)->where(['account_id' => (int)$account['id']])->orderBy(['id' => SORT_DESC])->limit(self::RECENT)->all();
         $names = UnitCrm::userNames(array_merge(array_column($entries, 'user_id'), array_column($entries, 'created_by')));
@@ -446,12 +448,13 @@ JS;
             ($amount > 0 ? '+' : '') . UnitCrm::units($amount), implode(' · ', $note), $actions);
     }
 
-    private static function row(string $icon, string $label, string $value, ?string $note, string $actions = '', string $extraHtml = ''): string
+    /** A row of the block; also of ClientCrmActions. $extraHtml is trusted. */
+    public static function row(string $icon, string $label, string $value, ?string $note, string $actions = '', string $extraHtml = ''): string
     {
         return Html::tag('div',
             Html::tag('span', CrmContactBlockWidget::icon($icon, 16), ['class' => 'sx-contact-icon'])
             . Html::tag('div', Html::tag('span', Html::encode($label), ['class' => 'sx-contact-label'])
-                . Html::tag('span', Html::encode($value), ['class' => 'sx-contact-value'])
+                . ($value !== '' ? Html::tag('span', Html::encode($value), ['class' => 'sx-contact-value']) : '')
                 . ($note !== null && $note !== '' ? Html::tag('span', Html::encode($note), ['class' => 'sx-contact-note']) : '')
                 . $extraHtml, ['class' => 'sx-contact-body'])
             . ($actions !== '' ? Html::tag('div', $actions, ['class' => 'sx-contact-actions']) : ''),

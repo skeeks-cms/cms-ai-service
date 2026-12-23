@@ -11,6 +11,7 @@
 use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
+use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\CrmLinkKind;
 use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\RunJobHandler;
@@ -79,6 +80,11 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
     $config['components']['dealAccess']['areas'][Clients::AREA] = [
         'name' => 'SkeekS AI', 'levels' => [Clients::LEVEL => 'Пользоваться'], 'priority' => 700,
         'hint' => 'Чат с помощником за счёт юнитов услуги. Если услугой пользуются все контакты компании, отдельно выдавать не нужно',
+    ];
+    // The key of the site with the chat: a resource of its own with one scope (ClientSite, step К1-2).
+    $config['components']['oauth2Server'] = [
+        'resources' => [ClientSite::RESOURCE => ['route' => [ClientSite::ROUTE], 'scopes' => [ClientSite::SCOPE]]],
+        'scopeLabels' => [ClientSite::SCOPE => ['group' => 'SkeekS AI', 'title' => 'Чат SkeekS AI']],
     ];
     $config['components']['notifications']['kinds'][Gifts::KIND_LIMIT] = ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
 }
