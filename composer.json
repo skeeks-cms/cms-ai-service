@@ -24,7 +24,7 @@
         "skeeks/cms-oauth2-server": "^1.0.1 || dev-master"
     },
     "conflict": {
-        "skeeks/cms-ai": "<1.3"
+        "skeeks/cms-ai": "<1.4"
     },
     "autoload": {
         "psr-4": {
