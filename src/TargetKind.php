@@ -58,6 +58,25 @@ abstract class TargetKind extends BaseObject
      */
     abstract public function revoke(int $id, string $ref): void;
 
+    /**
+     * May the assistant do this in the mode «Подтверждать за меня» by itself (RunActions)? The list of what is allowed lives
+     * here, beside the rights: whatever is not in it — an unknown tool, field or value — is `ask`. A kind without a list always asks.
+     *
+     *   $action   tool; args — what would be sent; now — the record as it is (null — there is none or it was not read); parent —
+     *             what a new record is made in; file — [name, size, text?] of an upload, its bytes are not in args
+     *   $context  url, address — of the site; made — records made in this chat, `<object>:<number>`
+     *
+     * decision — do, ask (reason for the employee) or no (reason for the assistant, nothing will be done); title — what it is,
+     * in words of a person; object — the type of the record; patch — arguments to put over the sent ones (`attributes` and
+     * `config` are merged by key); notice — what the assistant should know about the result.
+     *
+     * @return array{decision:string,reason?:string,title?:string,object?:string,patch?:array,notice?:string}
+     */
+    public function judge(array $action, array $context): array
+    {
+        return ['decision' => 'ask', 'reason' => 'На этом сайте каждое изменение подтверждает сотрудник.'];
+    }
+
     // ---------- choosing and cards; a kind without them is attached by its number only ----------
 
     /**

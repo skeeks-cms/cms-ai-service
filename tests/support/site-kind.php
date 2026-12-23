@@ -69,6 +69,14 @@ final class TestSiteTarget extends TargetKind
         return ['key' => $key, 'expires_at' => time() + $seconds];
     }
 
+    /** What the kind says of an action in the mode «Подтверждать за меня»; null — no list, as every kind without one. @var callable|null */
+    public static $judge = null;
+
+    public function judge(array $action, array $context): array
+    {
+        return self::$judge ? (self::$judge)($action, $context) : parent::judge($action, $context);
+    }
+
     public function revoke(int $id, string $ref): void
     {
         self::$calls[] = ['revoke', $id, $ref];

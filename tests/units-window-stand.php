@@ -174,7 +174,7 @@ $leaks = static function ($data) use ($secret): array {
     return array_values(array_filter($secret, static fn($s) => str_contains($json, $s)));
 };
 $rowKeys = ['runs', 'input', 'cached', 'output', 'cost', 'unpriced', 'units', 'unitsUnknown', 'seconds'];
-$stateKeys = ['chatId', 'title', 'engine', 'engines', 'models', 'model', 'effort', 'engineEfforts', 'engineTitles', 'setupNotice', 'limitNotice', 'project', 'projectNotice', 'moving', 'movingTo',
+$stateKeys = ['chatId', 'title', 'engine', 'engines', 'models', 'model', 'effort', 'engineEfforts', 'engineTitles', 'setupNotice', 'limitNotice', 'approval', 'actions', 'project', 'projectNotice', 'moving', 'movingTo',
     'units', 'record', 'history', 'files', 'pending', 'proposal', 'run', 'events', 'steps', 'runStats', 'context', 'lastEventId'];
 $sorted = static function (array $keys): array {
     sort($keys);

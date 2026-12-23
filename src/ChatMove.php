@@ -106,7 +106,7 @@ final class ChatMove
                 self::forget($id);
                 return self::fresh($id);
             }
-            $shas = self::objects($id, $from);
+            $shas = array_values(array_unique(array_merge(self::objects($id, $from), RunActions::chatObjects($id, $from))));
             $draft = null;
             if ($shas || Workspace::delivered($id)) {
                 [$status, $data] = ExecutorClient::json('POST', '/workspaces/' . $from . '/chats/' . $id . '/move',
@@ -130,8 +130,10 @@ final class ChatMove
                 $db->createCommand('UPDATE ' . ChatApi::ATTACHMENT . ' a INNER JOIN ' . ChatApi::MESSAGE . " m ON m.id = a.message_id
                     SET a.store_key = CONCAT(:to, '/', SUBSTRING_INDEX(a.store_key, '/', -1)) WHERE m.chat_id = :c AND a.store_key LIKE :from",
                     [':to' => $to, ':c' => $id, ':from' => $from . '/%'])->execute();
-                // The proposal was for the former project; the account is taken anew with the next run.
-                $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $to, 'move_project_id' => null, 'transfer_proposal' => null, 'account_id' => null]
+                RunActions::moved($id, $from, $to);
+                // The proposal was for the former project; the account is taken anew with the next run; another project asks
+                // before every change, whatever site it has (Approval).
+                $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $to, 'move_project_id' => null, 'transfer_proposal' => null, 'account_id' => null, 'approval' => null, 'approval_record' => null]
                     + Workspace::draftFields($draft), ['id' => $id])->execute();
             });
             return self::fresh($id);

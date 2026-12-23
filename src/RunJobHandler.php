@@ -43,6 +43,8 @@ final class RunJobHandler extends AbstractJobHandler
     ];
     /** The contract of POST /runs: 2 — a list of targets, each with its key, and a link key (skeeks-ai-runner after 1.1). */
     public const CONTRACT = 2;
+    /** The contract of a run in the mode «Подтверждать за меня» only: changes of the site inside the run, agentAct (after 1.2.1). */
+    public const CONTRACT_APPROVAL = 3;
 
     public static function timing(): array
     {
@@ -192,6 +194,14 @@ final class RunJobHandler extends AbstractJobHandler
             $reporter->setStage('agent', 'Сайт проекта не ответил, спрошу ещё раз');
             $context->requestRequeue(RunTargets::PAUSE);
         }
+        if (Approval::ofRun($run)) {
+            // This mode is the work with the site and nothing else: without it the run does not begin.
+            if ($site['state'] !== 'ready') {
+                self::close($run, 'failed', 'Поручение не начато: ' . ($site['reason'] ?? 'у проекта больше нет сайта.') . ' В режиме «Подтверждать за меня» помощник работает только с сайтом проекта.');
+                return null;
+            }
+            $token = null;
+        }
         // What the engine and the employee are told about a closed site (RunBridge: agentStart).
         $state = json_decode((string)$run['state'], true) ?: [];
         $notice = $site['state'] === 'closed' ? $site['reason'] : null;
@@ -234,10 +244,11 @@ final class RunJobHandler extends AbstractJobHandler
         // The chat's project; the CRM content of the run is bounded by the chat's own site (bridge operation `get`).
         $project = (int)$chat['ai_project_id'];
         $body = [
-            'version' => self::CONTRACT, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
+            'version' => Approval::ofRun($run) ? self::CONTRACT_APPROVAL : self::CONTRACT, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
             'project' => ['kind' => 'project', 'id' => $project],
             'workspace' => ['project' => $project, 'chat' => (int)$run['chat_id'], 'mode' => 'project'],
             'targets' => $targets,
+        ] + (Approval::ofRun($run) ? ['approval' => Approval::AUTO] : []) + [
             'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
         ];
         [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $link);
@@ -260,6 +271,10 @@ final class RunJobHandler extends AbstractJobHandler
         }
         if ($status >= 400 && $status < 500) {
             $reason = is_array($answer) ? (string)($answer['error'] ?? '') : '';
+            if ($status === 400 && str_contains($reason, 'версия договора') && Approval::ofRun($run)) {
+                self::close($run, 'failed', 'Исполнитель SkeekS AI ещё не умеет работать в режиме «Подтверждать за меня». Включите «Спрашивать разрешение» и повторите поручение или сообщите администратору.');
+                throw new JobPermanentException('Исполнитель не понимает договор ' . self::CONTRACT_APPROVAL . ': обновите skeeks-ai-runner. ' . mb_substr($reason, 0, 200));
+            }
             if ($status === 400 && str_contains($reason, 'версия договора')) {
                 // An executor from before this contract (skeeks-ai-runner up to 1.1): it is updated first, the CRM after it.
                 self::close($run, 'failed', 'Исполнитель SkeekS AI ещё не обновлён и не принимает поручения от этой версии CRM. Сообщите администратору.');

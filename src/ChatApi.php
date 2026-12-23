@@ -99,6 +99,7 @@ final class ChatApi
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
             'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $projectId),
+            'approval' => Approval::view(null, $projectId), 'actions' => [],
             'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => ProjectTargets::view((int)$project['id'])] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
             'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
             + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
@@ -202,6 +203,9 @@ final class ChatApi
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'record' => $record,
+            // How changes are confirmed (Approval), null — nothing to choose; what was done on the site, under the answers.
+            'approval' => $open ? Approval::view($chat, (int)$project['id']) : null,
+            'actions' => (object)RunActions::shown((int)$chat['id']),
             // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
             'project' => $open ? Projects::info($project) + ['links' => $links, 'target' => ProjectTargets::view((int)$project['id'])] : null,
             'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0), 'movingTo' => self::movingTo($chat),
@@ -231,7 +235,8 @@ final class ChatApi
      *
      * A new chat opens in the project $data['project']; without it — among the employee's chats without a project. A chat
      * keeps its project; ChatApi::move changes it. $data['record'] — `cms_deal:15`, the record a new chat is opened from: the
-     * assistant is told of it, unless the project is linked to it already.
+     * assistant is told of it, unless the project is linked to it already. $data['approval'] — `auto` for a new chat: the mode
+     * «Подтверждать за меня» from its first message (Approval); the mode of a chat that is there is changed by Approval::set.
      *
      * @param array $files [['name' => string, 'bytes' => string]]
      */
@@ -275,6 +280,7 @@ final class ChatApi
                 $projectId = (int)$known['ai_project_id'];
                 self::ensureFiles($known);
                 Projects::ofChat($known, Projects::EDIT);
+                self::ensureApproved($known);
             } elseif (isset($data['project'])) {
                 $projectId = (int)Projects::require((int)$data['project'], Projects::EDIT)['id'];
             }
@@ -315,6 +321,7 @@ final class ChatApi
                 if ((int)$chat['ai_project_id'] !== $projectId) {
                     throw new ConflictHttpException('Чат перенесён в другой проект — отправьте сообщение ещё раз.');
                 }
+                self::ensureApproved($chat);
                 self::ensureEngine($chat, $scope['owner_id']);
                 self::reconcile($chatId);
                 if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
@@ -344,11 +351,13 @@ final class ChatApi
                 if (isset($data['project'])) {
                     Projects::require($projectId, Projects::EDIT, true);
                 }
+                $record = ($data['approval'] ?? null) === Approval::AUTO ? Approval::allow(null, $projectId) : null;
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // The new chat gets the account of its project (nobody else can lock a chat not written yet).
                 $account = UnitGate::accept($scope['site_id'], null, $engine, $model, true, $projectId);
                 $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $projectId] + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(),
+                    'approval' => $record !== null ? Approval::AUTO : null, 'approval_record' => $record,
                     'record_kind' => $own['kind'] ?? null, 'record_id' => $own['record_id'] ?? null,
                 ] + (($own = UnitGate::remembered($account, $projectId)) !== null ? ['account_id' => $own] : []))->execute();
                 $chatId = (int)$db->lastInsertID;
@@ -365,7 +374,7 @@ final class ChatApi
             $chat['model'] = $model !== '' ? $model : null;
             $chat['effort'] = $effort !== '' ? $effort : null;
             $db->createCommand()->insert(self::MESSAGE, [
-                'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(),
+                'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(), 'approval' => Approval::of($chat) ? Approval::AUTO : null,
             ])->execute();
             $messageId = (int)$db->lastInsertID;
             foreach ($files as $file) {
@@ -453,7 +462,7 @@ final class ChatApi
             if (!$pending || ($pending['id'] ?? null) !== $pendingId) {
                 throw new ConflictHttpException('Действие уже обработано.');
             }
-            self::assistant($chatId, 'Действие отклонено, изменений не было.', null);
+            self::assistant($chatId, 'Действие отклонено, изменений не было.', null, Approval::of($chat) ? Approval::AUTO : null);
         });
     }
 
@@ -504,7 +513,7 @@ final class ChatApi
             Projects::ofChat(self::find($chatId));
             $db = Yii::$app->db;
             $db->createCommand()->insert(self::MESSAGE, [
-                'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(),
+                'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(), 'approval' => $run['approval'] ?? null,
             ])->execute();
             $db->createCommand()->update(self::CHAT, ['updated_at' => time()], ['id' => $chatId])->execute();
             self::event($run, 'steer', 'Учитываю ваше сообщение');
@@ -845,6 +854,14 @@ final class ChatApi
         }
     }
 
+    /** «Подтверждать за меня» works with the site only: closed, the order is not taken and nothing of it is written. */
+    private static function ensureApproved(array $chat): void
+    {
+        if (Approval::of($chat) && ($refusal = Approval::closed($chat)) !== null) {
+            throw new ConflictHttpException($refusal);
+        }
+    }
+
     public static function findRun(int $runId): array
     {
         $run = (new Query())->from(self::RUN)->where(['id' => $runId])->one();
@@ -876,7 +893,7 @@ final class ChatApi
      */
     public static function finish(array $run, string $status, string $text, ?array $pending, array $attachments = [], ?array $proposal = null): int
     {
-        $messageId = self::assistant((int)$run['chat_id'], $text, $pending);
+        $messageId = self::assistant((int)$run['chat_id'], $text, $pending, $run['approval'] ?? null);
         foreach ($attachments as $file) {
             Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
                 'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'kind' => $file['kind'],
@@ -938,6 +955,11 @@ final class ChatApi
     {
         $db = Yii::$app->db;
         $userId = (int)Yii::$app->user->id;
+        // The run keeps the mode of its chat; «Подтверждать за меня» never gets a key of the CRM (Approval).
+        $auto = Approval::of($chat);
+        if ($auto && $confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site') {
+            throw new ConflictHttpException('В режиме «Подтверждать за меня» CRM закрыта. Включите «Спрашивать разрешение» и подтвердите действие ещё раз.');
+        }
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
         $limit = ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60;
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
@@ -946,8 +968,8 @@ final class ChatApi
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
             'engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null, 'status' => 'queued', 'state' => '{}',
-            'time_limit' => $limit,
-            'credential' => RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)),
+            'time_limit' => $limit, 'approval' => $auto ? Approval::AUTO : null,
+            'credential' => $auto ? null : RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)),
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
         ])->execute();
         $runId = (int)$db->lastInsertID;
@@ -976,10 +998,11 @@ final class ChatApi
         Yii::$app->db->createCommand()->update(self::RUN, ['job_run_id' => $job->id], ['id' => $runId])->execute();
     }
 
-    private static function assistant(int $chatId, string $text, ?array $pending): int
+    /** $approval — the mode of the run that answers: only such answers reach the sessions of «Подтверждать за меня». */
+    private static function assistant(int $chatId, string $text, ?array $pending, ?string $approval = null): int
     {
         $db = Yii::$app->db;
-        $db->createCommand()->insert(self::MESSAGE, ['chat_id' => $chatId, 'role' => 'assistant', 'text' => $text, 'created_at' => time()])->execute();
+        $db->createCommand()->insert(self::MESSAGE, ['chat_id' => $chatId, 'role' => 'assistant', 'text' => $text, 'created_at' => time(), 'approval' => $approval])->execute();
         $id = (int)$db->lastInsertID;
         $db->createCommand()->update(self::CHAT, [
             'updated_at' => time(), 'pending' => $pending ? json_encode($pending, JSON_THROW_ON_ERROR) : null,
@@ -1056,7 +1079,7 @@ final class ChatApi
     /** The executor's internal fields stay on the server; the client needs the tool and arguments to show. */
     private static function publicPending(?array $pending): ?array
     {
-        return $pending ? ['id' => $pending['id'], 'tool' => $pending['tool'] ?? '', 'args' => $pending['args'] ?? [],
+        return $pending ? (is_string($pending['reason'] ?? null) ? ['reason' => $pending['reason']] : []) + ['id' => $pending['id'], 'tool' => $pending['tool'] ?? '', 'args' => $pending['args'] ?? [],
             // Where it will be done: «Действие на сайте …» or «Действие в CRM».
             'target' => array_intersect_key(($pending['target'] ?? []) + ['kind' => 'crm'], ['kind' => 1, 'name' => 1])] : null;
     }

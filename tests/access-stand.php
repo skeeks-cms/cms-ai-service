@@ -213,6 +213,7 @@ try {
         '/ai-panel/api?op=reject' => ['chatId' => '{A}', 'id' => 'x'],
         '/ai-panel/api?op=cancel' => ['chatId' => '{A}', 'runId' => '{R}'],
         '/ai-panel/api?op=steer' => ['chatId' => '{A}', 'runId' => '{R}', 'message' => 'x'],
+        '/ai-panel/api?op=approval' => ['chatId' => '{A}', 'mode' => 'ask'],
         '/ai-panel/api?op=settings' => ['instructions' => '', 'skills' => '', 'revision' => 0],
         '/ai-panel/api?op=rename' => ['chatId' => '{A}', 'title' => 'x'],
         '/ai-panel/api?op=delete' => ['chatId' => '{A}'],
@@ -276,6 +277,9 @@ try {
     expect('link key: another run of the chat', $bridge('owner', ['op' => 'get', 'id' => $chatA, 'run' => $runA]), 403);
     expect('link key: another chat', $bridge('owner', ['op' => 'get', 'id' => $chatB]), 403);
     expect('link key: a finished run', $bridge('owner', ['op' => 'get', 'id' => $chatA], null, 'succeeded'), 403);
+    // An ordinary run never writes on a site by itself, and nobody's action is reported by another run's key.
+    expect('link key: a change of the site by an ordinary run', $bridge('owner', ['op' => 'agentAct', 'id' => $chatA, 'ref' => str_repeat('a', 20), 'tool' => 'cms_tree_update', 'args' => ['id' => 1]]), 403);
+    expect('link key: a change of the site in another chat', $bridge('owner', ['op' => 'agentActed', 'id' => $chatB, 'ref' => str_repeat('a', 20), 'state' => 'done']), 403);
     foreach (['settings', 'saveSettings', 'draftStep', 'nothing'] as $op) {
         expect("link key: $op is no operation of a run", $bridge('owner', ['op' => $op, 'id' => $chatA, 'project' => $project]), 403);
     }
@@ -320,6 +324,7 @@ try {
     expect('grantee reject other', $post('reject', ['chatId' => $chatA, 'id' => 'x']), 404);
     expect('grantee cancel other', $post('cancel', ['chatId' => $chatA, 'runId' => $runA]), 404);
     expect('grantee cancel other run through own chat', $post('cancel', ['chatId' => $chatB, 'runId' => $runA]), 404);
+    expect('grantee mode of other', [$post('approval', ['chatId' => $chatA, 'mode' => 'auto']), $post('approval', ['chatId' => $chatA, 'mode' => 'ask'])], [[404, 404]]);
     expect('grantee steer other', $post('steer', ['chatId' => $chatA, 'runId' => $runA, 'message' => 'x']), 404);
     expect('grantee rename other', $post('rename', ['chatId' => $chatA, 'title' => 'x']), 404);
     expect('grantee delete other', $post('delete', ['chatId' => $chatA]), 404);

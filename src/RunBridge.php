@@ -20,7 +20,7 @@ use yii\web\HttpException;
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed'];
     /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
     private const INDEX_FILES = 500;
     /** Size of a saved checkpoint of a released run (JSON). */
@@ -196,7 +196,7 @@ final class RunBridge
         }
         $path = $record['path'] ?? null;
         $site = $record['target'] === 'site' ? RunTargets::issued((int)$run['id']) : null;
-        if (!$site || !is_string($path) || strlen($path) > 1000 || !preg_match('~^/(?!/)[^\s\\\\<>"()\[\]]*$~D', $path)) {
+        if (!$site || !is_string($path) || !RunActions::path($path)) {
             return null;
         }
         return ['url' => rtrim($site['public_url'] ?: $site['url'], '/') . $path, 'label' => ($record['file'] ?? false) ? 'Открыть файл на сайте' : 'Открыть страницу сайта'];
@@ -262,11 +262,15 @@ final class RunBridge
      * without one), `record` — the record of the CRM whose card the chat was opened from. Names of records are only those the
      * employee of the run sees now (ProjectLinks); the rest are `closed`.
      */
-    private static function chatContext(array $chat): array
+    private static function chatContext(array $chat, bool $siteOnly): array
     {
         $id = (int)$chat['ai_project_id'];
         $project = Projects::row($id);
         $ordinary = $project && $project['kind'] === Projects::PROJECT;
+        if ($siteOnly) {
+            // «Подтверждать за меня» writes to a site open to everybody: nothing of the CRM, not even names of records.
+            return ['project' => $ordinary ? ['id' => $id, 'name' => (string)$project['name'], 'description' => (string)$project['description'], 'links' => []] : null, 'record' => null];
+        }
         $refs = $ordinary ? ProjectLinks::refs($id) : [];
         $own = ChatApi::recordRef($chat, $refs);
         $links = ProjectLinks::forRun(array_merge($own ? [$own] : [], $refs));
@@ -282,6 +286,10 @@ final class RunBridge
         if (!$run || !$job || $job->job_type !== ChatApi::JOB_TYPE
             || (int)$run['created_by'] !== (int)$chat['owner_id'] || (int)$run['created_by'] !== (int)Yii::$app->user->id) {
             throw new ForbiddenHttpException();
+        }
+        // A change begun before the run was closed: its result is still worth knowing (the link key is this run's, `ref` — ours).
+        if ($op === 'agentActed' && !in_array($run['status'], ChatApi::ACTIVE, true)) {
+            RunActions::end($run, $data);
         }
         // A closed run tells any delivery of it to stop; an active one talks only to its latest delivery.
         if (!in_array($run['status'], ChatApi::ACTIVE, true) || $job->getIsFinished()) {
@@ -318,7 +326,15 @@ final class RunBridge
                     // The project's site: its name when the run works with it, or why it is closed.
                     'site' => $site ? ['name' => $site['name'], 'url' => $site['public_url'] ?: $site['url']]
                         : (isset($state['siteClosed']) ? ['closed' => $state['siteClosed']] : null),
-                ] + self::chatContext($chat);
+                    // «Подтверждать за меня»: changes of an earlier hand-over nobody reported, and what was done on the site —
+                    // the session of the other mode has not seen it (skeeks-ai-runner, README «Запись внутри поручения»).
+                    'approval' => Approval::ofRun($run) ? Approval::AUTO : Approval::ASK,
+                    'openActions' => RunActions::open((int)$chat['id'], $site), 'siteDone' => RunActions::done((int)$chat['id']),
+                ] + self::chatContext($chat, Approval::ofRun($run));
+            case 'agentAct':
+                return RunActions::begin($run, $chat, $data);
+            case 'agentActed':
+                return RunActions::end($run, $data);
             case 'agentHeartbeat':
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
             case 'agentRelease':

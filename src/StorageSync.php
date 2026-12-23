@@ -61,6 +61,7 @@ final class StorageSync
         if ($summary['expired']) {
             $say('info', 'Снимки экрана с истёкшим сроком хранения: ' . $summary['expired'], ['count' => $summary['expired']]);
         }
+        $summary['expiredStates'] = RunActions::expire();
         // Site keys of runs that are over and whose job was lost (RunTargets).
         if ($summary['siteKeys'] = RunTargets::sweep()) {
             $say('warning', 'Ключи сайтов не были отозваны вовремя — отзыв поставлен снова', ['runs' => $summary['siteKeys']]);
@@ -297,7 +298,10 @@ final class StorageSync
         return $count;
     }
 
-    /** sha256 of every live object of the project's store: every attachment row that still has its key. */
+    /**
+     * sha256 of every live object of the project's store: every attachment row that still has its key, and the former states of
+     * the site kept for the way back (RunActions). Whatever keeps a key anywhere else must be added here, or it is cleaned away.
+     */
     public static function liveObjects(int $id): array
     {
         $keys = (new Query())->from(ChatApi::ATTACHMENT)->where(['like', 'store_key', $id . '/%', false])->select('store_key')->distinct()->column();
@@ -307,7 +311,7 @@ final class StorageSync
                 $live[] = substr((string)$key, strlen((string)$id) + 1);
             }
         }
-        return $live;
+        return array_values(array_unique(array_merge($live, RunActions::liveObjects($id))));
     }
 
     /** Screenshots past expires_at lose their key; their bytes go at the next cleanups of the store. */

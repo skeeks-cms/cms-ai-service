@@ -87,6 +87,7 @@ final class ProjectTargets
             Projects::hold($project);
             Projects::require($project, Projects::EDIT);
             Yii::$app->db->createCommand()->delete(self::TABLE, ['ai_project_id' => $project])->execute();
+            Approval::dropProject($project);
             RunTargets::withdrawProject($project);
         });
     }
@@ -208,6 +209,7 @@ final class ProjectTargets
         foreach ((new Query())->from(self::TABLE)->where(['kind' => $kind, 'record_id' => $id])->all() as $row) {
             Yii::$app->db->transaction(static function () use ($row): void {
                 Yii::$app->db->createCommand()->delete(self::TABLE, ['id' => $row['id']])->execute();
+                Approval::dropProject((int)$row['ai_project_id']);
                 RunTargets::withdrawProject((int)$row['ai_project_id']);
             });
         }
@@ -314,9 +316,11 @@ final class ProjectTargets
         $db = Yii::$app->db;
         // Read first, removed by its number: a DELETE by a missing record would lock the gap and stop the neighbours.
         $trashed = (new Query())->from(['t' => self::TABLE])->innerJoin(['p' => Projects::TABLE], 'p.id = t.ai_project_id')
-            ->where(['t.kind' => $kind, 't.record_id' => $id, 'p.state' => Projects::DELETED])->select('t.id')->scalar();
+            ->where(['t.kind' => $kind, 't.record_id' => $id, 'p.state' => Projects::DELETED])->select(['t.id', 't.ai_project_id'])->one();
         if ($trashed) {
+            ['id' => $trashed, 'ai_project_id' => $owner] = $trashed;
             $db->createCommand()->delete(self::TABLE, ['id' => $trashed])->execute();
+            Approval::dropProject((int)$owner);
         }
         try {
             $db->createCommand()->insert(self::TABLE, ['ai_project_id' => $project, 'kind' => $kind, 'record_id' => $id, 'created_by' => Yii::$app->user->id, 'created_at' => time()])->execute();
