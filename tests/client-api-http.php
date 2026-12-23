@@ -2,7 +2,7 @@
 /**
  * The interface `skeeks-ai` over HTTP (platform-plan crm/ai-client.md, step К1-2): the whole sign-in of two people of two services at the
  * sign-in server of the stand — a guest, the screen of consent, the code, the key; every operation with numbers and profiles of the
- * other one; a key revoked, expired, of another resource and of another application; the closed door; «Войти как пользователь»; files.
+ * other one; a request that becomes a deal, also with the door closed; a key revoked, expired, of another resource and of another application; the closed door; «Войти как пользователь»; files.
  *
  * Runs in the php container of a stand whose web application has clients on (params cmsAi.client.enabled, the accounting of units, an
  * executor or its double) and no worker of the queue `ai-agent`. Everything made is removed; the client `skeeks-ai-site` gets its former
@@ -228,7 +228,7 @@ try {
     $ok($before == [(new Query())->from(ChatApi::CHAT)->where(['id' => $chat])->one(), (new Query())->from(Projects::TABLE)->where(['id' => $p])->one()], 'and nothing of hers has changed');
     $named = array_keys((new ReflectionClassConstant(ClientApiController::class, 'OPERATIONS'))->getValue());
     $tried = array_unique(array_map(static fn(string $n): string => explode(' ', $n)[0], array_keys($calls)));
-    $ok(array_values(array_diff($named, $tried, ['profiles', 'logout', 'sidebar', 'search', 'projects', 'project-create', 'project-sites', 'file-upload', 'trash-restore'])) === [], 'every operation that takes a number is in this list');
+    $ok(array_values(array_diff($named, $tried, ['profiles', 'logout', 'request', 'sidebar', 'search', 'projects', 'project-create', 'project-sites', 'file-upload', 'trash-restore'])) === [], 'every operation that takes a number is in this list');
     $ok($api($veraKey, 'file-upload', $pb + ['project' => $p, 'path' => 'a.txt'], 'x', ['Content-Type: application/octet-stream'])['status'] === 404 && $api($veraKey, 'search', $pb + ['q' => 'окна'])['json']['chats'] === [] && $api($veraKey, 'sidebar', $pb)['json']['projects'] === [], 'an upload, the search and the lists');
     foreach (['records', 'payers', 'link', 'settings', 'account', 'send', 'index'] as $op) {
         $ok($api($annaKey, $op, $pa)['status'] === 404, "an operation that is not in the list: $op");
@@ -265,11 +265,57 @@ try {
         }
     }
 
+    // ---------- a request becomes a deal ----------
+    $phone($vera, '+7 926 800-00-01');
+    $phone($vera, '+7 000 800-00-02');
+    $phone($vera, '+7 926 800-00-03', false);
+    $leads = static fn(): array => skeeks\cms\models\CmsLead::find()->andWhere(['like', 'source_ref', 'skeeks-ai:%', false])->andWhere(['cms_user_id' => $users])->orderBy('id')->all();
+    $secret = (string)ClientSite::save(null, true);
+    $veraKey = $signIn($browser($vera), ClientSite::CLIENT_ID, $secret, $redirect, $resource)['access_token'];
+    $consent = ['accepted' => true, 'document' => 'https://skeeks-ai.ru/consent', 'version' => '2026-12-23'];
+    $ask = ['kind' => 'tariff', 'key' => 'req-' . str_repeat('a', 20), 'phone' => '+7 000 999-99-99', 'comment' => "<script>alert(1)</script>\nhttps://evil.example/x\u{202E}", 'consent' => $consent];
+    foreach (['no consent' => ['consent' => null], 'not accepted' => ['consent' => ['accepted' => false] + $consent], 'accepted as a word' => ['consent' => ['accepted' => 'true'] + $consent], 'no version' => ['consent' => ['version' => ''] + $consent], 'a document that is no address' => ['consent' => ['document' => 'javascript:x'] + $consent],
+        'a long comment' => ['comment' => str_repeat('я', 1001)], 'a comment that is no text' => ['comment' => ['x']], 'a phone that is no phone' => ['phone' => 'позвоните'], 'another kind' => ['kind' => 'admin'], 'no key' => ['key' => 'x']] as $what => $change) {
+        $ok($api($veraKey, 'request', [], $change + $ask)['status'] === 400, "a request with $what — refused");
+    }
+    $ok($leads() === [] && $api(null, 'request', [], $ask)['status'] === 401 && $api($veraKey, 'request', $pa, $ask)['status'] === 404 && $leads() === [], 'a guest leaves none, nor does anybody for a service that is not his');
+    $one = $api($veraKey, 'request', $pb, $ask);
+    $deal = $leads()[0] ?? null;
+    $ok($one['status'] === 200 && $one['json'] === ['accepted' => true] && $deal && (int)$deal->cms_company_id === $companies[1] && $deal->source_type === 'api', 'accepted: a deal of the CRM; the answer says nothing more');
+    $ok(str_contains($deal->description, "<script>alert(1)</script>\nhttps://evil.example/x") && !str_contains($deal->description, "\u{202E}") && str_contains($deal->description, 'версия «2026-12-23»') && $deal->source_data['consent']['version'] === '2026-12-23' && abs($deal->source_data['consent']['at'] - time()) < 60, 'the words are kept as text; the consent — document, version, time — is in the deal');
+    $phones = array_map(static fn($p) => preg_replace('/\D/', '', $p->value), skeeks\cms\models\CmsLeadPhone::find()->andWhere(['cms_lead_id' => $deal->id])->all());
+    $ok($phones === ['79268000001'] && str_contains($deal->description, '+7 000 999-99-99'), 'contacts are only confirmed phones the CRM finds right; the typed one is a line of the text');
+    $ok(!$deal->executor_id || $deal->executor_id !== $vera, 'the responsible is chosen by the queue of the CRM');
+    $adminJar = $browser(1);
+    $card = $http('GET', '/~sxx/cms/admin-cms-lead/view?pk=' . $deal->id, [], null, $adminJar);
+    $ok($card['status'] === 200 && str_contains($card['body'], '&lt;script&gt;alert(1)&lt;/script&gt;') && !str_contains($card['body'], '<script>alert(1)</script>') && !preg_match('/href="https:\/\/evil\.example/', $card['body']), 'in the card of the deal it is text: no markup, no link');
+    $ok($api($veraKey, 'request', $pb, $ask)['json'] === ['accepted' => true] && count($leads()) === 1, 'the same request again: the same answer, no second deal');
+    foreach ([1, 2] as $i) {
+        $api($veraKey, 'request', [], ['key' => 'req-' . str_repeat((string)$i, 20)] + $ask);
+    }
+    $fourth = $api($veraKey, 'request', [], ['key' => 'req-' . str_repeat('4', 20)] + $ask);
+    $ok(count($leads()) === 3 && $fourth['status'] === 429 && $fourth['json']['code'] === 'limit' && $api($veraKey, 'request', $pb, $ask)['status'] === 200, 'three a day for a person; a repeat of an accepted one is not refused');
+
     // ---------- the door ----------
     if ($doorFile !== null) {
         $late = $signIn($browser($outside), ClientSite::CLIENT_ID, (string)($secret = ClientSite::save(null, true)), $redirect, $resource);
         $closed = $api($late['access_token'], 'profiles');
         $ok($closed['status'] === 403 && $closed['json']['code'] === 'door_closed' && str_contains($closed['json']['error'], 'скоро откроется') && $api($late['access_token'], 'message', ['profile' => 'personal'], ['message' => 'x', 'clientKey' => str_repeat('q', 20)])['json']['code'] === 'door_closed', 'a person who is not listed signs in and is told that the door is closed');
+        $reached = [];
+        foreach ((new ReflectionClassConstant(ClientApiController::class, 'OPERATIONS'))->getValue() as $op => [$method, $needs]) {
+            if ($op === 'logout' || $op === 'request') {
+                continue;
+            }
+            foreach ($needs ? ['personal', (string)$a] : [null] as $profile) {
+                $answer = $api($late['access_token'], $op, $profile === null ? [] : ['profile' => $profile], $method === 'POST' ? ['chatId' => $chat, 'project' => $p, 'message' => 'x', 'clientKey' => str_repeat('w', 20), 'name' => 'x'] : null);
+                $answer['status'] === 403 && $answer['json']['code'] === 'door_closed' && array_keys($answer['json']) === ['error', 'code'] || $reached[] = $op;
+            }
+        }
+        $ok($reached === [], 'with the door closed every other operation is closed' . ($reached ? ' (' . implode(', ', $reached) . ')' : ''));
+        $asked = $api($late['access_token'], 'request', [], ['kind' => 'access', 'phone' => null] + $ask);
+        $ok($asked['json'] === ['accepted' => true] && count($leads()) === 4 && (int)$leads()[3]->cms_user_id === $outside && $leads()[3]->cms_company_id === null, 'the request is taken from a person the door is closed to');
+        $ok($api($late['access_token'], 'request', $pa, ['key' => 'req-' . str_repeat('z', 20)] + $ask)['status'] === 404 && count($leads()) === 4, 'but tells him nothing of the profiles of others');
+        $ok($api($late['access_token'], 'logout', [], [])['status'] === 200 && $api($late['access_token'], 'request', [], ['key' => 'req-' . str_repeat('y', 20)] + $ask)['status'] === 401, 'he can sign out; after that no request either');
         $door([$vera]);
         $ok($api($annaKey, 'chat', $pa + ['chat' => $chat])['json']['code'] === 'door_closed', 'taken off the list: closed at the next request');
         $door([$anna, $vera]);
@@ -288,8 +334,10 @@ try {
     array_map('unlink', $jars);
     $accounts = $deals ? (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deals])->select('id')->column() : [];
     $site = ClientSite::client();
+    $made = $users ? (new Query())->from('{{%cms_lead}}')->where(['cms_user_id' => $users])->select('id')->column() : [];
     $db->createCommand('SET FOREIGN_KEY_CHECKS=0')->execute();
-    foreach ([[ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]], ['{{%cms_deal}}', ['id' => $deals]],
+    foreach ([['{{%cms_log}}', ['model_code' => (new skeeks\cms\models\CmsLead())->skeeksModelCode, 'model_id' => $made]], ['{{%cms_web_notify}}', ['model_code' => (new skeeks\cms\models\CmsLead())->skeeksModelCode, 'model_id' => $made]], ['{{%cms_lead_phone}}', ['cms_lead_id' => $made]], ['{{%cms_lead}}', ['id' => $made]], ['{{%cms_user_phone}}', ['cms_user_id' => $users]],
+        [ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]], ['{{%cms_deal}}', ['id' => $deals]],
         ['cms_oauth_access_token', ['cms_user_id' => $users]], ['cms_oauth_refresh_token', ['cms_user_id' => $users]], ['cms_oauth_authorization_code', ['cms_user_id' => $users]], ['cms_oauth_consent', ['cms_user_id' => $users]], ['cms_oauth_client', ['client_id' => $registered]],
         ['{{%cms_company2user}}', ['cms_company_id' => $companies]], ['{{%cms_company}}', ['id' => $companies]], ['{{%cms_user}}', ['id' => $users]]] as [$table, $where]) {
         reset($where) && $db->createCommand()->delete($table, $where)->execute();

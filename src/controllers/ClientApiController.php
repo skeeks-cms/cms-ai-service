@@ -7,6 +7,7 @@ namespace skeeks\cms\ai\service\controllers;
 use skeeks\cms\ai\service\Approval;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ChatList;
+use skeeks\cms\ai\service\ClientRequests;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\ClientText;
@@ -40,6 +41,8 @@ final class ClientApiController extends Controller
     /** operation => [method, needs a profile] */
     private const OPERATIONS = [
         'profiles' => ['GET', false], 'logout' => ['POST', false],
+        // The only one for a person the door is closed to: it makes a deal and reads nothing (ClientRequests).
+        'request' => ['POST', false],
         // Chats.
         'sidebar' => ['GET', true], 'search' => ['GET', true], 'new' => ['GET', true], 'chat' => ['GET', true], 'events' => ['GET', true], 'usage' => ['GET', true], 'attachment' => ['GET', true],
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
@@ -180,6 +183,10 @@ final class ClientApiController extends Controller
             case 'logout':
                 ClientSite::logout($this->token);
                 return $done;
+            case 'request':
+                $profile = Yii::$app->request->get('profile');
+                ClientRequests::create($data, is_string($profile) ? $profile : null);
+                return ['accepted' => true];
             case 'message':
                 $files = array_map(static function (UploadedFile $f): array {
                     if ($f->error !== UPLOAD_ERR_OK) {

@@ -18,6 +18,7 @@ use skeeks\cms\ai\service\ChatList;
 use skeeks\cms\ai\service\ChatMove;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\ClientView;
+use skeeks\cms\ai\service\ClientRequests;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ExecutorClient;
 use skeeks\cms\ai\service\ProjectLinks;
@@ -494,6 +495,24 @@ try {
     }
     $db->createCommand('ROLLBACK TO SAVEPOINT look')->execute();
     $ok($broken && count($asked) === $calls, 'a line that cannot be written stops the opening');
+
+    // ---------- requests: the responsible and the limit of a day ----------
+    $lead = static fn(): ?skeeks\cms\models\CmsLead => skeeks\cms\models\CmsLead::find()->andWhere(['like', 'source_ref', 'skeeks-ai:%', false])->orderBy(['id' => SORT_DESC])->one();
+    $request = static fn(string $key) => ClientRequests::create(['kind' => 'access', 'key' => str_repeat($key, 16), 'consent' => ['accepted' => true, 'document' => 'https://skeeks-ai.ru/consent', 'version' => '1']]);
+    $as($vera);
+    $params['client']['requests'] = ['executor' => $clerk];
+    $request('a');
+    $ok($lead() !== null && (int)$lead()->executor_id !== $clerk, 'an employee who does not work with deals is not made responsible: the queue decides');
+    $right = $auth->getPermission('cms/admin-lead');
+    $auth->assign($right, $clerk);
+    $auth->invalidateCache();
+    $request('b');
+    $ok((int)$lead()->executor_id === $clerk, 'the responsible of the settings');
+    $today = (int)(new Query())->from('{{%cms_lead}}')->where(['like', 'source_ref', 'skeeks-ai:%', false])->andWhere(['>=', 'created_at', UnitAccount::parseDay(UnitAccount::format('Y-m-d', time()))])->count();
+    $params['client']['requests'] = ['perDay' => $today, 'perPerson' => 100];
+    $was = (int)$lead()->id;
+    $ok($code(fn() => $request('c')) === 429 && $code(fn() => $request('b')) === 200 && (int)$lead()->id === $was, 'the common limit of a day; a repeat passes and makes nothing');
+    unset($params['client']['requests']);
 
     // ---------- words ----------
     $ok(ClientText::technical('Исполнитель SkeekS AI не отвечает') && ClientText::technical('Vendor Strong завершил') && ClientText::technical('CRM отказала') && !ClientText::technical('Сделано на сайте: страница «CRM для бизнеса»') && !ClientText::technical('Читаю файл «claude.txt»'), 'technical words are told from names in quotes');
