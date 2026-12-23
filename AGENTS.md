@@ -108,6 +108,10 @@
   Всё, что держит ключ объекта хранилища, добавляется в `StorageSync::liveObjects()` и `ChatMove`.
 - «Вернуть как было» (`Reverts`) — поручение без движка с `cms_ai_run.kind = 'revert'`. Любой новый подсчёт или отчёт по поручениям отбирает `kind IS NULL`,
   новая операция моста для него закрыта, пока не названа в `RunBridge::REVERT_OPS`.
+- Клиенты (README, «SkeekS AI для клиентов»): чьи данные — `Space`, не поле запроса. Новый запрос к `cms_ai_chat`, `cms_ai_project` или `cms_ai_run`, который отбирает
+  по сотруднику или сайту, отбирает и `space_deal_id => Space::current()`; новая вставка пишет его. Кто пользуется услугой — только `Clients::uses()`; право администратора в
+  пространстве клиента спрашивать у `Projects::isAdmin()`, а не у `user->can()`. Доступ к CRM — только `RunCredentials::allowed()`. Новое поле состояния чата клиенту не
+  отдаётся, пока не внесено в `ClientModels::STATE`. Новая операция с номером чата или проекта добавляется в списки `client-stand`. Просмотр студией — только `ClientView`, сначала запись в журнал.
 - Таблицы — utf8mb4: каждый `createTable` с явными опциями кодировки (`package-migrations.md`, «Character set of tables»).
 - Новые миграции — по `package-migrations.md` (повторяемый `safeUp`, честный `safeDown`);
   проверка — `tests/migrations-db.php`.

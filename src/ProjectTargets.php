@@ -19,6 +19,9 @@ use yii\web\NotFoundHttpException;
  * kind (TargetKind::describe). Both are asked on every order, again before a confirmed write (RunTargets). A member without
  * the right to the site works with the files of the project; the site's name and address never reach him.
  *
+ * In a client's project the right to the record is not an employee's: the studio has opened the site to the service, the site is the
+ * same client's, the person uses the service and it is working (describe() below — the one place).
+ *
  * A record is written as `<kind>:<number>`, for example `quick_site:5`.
  */
 final class ProjectTargets
@@ -27,12 +30,27 @@ final class ProjectTargets
     public const FOUND = 20;
     public const NO_RIGHT = 'Сайт этого проекта вам недоступен: он удалён или у вас нет права на него в CRM.';
     public const GONE = 'Сайт этого проекта удалён. Проект, чаты и файлы остались: снимите удалённый сайт в настройках проекта, чтобы подключить другой.';
+    private const CLIENT_CLOSED = 'Сайт этого проекта сейчас недоступен. Напишите нам, если он нужен.';
     private const UNKNOWN = 'Состояние сайта сейчас узнать не удалось. Повторите позже.';
 
     /** Kinds of this installation: params `cmsAiTargets.kinds`. @return array<string,TargetKind> */
     public static function kinds(): array
     {
         return ProjectLinks::registry('cmsAiTargets', TargetKind::class);
+    }
+
+    /** The record for the person now, by the rules of the space the project is in; null — none or no right (TargetKind::describe). */
+    private static function describe(TargetKind $kind, int $id, int $user, ?int $space): ?array
+    {
+        if ($space === null) {
+            return $kind->describe($id, $user);
+        }
+        if (Clients::siteSpace($kind->code, $id) !== $space || !Clients::uses($space, $user) || ($info = $kind->describeFor($id, $space)) === null) {
+            return null;
+        }
+        $stopped = Clients::stopped($space);
+        $reason = $stopped ?? (is_string($info['reason'] ?? null) ? ClientText::plain($info['reason'], self::CLIENT_CLOSED) : null);
+        return ['card' => null, 'reason' => $reason] + ($stopped !== null ? ['state' => TargetKind::CLOSED, 'status' => 'Закрыт'] : []) + $info;
     }
 
     // ---------- API ----------
@@ -96,8 +114,9 @@ final class ProjectTargets
     public static function choice(): array
     {
         $user = (int)Yii::$app->user->id;
+        $space = Space::current();
         return array_values(array_map(static fn(TargetKind $kind): array => ['code' => $kind->code, 'title' => $kind->title],
-            array_filter(self::kinds(), static fn(TargetKind $kind): bool => $kind->offered($user))));
+            array_filter(self::kinds(), static fn(TargetKind $kind): bool => $space === null ? $kind->offered($user) : Clients::siteNumbers($space, $kind->code) !== [])));
     }
 
     /** Sites open to the employee that no working project has: [record, id, name, title of the kind]. */
@@ -107,16 +126,31 @@ final class ProjectTargets
         $user = (int)Yii::$app->user->id;
         $result = [];
         foreach (self::kinds() as $code => $kind) {
-            if (!$kind->offered($user)) {
+            if (!Space::isClient() && !$kind->offered($user)) {
                 continue;
             }
             $taken = (new Query())->from(['t' => self::TABLE])->innerJoin(['p' => Projects::TABLE], 'p.id = t.ai_project_id')
                 ->where(['t.kind' => $code])->andWhere(['<>', 'p.state', Projects::DELETED])->select('t.record_id')->column();
-            foreach ($kind->search(trim(mb_substr($q, 0, 100)), self::FOUND, $user, array_map('intval', $taken)) as $id => $name) {
+            $q = trim(mb_substr($q, 0, 100));
+            $taken = array_map('intval', $taken);
+            foreach (Space::isClient() ? self::opened($kind, $q, $user, $taken) : $kind->search($q, self::FOUND, $user, $taken) as $id => $name) {
                 $result[] = ['record' => $code . ':' . $id, 'id' => $id, 'name' => $name, 'title' => $kind->title];
             }
         }
         return array_slice($result, 0, self::FOUND);
+    }
+
+    /** Sites the studio has opened to the client's service, for search(). @return array<int,string> */
+    private static function opened(TargetKind $kind, string $q, int $user, array $except): array
+    {
+        $result = [];
+        foreach (array_diff(Clients::siteNumbers((int)Space::current(), $kind->code), $except) as $id) {
+            $name = self::describe($kind, $id, $user, Space::current())['name'] ?? null;
+            if ($name !== null && ($q === '' || mb_stripos($name, $q) !== false)) {
+                $result[$id] = $name;
+            }
+        }
+        return $result;
     }
 
     /** The employee's active projects without a site: for «Подключить к существующему проекту» of a card. */
@@ -155,7 +189,7 @@ final class ProjectTargets
     {
         [$code, $id] = self::parse($record);
         $kind = self::kinds()[$code] ?? null;
-        if (!$kind || !AiAccess::allowed()) {
+        if (!$kind || Space::isClient() || !AiAccess::allowed()) {
             return null;
         }
         $holder = self::holder($code, $id);
@@ -176,7 +210,7 @@ final class ProjectTargets
         AiAccess::ensure();
         [$code, $id] = self::resolve($record);
         $kind = self::kinds()[$code];
-        $info = $kind->describe($id, (int)Yii::$app->user->id) ?? throw new NotFoundHttpException('Сайт не найден или вам недоступен.');
+        $info = self::describe($kind, $id, (int)Yii::$app->user->id, Space::current()) ?? throw new NotFoundHttpException('Сайт не найден или вам недоступен.');
         return ['record' => ['closed' => false, 'kind' => $code, 'title' => $kind->title, 'record' => $id, 'name' => $info['name'], 'url' => $info['card']],
             'name' => mb_substr($info['name'], 0, Projects::NAME_LENGTH), 'links' => ProjectLinks::describe(self::refs(ProjectLinks::open($kind->links($id)))),
             'site' => true, 'after' => 0, 'projects' => [], 'archived' => [], 'others' => []];
@@ -193,7 +227,7 @@ final class ProjectTargets
         [$code, $id] = self::resolve($record);
         $data = array_intersect_key($data, ['name' => 1, 'description' => 1]);
         if (!isset($data['name'])) {
-            $data['name'] = mb_substr((string)(self::kinds()[$code]->describe($id, (int)Yii::$app->user->id)['name'] ?? ''), 0, Projects::NAME_LENGTH);
+            $data['name'] = mb_substr((string)(self::describe(self::kinds()[$code], $id, (int)Yii::$app->user->id, Space::current())['name'] ?? ''), 0, Projects::NAME_LENGTH);
         }
         return Projects::create($data + ['target' => $record, 'links' => ProjectLinks::open(self::kinds()[$code]->links($id))]);
     }
@@ -270,19 +304,21 @@ final class ProjectTargets
         }
         $result = ['kind' => (string)$row['kind'], 'record_id' => (int)$row['record_id'], 'title' => '', 'info' => null];
         $kind = self::kinds()[$row['kind']] ?? null;
+        $space = Space::of(Projects::row($project));
+        $noRight = $space !== null ? self::CLIENT_CLOSED : self::NO_RIGHT;
         if (!$kind) {
-            return $result + ['closed' => self::NO_RIGHT];
+            return $result + ['closed' => $noRight];
         }
         $result['title'] = $kind->title;
         try {
-            $info = $kind->describe((int)$row['record_id'], $user);
+            $info = self::describe($kind, (int)$row['record_id'], $user, $space);
             $info = $info === null ? null : self::info($info);
         } catch (\Throwable $e) {
             Yii::error('SkeekS AI: the target ' . $row['kind'] . ':' . $row['record_id'] . ' was not described: ' . $e->getMessage(), self::class);
             return $result + ['closed' => self::UNKNOWN];
         }
         if ($info === null) {
-            return $result + ['closed' => self::gone($kind, (int)$row['record_id']) ? self::GONE : self::NO_RIGHT];
+            return $result + ['closed' => self::gone($kind, (int)$row['record_id']) ? self::GONE : $noRight];
         }
         return ['info' => $info] + $result + ['closed' => $info['state'] === TargetKind::READY ? null
             : ((string)($info['reason'] ?? '') !== '' ? (string)$info['reason'] : 'Сайт сейчас закрыт.')];
@@ -293,7 +329,7 @@ final class ProjectTargets
     {
         [$kind, $id] = self::parse($record);
         $found = self::kinds()[$kind] ?? null;
-        if (!$found || $found->describe($id, (int)Yii::$app->user->id) === null) {
+        if (!$found || self::describe($found, $id, (int)Yii::$app->user->id, Space::current()) === null) {
             throw new NotFoundHttpException('Сайт не найден или вам недоступен.');
         }
         return [$kind, $id];
@@ -309,11 +345,15 @@ final class ProjectTargets
 
     /**
      * Writes the record as the project's target; false — another project has it. A project in the trash gives the record up:
-     * brought back, it has no site. The caller is inside exclusive() of the record.
+     * brought back, it has no site. The caller is inside exclusive() of the record. A site opened to a client's service is given to a
+     * project of that service only (Clients::openSite is exclusive() too).
      */
     public static function claim(int $project, string $kind, int $id): bool
     {
         $db = Yii::$app->db;
+        if (Clients::siteSpace($kind, $id) !== Space::of(Projects::row($project))) {
+            return false;
+        }
         // Read first, removed by its number: a DELETE by a missing record would lock the gap and stop the neighbours.
         $trashed = (new Query())->from(['t' => self::TABLE])->innerJoin(['p' => Projects::TABLE], 'p.id = t.ai_project_id')
             ->where(['t.kind' => $kind, 't.record_id' => $id, 'p.state' => Projects::DELETED])->select(['t.id', 't.ai_project_id'])->one();
@@ -365,7 +405,10 @@ final class ProjectTargets
         $holder = self::holder($kind, $id);
         $project = $holder !== null ? Projects::row($holder) : null;
         if (!$project) {
-            return 'Этот сайт уже есть у другого проекта.';
+            return !Space::isClient() && Clients::siteSpace($kind, $id) !== null ? 'Этот сайт открыт услуге SkeekS AI клиента. Сначала закройте его там.' : 'Этот сайт уже есть у другого проекта.';
+        }
+        if (Space::of($project) !== Space::current()) {
+            return Space::isClient() ? 'С этим сайтом уже работает другой проект.' : 'С этим сайтом работает проект клиента.';
         }
         return Projects::role($project) !== null ? 'Этот сайт уже ведёт проект «' . $project['name'] . '».' : 'Этот сайт уже ведёт другой проект, вы в нём не участвуете.';
     }

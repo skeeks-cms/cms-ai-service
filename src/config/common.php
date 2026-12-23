@@ -10,7 +10,9 @@
 
 use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\CrmLinkKind;
+use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\StorageJobHandler;
 use skeeks\cms\ai\service\RunTargets;
@@ -69,6 +71,16 @@ if (!empty($params['cmsAi']['units'])) {
             'jobType' => UnitMaintenance::JOB_TYPE, 'name' => 'Юниты SkeekS AI: сгорание и предупреждения', 'interval' => 900,
         ];
     }
+}
+
+// SkeekS AI for clients (Clients): the access area of its services and the notification exist only where the project has it on.
+// The area opens nothing by itself: a service type has to (cms-ai-client/open-type, or the form of the type).
+if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
+    $config['components']['dealAccess']['areas'][Clients::AREA] = [
+        'name' => 'SkeekS AI', 'levels' => [Clients::LEVEL => 'Пользоваться'], 'priority' => 700,
+        'hint' => 'Чат с помощником за счёт юнитов услуги. Если услугой пользуются все контакты компании, отдельно выдавать не нужно',
+    ];
+    $config['components']['notifications']['kinds'][Gifts::KIND_LIMIT] = ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
 }
 
 if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {

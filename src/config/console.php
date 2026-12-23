@@ -13,5 +13,9 @@ return [
         'cms-ai-units' => [
             'class' => \skeeks\cms\ai\service\console\UnitsController::class,
         ],
+        // SkeekS AI for clients (step К1-1): open-type [--apply], status.
+        'cms-ai-client' => [
+            'class' => \skeeks\cms\ai\service\console\ClientsController::class,
+        ],
     ],
 ];

@@ -92,9 +92,16 @@ final class UnitGate
     /**
      * The account a new run of the chat spends from: the payer of its project, else the chat's own, else the
      * installation's. $project — the project of a chat not written yet; a chat brings its own.
+     *
+     * A client's chat is paid by the service it belongs to and by nothing else: no account of it — nobody pays (`not_connected`).
      */
     public static function accountFor(int $siteId, ?array $chat, ?int $project = null): ?int
     {
+        $space = $chat !== null ? Space::of($chat) : Space::current();
+        if ($space !== null) {
+            $id = (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $space])->select('id')->scalar();
+            return $id ? (int)$id : null;
+        }
         $own = self::payer((int)($chat['ai_project_id'] ?? $project ?? 0));
         if ($own !== null) {
             return $own;
@@ -225,12 +232,15 @@ final class UnitGate
 
     private static function refused(string $reason, ?int $account, array $facts = []): array
     {
-        return ['reason' => $reason, 'text' => self::text($reason, $facts), 'account' => $account];
+        return ['reason' => $reason, 'text' => self::text($reason, $facts, Space::isClient()), 'account' => $account];
     }
 
     /** Texts of refusals (section 6.1; «suspended» is not in the project: the service is switched off by an employee). */
-    public static function text(string $reason, array $facts = []): string
+    public static function text(string $reason, array $facts = [], bool $client = false): string
     {
+        if ($client) {
+            return self::clientText($reason, $facts);
+        }
         switch ($reason) {
             case 'not_connected':
                 return 'Для этого проекта не подключена услуга SkeekS AI. Обратитесь к администратору.';
@@ -249,6 +259,19 @@ final class UnitGate
                     . 'Дождитесь окончания одного из них или пополните баланс услуги.';
         }
         throw new \InvalidArgumentException("Unknown reason $reason.");
+    }
+
+    /** The same for a client: what has happened and what he can do himself. */
+    private static function clientText(string $reason, array $facts): string
+    {
+        return match ($reason) {
+            'not_connected' => 'Для этого профиля SkeekS AI ещё не подключён. Напишите нам, и мы подключим.',
+            'suspended' => 'Услуга SkeekS AI приостановлена. Прежние чаты можно читать, новые поручения не принимаются. Напишите нам, чтобы возобновить её.',
+            'expired' => 'Срок услуги SkeekS AI закончился ' . self::date((int)$facts['end'], $facts['now'] ?? null) . ', неизрасходованные юниты сгорели. Прежние чаты можно читать. Чтобы продолжить работу, выберите тариф.',
+            'unpriced' => 'Эта модель сейчас недоступна. Выберите другую.',
+            'exhausted' => 'Юниты закончились. Новые поручения не принимаются, уже начатые доработают. Чтобы продолжить, выберите тариф.',
+            'reserved' => 'Юнитов хватает только на поручения, которые уже выполняются (' . (int)$facts['active'] . '). Дождитесь их окончания или выберите тариф больше.',
+        };
     }
 
     /** «20 декабря», with the year when it is not the current one: «20 декабря 2025» (days of the CRM, UnitAccount::dayZone). */

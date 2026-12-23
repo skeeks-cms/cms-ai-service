@@ -144,19 +144,31 @@ final class AiAccess
         return self::executorUrl() !== '' && self::engineKeys() !== [] && self::bridgeKey() !== '';
     }
 
-    /** The signed-in user may use SkeekS AI here. */
+    /** The signed-in user may use SkeekS AI here: in the studio by the permission, in a client's space by Clients. */
     public static function allowed(): bool
     {
+        if (Space::isClient()) {
+            try {
+                Clients::ensure();
+                return true;
+            } catch (\yii\web\HttpException $e) {
+                return false;
+            }
+        }
         $user = Yii::$app->has('user') ? Yii::$app->user : null;
         return $user !== null && !$user->isGuest && self::configured() && $user->can(self::PERMISSION);
     }
 
     /**
      * For every entry point: 404 while SkeekS AI is off (nothing to find on this site),
-     * 403 for a guest or a user without the permission.
+     * 403 for a guest or a user without the permission. In a client's space the permission means nothing: Clients decides.
      */
     public static function ensure(): void
     {
+        if (Space::isClient()) {
+            Clients::ensure();
+            return;
+        }
         if (!self::configured()) {
             throw new NotFoundHttpException();
         }
@@ -167,7 +179,8 @@ final class AiAccess
     }
 
     /**
-     * Engine profiles the user may choose: configured ones with their permission.
+     * Engine profiles the user may choose: configured ones with their permission; in a client's space — those behind the
+     * names offered to clients (ClientModels).
      *
      * @return string[]
      */
@@ -175,6 +188,9 @@ final class AiAccess
     {
         if ($userId <= 0 || !self::configured()) {
             return [];
+        }
+        if (Space::isClient()) {
+            return ClientModels::engines();
         }
         $auth = Yii::$app->authManager;
         $current = Yii::$app->has('user') && !Yii::$app->user->isGuest && (int)Yii::$app->user->id === $userId;
@@ -204,7 +220,7 @@ final class AiAccess
     /**
      * RBAC items for authManager.config (read by rbac/init): the SkeekS AI permission and one
      * permission per configured engine profile, all given to administrators. Run rbac/init
-     * again after adding an engine to params.
+     * again after adding an engine to params or opening SkeekS AI to clients (ClientView::PERMISSION exists only then).
      */
     public static function rbacConfig(array $params): array
     {
@@ -212,6 +228,12 @@ final class AiAccess
             'name' => self::PERMISSION,
             'description' => 'SkeekS AI: открывать панель, вести свои чаты и давать поручения',
         ]];
+        if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
+            $permissions[] = [
+                'name' => ClientView::PERMISSION,
+                'description' => 'SkeekS AI: смотреть переписку и файлы клиентов (только чтение, каждое открытие записывается)',
+            ];
+        }
         foreach (self::engineKeys($params) as $engine) {
             $permissions[] = [
                 'name' => self::enginePermission($engine),

@@ -178,6 +178,10 @@ final class RunBridge
             return null;
         }
         if (($pending['target'] ?? 'crm') === 'crm') {
+            if (!RunCredentials::allowed($run)) {
+                // A run without the CRM has nothing to propose there, whatever the executor says.
+                return null;
+            }
             return ['target' => ['kind' => 'crm']] + $pending;
         }
         $site = $pending['target'] === 'site' ? RunTargets::issued((int)$run['id']) : null;
@@ -194,7 +198,7 @@ final class RunBridge
             return null;
         }
         if (($record['target'] ?? 'crm') === 'crm') {
-            return ChatApi::recordLink((string)($record['tool'] ?? ''), (int)($record['id'] ?? 0));
+            return Space::of($run) !== null ? null : ChatApi::recordLink((string)($record['tool'] ?? ''), (int)($record['id'] ?? 0));
         }
         $path = $record['path'] ?? null;
         $site = $record['target'] === 'site' ? RunTargets::issued((int)$run['id']) : null;
@@ -262,15 +266,16 @@ final class RunBridge
     /**
      * What the chat is about, for the engine: `project` — name, description and links of an ordinary project (null for a chat
      * without one), `record` — the record of the CRM whose card the chat was opened from. Names of records are only those the
-     * employee of the run sees now (ProjectLinks); the rest are `closed`.
+     * employee of the run sees now (ProjectLinks); the rest are `closed`. $closed — a run that never has the CRM: a client's one and
+     * «Подтверждать за меня».
      */
-    private static function chatContext(array $chat, bool $siteOnly): array
+    private static function chatContext(array $chat, bool $closed): array
     {
         $id = (int)$chat['ai_project_id'];
         $project = Projects::row($id);
         $ordinary = $project && $project['kind'] === Projects::PROJECT;
-        if ($siteOnly) {
-            // «Подтверждать за меня» writes to a site open to everybody: nothing of the CRM, not even names of records.
+        if ($closed) {
+            // Nothing of the CRM, not even names of records: a site open to everybody is written, or a client is answered.
             return ['project' => $ordinary ? ['id' => $id, 'name' => (string)$project['name'], 'description' => (string)$project['description'], 'links' => []] : null, 'record' => null];
         }
         $refs = $ordinary ? ProjectLinks::refs($id) : [];
@@ -346,7 +351,7 @@ final class RunBridge
                     // An action confirmed for the site goes through the journal as well (agentAct with `confirm`) and can be taken back; an
                     // executor that does not know the mark does it the former way (agentClaimWrite), without the way back.
                     'journal' => true,
-                ] + self::chatContext($chat, Approval::ofRun($run));
+                ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':

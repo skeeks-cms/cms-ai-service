@@ -25,6 +25,9 @@ use yii\db\Query;
  *
  * Before every hand-over the targets of the run are put together: the CRM with the employee's token, the project's site with a
  * key of its own (RunTargets). The executor gets a separate link key for the bridge.
+ *
+ * Runs of clients take no more than CLIENT_RUNS places at the executor (params cmsAi.client.parallel), all services together: the
+ * rest of it is the studio's. A run without a place is not handed over; it waits here, up to CLIENT_QUEUE seconds.
  */
 final class RunJobHandler extends AbstractJobHandler
 {
@@ -47,6 +50,9 @@ final class RunJobHandler extends AbstractJobHandler
     public const CONTRACT_APPROVAL = 3;
     /** The contract of «Вернуть как было» only: no engine, the changes of one answer back (Reverts; after 1.2.1). */
     public const CONTRACT_REVERT = 4;
+    public const CLIENT_RUNS = 1;
+    public const CLIENT_QUEUE = 1800;
+    private const CLIENT_LOCK = 'cms-ai-client-runs';
 
     public static function timing(): array
     {
@@ -96,6 +102,10 @@ final class RunJobHandler extends AbstractJobHandler
         if ($run['lease'] === null) {
             // Not delivered yet, or released by an executor that stops gracefully.
             $first = (int)$run['deliveries'] === 0;
+            if ($first && Space::of($run) !== null && !self::clientPlace($runId)) {
+                $this->waitForPlace($context, $reporter, $run, $t);
+                return;
+            }
             $targets = $this->targets($context, $reporter, $run, $chat, $token);
             if ($targets === null) {
                 return;
@@ -103,6 +113,10 @@ final class RunJobHandler extends AbstractJobHandler
             $result = $this->deliver($run, $targets, $base, $t);
             if ($result === 'accepted') {
                 $this->observe($context, $reporter, $t, 'Поручение передано исполнителю');
+            }
+            if ($result === 'full') {
+                $this->waitForPlace($context, $reporter, $run, $t);
+                return;
             }
             if ($result === 'busy') {
                 if ($first && $now - (int)$run['created_at'] > $t['busyWaitSeconds']) {
@@ -172,6 +186,25 @@ final class RunJobHandler extends AbstractJobHandler
         $this->observe($context, $reporter, $t, $result === 'accepted' ? 'Поручение передано исполнителю снова' : 'Исполнитель недоступен');
     }
 
+    /** All places of clients are taken: the run waits for one, then is closed. */
+    private function waitForPlace(JobContext $context, JobReporterInterface $reporter, array $run, array $t): void
+    {
+        $limit = (int)(Clients::params()['queueSeconds'] ?? self::CLIENT_QUEUE);
+        if (time() - (int)$run['created_at'] > max(60, $limit)) {
+            self::close($run, 'failed', 'Сейчас слишком много поручений, до вашего очередь не дошла. Юниты не потрачены, отправьте его ещё раз позже.');
+            return;
+        }
+        $this->observe($context, $reporter, $t, 'Ждёт свободного места для клиентов');
+    }
+
+    /** Is there a place for one more run of a client besides $run. */
+    private static function clientPlace(int $run): bool
+    {
+        $limit = max(1, (int)(Clients::params()['parallel'] ?? self::CLIENT_RUNS));
+        return (int)(new Query())->from(ChatApi::RUN)->where(['status' => ChatApi::ACTIVE])->andWhere(['not', ['space_deal_id' => null]])
+            ->andWhere(['>', 'deliveries', 0])->andWhere(['<>', 'id', $run])->count() < $limit;
+    }
+
     /** Requeues the observer; a fresh contact is reported as remote execution for the job list. */
     private function observe(JobContext $context, JobReporterInterface $reporter, array $t, string $message): never
     {
@@ -200,13 +233,16 @@ final class RunJobHandler extends AbstractJobHandler
             self::close($run, 'failed', 'Возврат не начат: ' . ($site['reason'] ?? 'у проекта больше нет сайта.'));
             return null;
         }
+        if (!RunCredentials::allowed($run, $chat)) {
+            // Asked anew at every hand-over, whatever the run was made with.
+            $token = null;
+        }
         if (Approval::ofRun($run)) {
             // This mode is the work with the site and nothing else: without it the run does not begin.
             if ($site['state'] !== 'ready') {
                 self::close($run, 'failed', 'Поручение не начато: ' . ($site['reason'] ?? 'у проекта больше нет сайта.') . ' В режиме «Подтверждать за меня» помощник работает только с сайтом проекта.');
                 return null;
             }
-            $token = null;
         }
         // What the engine and the employee are told about a closed site (RunBridge: agentStart).
         $state = json_decode((string)$run['state'], true) ?: [];
@@ -230,7 +266,7 @@ final class RunJobHandler extends AbstractJobHandler
 
     /**
      * Posts the run with a new lease. 'accepted' — the executor took it (or answered nothing, but may have:
-     * a lost answer is settled by the next observations); 'busy' — busy or restarting; other — refused.
+     * a lost answer is settled by the next observations); 'busy' — busy or restarting; 'full' — no place for a client's run; other — refused.
      */
     private function deliver(array $run, array $targets, string $base, array $t): string
     {
@@ -240,10 +276,27 @@ final class RunJobHandler extends AbstractJobHandler
         $deadline = $run['deadline_at'] ? (int)$run['deadline_at'] : $now + self::limit($run);
         [$link, $hash] = RunCredentials::link();
         // The lease is stored before the post: the executor's first call may come before our answer.
-        $stored = Yii::$app->db->createCommand()->update(ChatApi::RUN, [
+        $store = static fn(): int => Yii::$app->db->createCommand()->update(ChatApi::RUN, [
             'lease' => $lease, 'link_hash' => $hash, 'deliveries' => (int)$run['deliveries'] + 1, 'delivered_at' => $run['delivered_at'] ?: $now,
             'deadline_at' => $deadline, 'contact_at' => $now, 'updated_at' => $now,
         ], ['id' => $run['id'], 'status' => ChatApi::ACTIVE, 'lease' => null])->execute();
+        if (Space::of($run) !== null && (int)$run['deliveries'] === 0) {
+            // Two jobs never take the last place together: it is counted and taken under one lock.
+            $db = Yii::$app->db;
+            if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 5)', [':n' => self::CLIENT_LOCK])->queryScalar()) {
+                return 'full';
+            }
+            try {
+                if (!self::clientPlace((int)$run['id'])) {
+                    return 'full';
+                }
+                $stored = $store();
+            } finally {
+                $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::CLIENT_LOCK])->queryScalar();
+            }
+        } else {
+            $stored = $store();
+        }
         if (!$stored) {
             return 'fenced';
         }

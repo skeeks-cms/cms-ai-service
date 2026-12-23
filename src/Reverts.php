@@ -107,7 +107,7 @@ final class Reverts
                 throw new ConflictHttpException($refusal);
             }
             $before = (int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId, 'message_id' => $message, 'kind' => self::KIND])->count();
-            $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chatId, 'message_id' => $message, 'kind' => self::KIND, 'request_key' => hash('sha256', 'revert|' . $message . '|' . $before),
+            $db->createCommand()->insert(ChatApi::RUN, ['chat_id' => $chatId, 'space_deal_id' => Space::of($chat), 'message_id' => $message, 'kind' => self::KIND, 'request_key' => hash('sha256', 'revert|' . $message . '|' . $before),
                 'engine' => $chat['engine'], 'status' => 'queued', 'state' => '{}', 'time_limit' => self::LIMIT, 'units' => 0,
                 'created_by' => (int)Yii::$app->user->id, 'created_at' => time(), 'updated_at' => time()])->execute();
             $id = (int)$db->lastInsertID;

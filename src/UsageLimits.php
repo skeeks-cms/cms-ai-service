@@ -25,6 +25,10 @@ use yii\web\TooManyRequestsHttpException;
  * never cut off. Tokens of a run are known when it ends, so a working run counts as one run and no tokens yet — the
  * limit may be overstepped by what the runs already working spend ("parallel" bounds that). Day and month follow the
  * time zone of the application. Every run counts (an order, a confirmation, a follow-up), whatever its result.
+ *
+ * These limits are the studio's: runs of clients never count here. In a client's space the limits are those of his service
+ * (scope `service`), params cmsAi.client.limits: `parallel` (1 unless set, 0 — none), `runsPerDay`, `runsPerMonth`; units are the
+ * measure of the work, so there are none in tokens. How many runs of all clients the executor takes at once — RunJobHandler.
  */
 final class UsageLimits
 {
@@ -76,8 +80,7 @@ final class UsageLimits
     /** The text of the first spent limit, or null when a new order may start. */
     public static function refusal(int $siteId, int $userId, ?int $now = null): ?string
     {
-        $config = self::config();
-        if (!$config) {
+        if (!Space::isClient() && !self::config()) {
             return null;
         }
         foreach (self::state($siteId, $userId, $now) as $item) {
@@ -94,7 +97,7 @@ final class UsageLimits
      */
     public static function state(int $siteId, int $userId, ?int $now = null): array
     {
-        $config = self::config();
+        $config = Space::isClient() ? self::clientConfig() : self::config();
         if (!$config) {
             return [];
         }
@@ -102,7 +105,7 @@ final class UsageLimits
         $items = [];
         foreach ([['parallel', null, 'active'], ['runsPerDay', 'day', 'runs'], ['tokensPerDay', 'day', 'tokens'],
                      ['runsPerMonth', 'month', 'runs'], ['tokensPerMonth', 'month', 'tokens']] as [$key, $period, $metric]) {
-            foreach (self::SCOPES as $scope) {
+            foreach (Space::isClient() ? ['service'] : self::SCOPES as $scope) {
                 $limit = $config[$scope][$key] ?? null;
                 if ($limit === null) {
                     continue;
@@ -143,12 +146,20 @@ final class UsageLimits
         return $rows;
     }
 
+    /** Limits of one client's service. */
+    private static function clientConfig(): array
+    {
+        $limits = (array)(Clients::params()['limits'] ?? []) + ['parallel' => 1];
+        return ['service' => array_filter(array_map('intval', array_intersect_key($limits, ['parallel' => 1, 'runsPerDay' => 1, 'runsPerMonth' => 1])), static fn(int $v): bool => $v > 0)];
+    }
+
     /** Tokens that count: input without the cache plus output (cached is a part of input, RunBridge::saveUsage). */
     private const TOKENS = 'COALESCE(SUM(GREATEST(0, r.tokens_input - r.tokens_cached) + r.tokens_output), 0)';
 
+    /** Runs of the studio on the site or, in a client's space, of his service. */
     private static function base(int $siteId): Query
     {
-        return (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.site_id' => $siteId, 'r.kind' => null]);
+        return (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.site_id' => $siteId, 'c.space_deal_id' => Space::current(), 'r.kind' => null]);
     }
 
     /** Runs and tokens of the period: of the employee or, without one, of the whole project. */
@@ -173,7 +184,7 @@ final class UsageLimits
 
     private static function title(string $scope, ?string $period, string $metric): string
     {
-        $who = $scope === 'user' ? 'Мои' : 'Проект:';
+        $who = ['user' => 'Мои', 'project' => 'Проект:', 'service' => 'Услуга:'][$scope];
         if ($period === null) {
             return $who . ' одновременно';
         }
@@ -183,6 +194,10 @@ final class UsageLimits
     /** The refusal for the employee: which limit, how much is used and when it resets. */
     private static function message(array $item): string
     {
+        if ($item['scope'] === 'service') {
+            return $item['period'] === null ? 'Сейчас уже выполняется поручение' . ($item['limit'] > 1 ? ' (' . $item['used'] . ' из ' . $item['limit'] . ')' : '') . '. Дождитесь его окончания или остановите его.'
+                : 'Поручения ' . ($item['period'] === 'day' ? 'на сегодня' : 'на этот месяц') . ' закончились: ' . $item['used'] . ' из ' . $item['limit'] . '. Продолжить можно ' . $item['resetText'] . '.';
+        }
         $own = $item['scope'] === 'user';
         if ($item['period'] === null) {
             return ($own ? 'Сейчас уже выполняется ваших поручений: ' : 'Сейчас уже выполняется поручений по этому сайту: ')

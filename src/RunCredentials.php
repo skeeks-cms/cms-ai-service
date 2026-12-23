@@ -23,6 +23,23 @@ final class RunCredentials
     public const LIFETIME = 3600;
 
     /**
+     * May the run have a key of the CRM: the one place that tells, asked when the run is made (ChatApi::createRun), at every
+     * hand-over (RunJobHandler) and whenever the bridge reads the CRM (accessToken). Never in the mode «Подтверждать за меня»
+     * and never for a client, whoever has written the order.
+     *
+     * @param array $rows the run and, when it is at hand, its chat: one row of a client's is enough
+     */
+    public static function allowed(array ...$rows): bool
+    {
+        foreach ($rows as $row) {
+            if (Space::of($row) !== null) {
+                return false;
+            }
+        }
+        return !Approval::ofRun($rows[0]);
+    }
+
+    /**
      * Issues a token in a web request of the employee; the resource URI needs the request host.
      * A run's token lives for its time limit plus an hour of waiting in the queue (ChatApi::createRun).
      */
@@ -54,16 +71,23 @@ final class RunCredentials
         return [$plain, hash('sha256', $plain)];
     }
 
-    /** The run whose link key it is, in any state; null — not a link key. */
+    /**
+     * The run whose link key it is, in any state; null — not a link key. The key also says whose data the request works with: from
+     * here on it is in the space of the run (Space), whatever the bridge does next.
+     */
     public static function linkedRun(string $plain): ?array
     {
-        return $plain === '' ? null : ((new \yii\db\Query())->from(ChatApi::RUN)->where(['link_hash' => hash('sha256', $plain)])->one() ?: null);
+        $run = $plain === '' ? null : ((new \yii\db\Query())->from(ChatApi::RUN)->where(['link_hash' => hash('sha256', $plain)])->one() ?: null);
+        if ($run) {
+            Space::enter(Space::of($run));
+        }
+        return $run;
     }
 
     /** The live CRM token of a run, for operations of the bridge that read the CRM; null — the run has none. */
     public static function accessToken(array $run): ?CmsOauthAccessToken
     {
-        $plain = self::decrypt($run['credential'] ?? null);
+        $plain = self::allowed($run) ? self::decrypt($run['credential'] ?? null) : null;
         $token = $plain === null ? null : CmsOauthAccessToken::findActiveByToken($plain);
         return $token && (int)$token->cms_user_id === (int)$run['created_by'] ? $token : null;
     }

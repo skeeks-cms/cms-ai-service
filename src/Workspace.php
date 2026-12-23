@@ -241,7 +241,12 @@ final class Workspace
     public static function read(?int $chatId, string $path, ?int $projectId = null): array
     {
         $path = self::path($path);
-        $project = $chatId ? (int)self::chat($chatId)['ai_project_id'] : self::project($projectId);
+        return self::fetch($chatId ? (int)self::chat($chatId)['ai_project_id'] : self::project($projectId), $chatId, $path);
+    }
+
+    /** @internal read() without a look at the rights: the caller has checked them (ClientView). $path — from path(). */
+    public static function fetch(int $project, ?int $chatId, string $path): array
+    {
         [$status, $headers, $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/files?path=' . rawurlencode($path));
         if ($status !== 200) {
             self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение файла');
@@ -250,6 +255,13 @@ final class Workspace
             throw new BadRequestHttpException('Это папка.');
         }
         return ['name' => basename($path), 'content' => (string)$body, 'sha' => $headers['x-skeeks-ai-sha'] ?? null, 'kind' => $headers['x-skeeks-ai-kind'] ?? 'other'];
+    }
+
+    /** @internal Files of a project or a draft as they lie at the executor, for ClientView: no rights asked, no record touched. */
+    public static function peek(int $project, ?int $chatId): array
+    {
+        [$status, $data] = ExecutorClient::json('GET', self::base($project, $chatId) . '/index');
+        return self::noDraft($status, $data) ? [] : self::files(self::answer($status, $data, 'Чтение файлов')['files'] ?? []);
     }
 
     /** A ZIP of the project (a folder of it) or of the draft, written to $file; returns the download name. */

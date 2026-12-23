@@ -44,6 +44,16 @@ abstract class TargetKind extends BaseObject
     abstract public function describe(int $id, int $user): ?array;
 
     /**
+     * The same as describe() for a client's SkeekS AI service (cms_deal, its number): the record when it belongs to that very client —
+     * the company or the person of the service. Whether the studio has opened it to the service is not asked here (Clients::openSite), so
+     * is no right of an employee. `card` is not shown to clients. Null — no such record, another client's, or the kind is not for clients.
+     */
+    public function describeFor(int $id, int $deal): ?array
+    {
+        return null;
+    }
+
+    /**
      * A new key of the site for $seconds (at most $maxSeconds): content of this one site only. $ref — our name of the key; the
      * kind keeps it with the key, for revoke(). Must answer within a minute. TargetClosed — the site refused and issued
      * nothing; any other exception — not known whether a key was made (it is withdrawn by $ref, then asked for anew).

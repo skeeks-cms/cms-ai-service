@@ -32,7 +32,7 @@ final class ChatMove
     public static function start(int $chatId, ?int $projectId): array
     {
         $chat = ChatApi::find($chatId);
-        $to = $projectId !== null ? (int)Projects::require($projectId, Projects::EDIT)['id'] : Projects::personal((int)$chat['site_id'], (int)$chat['owner_id']);
+        $to = $projectId !== null ? (int)Projects::require($projectId, Projects::EDIT)['id'] : Projects::personal((int)$chat['site_id'], (int)$chat['owner_id'], Space::of($chat));
         $from = Projects::ofChat($chat);
         if ($from['state'] === Projects::DELETED) {
             throw new ConflictHttpException('Проект этого чата в корзине. Верните проект, потом переносите чат.');
@@ -102,7 +102,8 @@ final class ChatMove
             }
             $from = (int)$chat['ai_project_id'];
             $target = Projects::row($to);
-            if ($to === $from || ($chat['workspace_state'] ?? null) === 'removed' || !$target || $target['state'] === Projects::DELETED) {
+            // A chat never leaves its space: start() finds both projects in it, this is the last look before the files go.
+            if ($to === $from || ($chat['workspace_state'] ?? null) === 'removed' || !$target || $target['state'] === Projects::DELETED || Space::of($target) !== Space::of($chat)) {
                 self::forget($id);
                 return self::fresh($id);
             }

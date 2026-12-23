@@ -66,10 +66,10 @@ final class ProjectLinks
         return $result;
     }
 
-    /** Kinds the signed-in employee may use. @return array<string,LinkKind> */
+    /** Kinds the signed-in employee may use; a client has no records of the CRM here, even when he is an employee too. @return array<string,LinkKind> */
     public static function allowed(): array
     {
-        return array_filter(self::kinds(), static fn(LinkKind $kind): bool => $kind->allowed());
+        return Space::isClient() ? [] : array_filter(self::kinds(), static fn(LinkKind $kind): bool => $kind->allowed());
     }
 
     /** The choice of a kind for a new link: [code, title]; empty — the employee has no records to link. */

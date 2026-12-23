@@ -119,7 +119,7 @@ final class ChatList
     private static function query(array $scope): Query
     {
         return (new Query())->from(['c' => ChatApi::CHAT])->leftJoin(['p' => Projects::TABLE], 'p.id = COALESCE(c.move_project_id, c.ai_project_id)')
-            ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id']])
+            ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'c.space_deal_id' => $scope['space_deal_id']])
             ->select(['c.id', 'c.title', 'c.is_pinned', 'c.updated_at', 'c.workspace_changed', 'c.workspace_state', 'waiting' => '(c.pending IS NOT NULL)',
                 'project' => 'p.id', 'kind' => 'p.kind', 'state' => 'p.state'])
             ->orderBy(['c.updated_at' => SORT_DESC, 'c.id' => SORT_DESC]);

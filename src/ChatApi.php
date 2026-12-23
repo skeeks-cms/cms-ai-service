@@ -17,6 +17,9 @@ use yii\web\NotFoundHttpException;
  * Operations of SkeekS AI API v1 for the authenticated employee of this installation.
  * The site panel calls them in process; remote clients will reach the same operations over HTTPS.
  * Nothing here waits for the engine: a message becomes a run, the client reads its events.
+ *
+ * The operations are one for the studio and for clients of SkeekS AI (Space, Clients): scope() finds only chats of the space the
+ * request works in. What a client gets is narrower: no engines and tokens (ClientModels::state), no technical words (ClientText).
  */
 final class ChatApi
 {
@@ -41,7 +44,7 @@ final class ChatApi
      */
     public static function setupNotice(): ?string
     {
-        if (!Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
+        if (!Projects::isAdmin()) {
             return null;
         }
         $missing = AiAccess::enginesWithoutPermission();
@@ -55,11 +58,11 @@ final class ChatApi
             . ' нет. Выполните на сайте php yii rbac/init: право получат администраторы, другим сотрудникам его выдают в правах доступа.';
     }
 
-    /** Owner and site of the employee's chats; every operation of the API starts here and checks the right. */
+    /** Owner, site and space of the employee's chats; every operation of the API starts here and checks the right. */
     public static function scope(): array
     {
         AiAccess::ensure();
-        return ['owner_id' => (int)Yii::$app->user->id, 'site_id' => (int)Yii::$app->skeeks->site->id];
+        return ['owner_id' => (int)Yii::$app->user->id, 'site_id' => (int)Yii::$app->skeeks->site->id, 'space_deal_id' => Space::current()];
     }
 
     /** Where a chat is going whose move is not finished (`id` null — out of projects), or null when it goes nowhere. */
@@ -93,16 +96,25 @@ final class ChatApi
         $project = $projectId !== null ? Projects::require($projectId) : null;
         $own = self::ownRecord($record, $projectId);
         $engines = self::engines($scope['owner_id']);
-        return ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
+        $engine = self::blankEngine($engines);
+        $state = ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
             'models' => self::models($engines), 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
             'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
-            'units' => self::unitsState($scope['site_id'], null, (string)($engines[0] ?? ''), '', $projectId),
+            'units' => self::unitsState($scope['site_id'], null, $engine[0], $engine[1], $projectId),
             'approval' => Approval::view(null, $projectId), 'actions' => [],
             'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => ProjectTargets::view((int)$project['id'])] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
             'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
             + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
+        return Space::isClient() ? ClientModels::state($state, null) : $state;
+    }
+
+    /** What a new chat runs on unless another is chosen, for the balance known in advance: [engine, model]. */
+    private static function blankEngine(array $engines): array
+    {
+        $model = Space::isClient() ? (ClientModels::all()[(string)ClientModels::codeOf(null)] ?? null) : null;
+        return $model ? [$model['engine'], $model['model']] : [(string)($engines[0] ?? ''), ''];
     }
 
     /**
@@ -189,7 +201,7 @@ final class ChatApi
             ->select(['r.message_id', 'r.id', 'e.text'])->orderBy('e.id')->all() as $row) {
             $steps[$row['message_id']][] = self::stepText((string)$row['text']);
         }
-        return [
+        $state = [
             'chatId' => (int)$chat['id'],
             'title' => $chat['title'],
             'engine' => $chat['engine'],
@@ -224,6 +236,7 @@ final class ChatApi
             'context' => self::contextOf((int)$chat['id'], (string)$chat['engine'], self::showTokens()),
             'lastEventId' => (int)((new Query())->from(self::EVENT)->where(['chat_id' => $chat['id']])->max('id') ?: 0),
         ] + Workspace::chatState($chat, $project);
+        return Space::isClient() ? ClientModels::state($state, $chat) : $state;
     }
 
     /**
@@ -237,6 +250,9 @@ final class ChatApi
      * keeps its project; ChatApi::move changes it. $data['record'] — `cms_deal:15`, the record a new chat is opened from: the
      * assistant is told of it, unless the project is linked to it already. $data['approval'] — `auto` for a new chat: the mode
      * «Подтверждать за меня» from its first message (Approval); the mode of a chat that is there is changed by Approval::set.
+     *
+     * A client chooses $data['model'] by its plain name (ClientModels), nothing else of the engine is taken from him. His first
+     * message in the personal profile makes the service and its free units (Gifts), after everything that can refuse the message itself.
      *
      * @param array $files [['name' => string, 'bytes' => string]]
      */
@@ -269,8 +285,16 @@ final class ChatApi
         $effort = trim((string)($data['effort'] ?? ''));
         // Usage limits (UsageLimits), then the unit balance (UnitGate) before the bytes go anywhere; a repeat of an
         // accepted message is never refused. Both are checked again in the transaction (the balance under its lock).
+        if (Space::isClient()) {
+            $chosen = ClientModels::resolve($model, empty($data['chatId']) ? null : self::find((int)$data['chatId']));
+            [$data['engine'], $model, $effort] = [$chosen['engine'], $chosen['model'], $chosen['effort']];
+            if (Space::current() === Space::PERSONAL) {
+                Gifts::start();
+                $scope = self::scope();
+            }
+        }
         $repeat = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
-            ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])->exists();
+            ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'c.space_deal_id' => $scope['space_deal_id'], 'r.request_key' => $requestKey])->exists();
         $known = $own = null;
         $projectId = 0;
         if (!$repeat) {
@@ -297,7 +321,7 @@ final class ChatApi
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
         $stored = [];
         if (!$repeat && !$projectId) {
-            $projectId = Projects::personal($scope['site_id'], $scope['owner_id']);
+            $projectId = Projects::personal($scope['site_id'], $scope['owner_id'], $scope['space_deal_id']);
         }
         foreach ($repeat ? [] : $files as $file) {
             $stored[] = ['name' => (string)$file['name']] + Workspace::store($projectId, (string)$file['bytes']);
@@ -310,6 +334,7 @@ final class ChatApi
                 // Ownership first: a repeated key of another employee's chat reveals nothing.
                 self::find($chatId);
                 self::lock($chatId);
+                Space::isClient() && Clients::hold();
                 $prior = (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'request_key' => $requestKey])->select('id')->scalar();
                 if ($prior) {
                     return [(int)$prior, false];
@@ -338,8 +363,9 @@ final class ChatApi
             } else {
                 // A repeated first message (the client lost the answer and has no chat ID yet)
                 // returns the run of the chat it created instead of a second chat.
+                Space::isClient() && Clients::hold();
                 $prior = (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
-                    ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'r.request_key' => $requestKey])
+                    ->where(['c.owner_id' => $scope['owner_id'], 'c.site_id' => $scope['site_id'], 'c.space_deal_id' => $scope['space_deal_id'], 'r.request_key' => $requestKey])
                     ->select('r.id')->scalar();
                 if ($prior) {
                     return [(int)$prior, false];
@@ -569,7 +595,7 @@ final class ChatApi
         }
         $order = $units ? ['units' => SORT_DESC] : ['input' => SORT_DESC];
         $base = static fn() => (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
-            ->where(['c.site_id' => $scope['site_id'], 'r.kind' => null]);
+            ->where(['c.site_id' => $scope['site_id'], 'c.space_deal_id' => $scope['space_deal_id'], 'r.kind' => null]);
         $cast = static function (array $rows) use ($units, $tokens): array {
             foreach ($rows as &$row) {
                 foreach (['runs', 'input', 'cached', 'output', 'unpriced', 'seconds', 'units', 'unitsUnknown', 'unitsEstimated'] as $k) {
@@ -598,7 +624,9 @@ final class ChatApi
             $row['title'] = $row['model'] !== '' ? ModelCatalog::title($row['model']) : 'Модель не указана';
         }
         unset($row);
-        $result['mineByModel'] = $cast($byModel);
+        if (!Space::isClient()) {
+            $result['mineByModel'] = $cast($byModel);
+        }
         $result['mineByChat'] = $cast((clone $mine)->select(['chat' => 'c.id', 'title' => 'c.title'] + $sum)->groupBy('c.id')->orderBy($order)->limit(10)->all());
         // By projects of SkeekS AI; chats without a project (hidden ones) together, under the empty name.
         $byProject = (clone $mine)->leftJoin(['p' => Projects::TABLE], 'p.id = c.ai_project_id')
@@ -621,7 +649,7 @@ final class ChatApi
             $result['unitsEnabled'] = true;
             $result['tokens'] = $tokens;
         }
-        if (Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
+        if (Projects::isAdmin()) {
             $userLimits = UsageLimits::config()['user'] ?? [];
             if ($userLimits) {
                 $names = (new Query())->from('{{%cms_user}}')->select(["COALESCE(NULLIF(TRIM(CONCAT_WS(' ', last_name, first_name)), ''), username)", 'id'])
@@ -892,7 +920,8 @@ final class ChatApi
     /**
      * Final state of a run with its answer in the chat; the caller holds the chat lock.
      * $attachments — files and screenshots in the executor's store (RunBridge checked their keys); $proposal — the
-     * agent's proposal to transfer. Bytes are never kept in the database (step З1в-7).
+     * agent's proposal to transfer. Bytes are never kept in the database (step З1в-7). A client reads no technical reason of a
+     * failure: it stays in the progress of the run, which he gets through ClientText as well.
      */
     public static function finish(array $run, string $status, string $text, ?array $pending, array $attachments = [], ?array $proposal = null): int
     {
@@ -900,7 +929,11 @@ final class ChatApi
             Reverts::finish($run, $status, $text);
             return 0;
         }
-        $messageId = self::assistant((int)$run['chat_id'], $text, $pending, $run['approval'] ?? null);
+        $shown = Space::of($run) !== null && $status === 'failed' ? ClientText::plain($text, ClientText::FAILED) : $text;
+        if ($shown !== $text) {
+            self::event($run, 'step', $text);
+        }
+        $messageId = self::assistant((int)$run['chat_id'], $shown, $pending, $run['approval'] ?? null);
         foreach ($attachments as $file) {
             Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
                 'message_id' => $messageId, 'name' => $file['name'], 'size' => $file['size'], 'kind' => $file['kind'],
@@ -967,6 +1000,11 @@ final class ChatApi
         if ($auto && $confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site') {
             throw new ConflictHttpException('В режиме «Подтверждать за меня» CRM закрыта. Включите «Спрашивать разрешение» и подтвердите действие ещё раз.');
         }
+        $space = Space::of($chat);
+        if ($space !== null && $confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site') {
+            throw new ConflictHttpException('Это действие выполнить нельзя.');
+        }
+        $mode = ['space_deal_id' => $space, 'approval' => $auto ? Approval::AUTO : null];
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
         $limit = ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60;
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
@@ -975,10 +1013,9 @@ final class ChatApi
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
             'engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null, 'status' => 'queued', 'state' => '{}',
-            'time_limit' => $limit, 'approval' => $auto ? Approval::AUTO : null,
-            'credential' => $auto ? null : RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)),
+            'time_limit' => $limit, 'credential' => RunCredentials::allowed($mode) ? RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)) : null,
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
-        ])->execute();
+        ] + $mode)->execute();
         $runId = (int)$db->lastInsertID;
         if (empty($chat['account_id']) && ($own = UnitGate::remembered($account, (int)$chat['ai_project_id'])) !== null) {
             $db->createCommand()->update(self::CHAT, ['account_id' => $own], ['id' => $chat['id']])->execute();
@@ -1041,6 +1078,9 @@ final class ChatApi
      */
     private static function stepText(string $text): string
     {
+        if (Space::isClient()) {
+            $text = ClientText::plain((string)preg_replace('/; токены генератора: [^;]*\z/u', '', $text), ClientText::STEP);
+        }
         return self::showTokens() ? $text : (string)preg_replace('/; токены генератора: [^;]*\z/u', '', $text);
     }
 
@@ -1052,11 +1092,11 @@ final class ChatApi
     /**
      * Who sees tokens, the model and the price of runs (platform-plan crm/ai-units.md 6.1, owner 21.12.2026): with
      * accounting off — everybody, as before; on — only an administrator (PERMISSION_ROLE_ADMIN_ACCESS). The rest see units.
-     * The service decides: the fields never reach the window of those who may not see them.
+     * The service decides: the fields never reach the window of those who may not see them. A client never does.
      */
     public static function showTokens(): bool
     {
-        return !UnitGate::enabled() || Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS);
+        return !Space::isClient() && (!UnitGate::enabled() || Projects::isAdmin());
     }
 
     /**
@@ -1065,6 +1105,12 @@ final class ChatApi
      */
     private static function unitsState(int $siteId, ?array $chat, string $engine, string $model, ?int $project = null): ?array
     {
+        if (Space::current() === Space::PERSONAL) {
+            // No service yet: the first message makes it with its free units, or the reason why it will not.
+            $refusal = Gifts::refusal((int)Yii::$app->user->id);
+            return ['connected' => false, 'balance' => null, 'granted' => null, 'spent' => null, 'termEnd' => null, 'termEndText' => null, 'refusal' => $refusal,
+                'reason' => $refusal === null ? null : 'not_connected', 'gift' => $refusal === null ? Gifts::size() : null, 'warning' => null, 'serviceLink' => null];
+        }
         // A profile with a single model: the window offers no choice and sends that model, so the refusal is for it.
         $models = $model === '' ? ModelCatalog::forEngine($engine) : [];
         if (count($models) === 1) {
@@ -1077,7 +1123,7 @@ final class ChatApi
         $state['warning'] = $state['refusal'] === null && $state['connected'] ? UnitNotice::warning($state) : null;
         $state['serviceLink'] = null;
         $account = $state['connected'] ? UnitGate::accountFor($siteId, $chat, $project) : null;
-        if ($account !== null && Yii::$app->user->can(\skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) {
+        if ($account !== null && Projects::isAdmin()) {
             $deal = (int)(UnitAccount::find($account)['cms_deal_id'] ?? 0);
             $state['serviceLink'] = self::recordLink('cms_deal_', $deal);
         }

@@ -28,6 +28,11 @@ use yii\web\NotFoundHttpException;
  * chat's project — its draft, attachments, new runs, the executor's calls — also needs the owner to be in the project now
  * (ofChat). An archived project is read only, one in the trash is seen only by those who may bring it back.
  *
+ * Spaces (platform-plan crm/ai-client.md; Space). A project belongs to the studio or to one SkeekS AI service of a client, for
+ * good. It is found only from its own space: anywhere else it is 404 and in no list, for an administrator too — he has no role
+ * in a client's project. In a client's space the author and the members are people of the service (Clients::uses) and lose the
+ * project with it; while the service is stopped its projects are read only.
+ *
  * Every entry point calls require() for a project number and ofChat() for a chat; nothing else decides.
  */
 final class Projects
@@ -65,9 +70,12 @@ final class Projects
         return (new Query())->from(self::TABLE)->where(['id' => $id])->one() ?: null;
     }
 
-    /** An administrator of the installation; $user null — the signed-in one. */
+    /** An administrator of the installation; $user null — the signed-in one. In a client's space there are none: he is a client there. */
     public static function isAdmin(?int $user = null): bool
     {
+        if (Space::isClient()) {
+            return false;
+        }
         if ($user === null || (Yii::$app->has('user') && !Yii::$app->user->isGuest && (int)Yii::$app->user->id === $user)) {
             return Yii::$app->has('user') && !Yii::$app->user->isGuest && Yii::$app->user->can(CmsManager::PERMISSION_ROLE_ADMIN_ACCESS);
         }
@@ -84,7 +92,7 @@ final class Projects
         if ((int)$project['owner_id'] === $user) {
             return 'owner';
         }
-        if (self::isAdmin($user)) {
+        if (Space::of($project) === null && self::isAdmin($user)) {
             return 'admin';
         }
         return (new Query())->from(self::MEMBER)->where(['ai_project_id' => (int)$project['id'], 'user_id' => $user])->exists() ? 'member' : null;
@@ -104,7 +112,7 @@ final class Projects
     {
         AiAccess::ensure();
         $project = $lock ? self::shared($id) : self::row($id);
-        $role = $project && (int)$project['site_id'] === self::site() ? self::role($project) : null;
+        $role = $project && (int)$project['site_id'] === self::site() && Space::of($project) === Space::current() ? self::role($project) : null;
         $manages = in_array($role, ['owner', 'admin'], true);
         if ($role === null || ($project['state'] === self::DELETED && !$manages)) {
             throw new NotFoundHttpException('Проект не найден.');
@@ -113,7 +121,7 @@ final class Projects
             throw new ForbiddenHttpException('Управлять проектом может его автор или администратор.');
         }
         if ($need === self::EDIT) {
-            self::ensureActive($project);
+            self::ensureWorking($project);
         }
         return $project;
     }
@@ -125,12 +133,12 @@ final class Projects
     public static function ofChat(array $chat, string $need = self::VIEW, bool $lock = false): array
     {
         $project = $lock ? self::shared((int)$chat['ai_project_id']) : self::row((int)$chat['ai_project_id']);
-        $refusal = self::refusal($project, (int)$chat['owner_id']);
+        $refusal = self::refusal($project, $chat);
         if ($refusal !== null) {
             throw new ForbiddenHttpException($refusal);
         }
         if ($need === self::EDIT) {
-            self::ensureActive($project);
+            self::ensureWorking($project);
         }
         return $project;
     }
@@ -138,13 +146,18 @@ final class Projects
     /** Why the chat's owner may not work in the chat's project now, or null; also without a signed-in user (the observer). */
     public static function chatRefusal(array $chat): ?string
     {
-        return self::refusal(self::row((int)$chat['ai_project_id']), (int)$chat['owner_id']);
+        return self::refusal(self::row((int)$chat['ai_project_id']), $chat);
     }
 
-    private static function refusal(?array $project, int $user): ?string
+    private static function refusal(?array $project, array $chat): ?string
     {
-        if ($project === null) {
+        $user = (int)$chat['owner_id'];
+        $space = Space::of($chat);
+        if ($project === null || Space::of($project) !== $space) {
             return 'Проект этого чата не найден.';
+        }
+        if ($space !== null && !Clients::uses($space, $user)) {
+            return 'Доступ к этой услуге SkeekS AI закрыт.';
         }
         switch ($project['kind']) {
             case self::PERSONAL:
@@ -153,6 +166,20 @@ final class Projects
                 return null;
         }
         return self::role($project, $user) === null ? self::LOST : null;
+    }
+
+    /** The project may be changed now; a client's one — while his service is working. */
+    private static function ensureWorking(array $project): void
+    {
+        self::ensureActive($project);
+        self::ensureService(Space::of($project));
+    }
+
+    private static function ensureService(?int $space): void
+    {
+        if ($space !== null && ($stopped = Clients::stopped($space)) !== null) {
+            throw new ConflictHttpException($stopped);
+        }
     }
 
     private static function ensureActive(array $project): void
@@ -188,17 +215,17 @@ final class Projects
 
     // ---------- hidden projects and the former project of a site ----------
 
-    /** The hidden project of the employee's chats without a project; made with the first of them. */
-    public static function personal(int $site, int $user): int
+    /** The hidden project of the employee's chats without a project; made with the first of them. A client has one in each service ($space). */
+    public static function personal(int $site, int $user, ?int $space = null): int
     {
-        $key = 'personal:' . $site . ':' . $user;
+        $key = 'personal:' . $site . ':' . $user . ($space !== null ? ':' . $space : '');
         $find = static fn() => (new Query())->from(self::TABLE)->where(['source_key' => $key])->select('id')->scalar();
         if ($id = $find()) {
             return (int)$id;
         }
         // The time limit the administrator set for the former common project goes on for its successors.
-        $minutes = (new Query())->from(self::TABLE)->where(['id' => $site, 'kind' => self::COMMON])->select('run_minutes')->scalar();
-        self::insert(['site_id' => $site, 'kind' => self::PERSONAL, 'name' => 'Чаты без проекта', 'owner_id' => $user, 'source_key' => $key, 'run_minutes' => $minutes ?: null]);
+        $minutes = $space !== null ? null : (new Query())->from(self::TABLE)->where(['id' => $site, 'kind' => self::COMMON])->select('run_minutes')->scalar();
+        self::insert(['space_deal_id' => $space, 'site_id' => $site, 'kind' => self::PERSONAL, 'name' => 'Чаты без проекта', 'owner_id' => $user, 'source_key' => $key, 'run_minutes' => $minutes ?: null]);
         return (int)$find();
     }
 
@@ -208,7 +235,7 @@ final class Projects
      */
     public static function siteProject(): ?array
     {
-        $project = self::row(self::site());
+        $project = Space::isClient() ? null : self::row(self::site());
         return $project && $project['state'] !== self::DELETED && self::role($project) !== null ? $project : null;
     }
 
@@ -239,7 +266,7 @@ final class Projects
         }
         $projects = self::seen([$state]);
         $trash = $state === self::DELETED ? self::trashEntries(array_map('intval', array_column($projects, 'id'))) : [];
-        $chats = (new Query())->from(ChatApi::CHAT)->where(['owner_id' => self::user(), 'site_id' => self::site()])
+        $chats = (new Query())->from(ChatApi::CHAT)->where(['owner_id' => self::user(), 'site_id' => self::site(), 'space_deal_id' => Space::current()])
             ->select(['n' => 'COUNT(*)', 'ai_project_id'])->groupBy('ai_project_id')->indexBy('ai_project_id')->column();
         $result = [];
         foreach ($projects as $project) {
@@ -275,12 +302,12 @@ final class Projects
         return $result;
     }
 
-    /** Rows of the site's ordinary projects open to the signed-in employee, by name, each with his `role` in it. */
+    /** Rows of the ordinary projects of this space open to the signed-in employee, by name, each with his `role` in it. */
     private static function seen(array $states): array
     {
         $user = self::user();
         $admin = self::isAdmin();
-        $query = (new Query())->from(['p' => self::TABLE])->where(['p.site_id' => self::site(), 'p.kind' => self::PROJECT, 'p.state' => $states])
+        $query = (new Query())->from(['p' => self::TABLE])->where(['p.site_id' => self::site(), 'p.space_deal_id' => Space::current(), 'p.kind' => self::PROJECT, 'p.state' => $states])
             ->select(['p.id', 'p.site_id', 'p.kind', 'p.name', 'p.description', 'p.state', 'p.state_at', 'p.owner_id', 'p.created_at']);
         if (!$admin) {
             $mine = (new Query())->from(self::MEMBER)->where(['user_id' => $user])->select('ai_project_id');
@@ -301,7 +328,7 @@ final class Projects
         $admin = self::isAdmin();
         $rows = (new Query())->from(['l' => self::LINK])->innerJoin(['p' => self::TABLE], 'p.id = l.ai_project_id')
             ->leftJoin(['m' => self::MEMBER], ['and', 'm.ai_project_id = p.id', ['m.user_id' => $user]])->leftJoin(['u' => '{{%cms_user}}'], 'u.id = p.owner_id')
-            ->where(['l.kind' => $kind, 'l.record_id' => $record, 'p.site_id' => self::site(), 'p.kind' => self::PROJECT, 'p.state' => [self::ACTIVE, self::ARCHIVED]])
+            ->where(['l.kind' => $kind, 'l.record_id' => $record, 'p.site_id' => self::site(), 'p.space_deal_id' => Space::current(), 'p.kind' => self::PROJECT, 'p.state' => [self::ACTIVE, self::ARCHIVED]])
             ->select(['p.id', 'p.name', 'p.state', 'p.owner_id', 'member' => 'm.id', 'owner' => self::NAME])->orderBy(['p.name' => SORT_ASC, 'p.id' => SORT_ASC])->all();
         $result = ['projects' => [], 'archived' => [], 'others' => []];
         foreach ($rows as $row) {
@@ -358,10 +385,17 @@ final class Projects
      * Another package (a project made from a CRM record) passes $sourceKey, `<kind>:<number>` of its own record: one
      * record has one project whoever creates it. A project that exists but is closed to the employee answers 409 with its
      * author's name — so nobody makes a second one.
+     *
+     * A client's project belongs to the service he works in now; before his first message there is none to make it in (Gifts).
      */
     public static function create(array $data, ?string $sourceKey = null): array
     {
         AiAccess::ensure();
+        $space = Space::current();
+        if ($space === Space::PERSONAL) {
+            throw new ConflictHttpException('Сначала напишите первое сообщение: с ним появятся бесплатные юниты и можно будет создавать проекты.');
+        }
+        self::ensureService($space);
         $user = self::user();
         $fields = self::fields($data + ['name' => '']);
         $key = $sourceKey;
@@ -374,7 +408,7 @@ final class Projects
                 throw new BadRequestHttpException('Некорректный ключ создания проекта.');
             }
             // The employee's own space of keys: another person's project is never found by a key of the window.
-            $key = 'user:' . $user . ':' . $data['key'];
+            $key = 'user:' . $user . ':' . ($space !== null ? $space . ':' : '') . $data['key'];
         }
         $members = array_diff(self::ids($data['members'] ?? []), [$user]);
         $db = Yii::$app->db;
@@ -382,11 +416,11 @@ final class Projects
         $links = empty($data['links']) || $prior() ? [] : ProjectLinks::resolve($data['links']);
         $target = empty($data['target']) || $prior() ? null : ProjectTargets::resolve($data['target']);
         // Null comes back when another project took the site at the same moment: nothing of this one is written.
-        $write = static fn(): ?int => $db->transaction(static function ($db) use ($fields, $key, $user, $members, $links, $target, $prior): ?int {
+        $write = static fn(): ?int => $db->transaction(static function ($db) use ($fields, $key, $user, $members, $links, $target, $prior, $space): ?int {
             if ($found = $prior()) {
                 return (int)$found;
             }
-            $made = self::insert($fields + ['site_id' => self::site(), 'kind' => self::PROJECT, 'owner_id' => $user, 'source_key' => $key]);
+            $made = self::insert($fields + ['site_id' => self::site(), 'space_deal_id' => $space, 'kind' => self::PROJECT, 'owner_id' => $user, 'source_key' => $key]);
             // A repeat at the same moment waited for the first one's row and wrote nothing.
             $id = $key !== null ? (int)$db->createCommand('SELECT id FROM ' . self::TABLE . ' WHERE source_key = :k LOCK IN SHARE MODE', [':k' => $key])->queryScalar()
                 : (int)$db->getLastInsertID();
@@ -398,7 +432,7 @@ final class Projects
                 return null;
             }
             foreach ($members as $member) {
-                self::join($id, $member, $user);
+                self::join($id, $member, $user, $space);
             }
             ProjectLinks::write($id, $links);
             return $id;
@@ -409,6 +443,10 @@ final class Projects
             throw new ConflictHttpException('Проект для этого сайта сейчас создаётся. Повторите через минуту.');
         }
         $id = (int)$project['id'];
+        if (Space::of($project) !== $space) {
+            // Whose it is on the other side is nobody's business here.
+            throw new ConflictHttpException($space !== null ? 'С этим сайтом уже работает другой проект.' : 'Проект уже есть, его ведёт клиент.');
+        }
         if ((int)$project['site_id'] !== self::site() || self::role($project) === null) {
             throw new ConflictHttpException('Проект уже есть, его ведёт ' . self::ownerName($project) . '.');
         }
@@ -418,11 +456,15 @@ final class Projects
     /**
      * Changes of the project: `name`, `description`, `runMinutes` — the author or an administrator; `account` (the unit
      * account that pays, null — the installation's) — also only one whose service the employee manages; `owner` — an
-     * administrator hands the project over.
+     * administrator hands the project over. A client changes the name and the description only: he pays with his own service, the
+     * time limit is the studio's.
      */
     public static function update(int $id, array $data): array
     {
         $project = self::require($id, self::MANAGE);
+        if (Space::isClient() && array_diff_key($data, ['name' => 1, 'description' => 1])) {
+            throw new ForbiddenHttpException('Изменить можно только название и описание проекта.');
+        }
         if ($project['state'] === self::DELETED) {
             self::ensureActive($project);
         }
@@ -431,7 +473,7 @@ final class Projects
             if (!self::isAdmin()) {
                 throw new ForbiddenHttpException('Передать проект другому может администратор.');
             }
-            $changes['owner_id'] = self::eligible((int)$data['owner']);
+            $changes['owner_id'] = self::eligible((int)$data['owner'], Space::of($project));
         }
         if (array_key_exists('account', $data)) {
             $account = $data['account'] === null || $data['account'] === '' ? null : (int)$data['account'];
@@ -451,7 +493,7 @@ final class Projects
                 // The former author stays in the project as a member.
                 $db->createCommand()->delete(self::MEMBER, ['ai_project_id' => $id, 'user_id' => $changes['owner_id']])->execute();
                 if ($project['owner_id'] !== null) {
-                    self::join($id, (int)$project['owner_id'], self::user(), false);
+                    self::join($id, (int)$project['owner_id'], self::user(), Space::of($project), false);
                 }
             }
             if (array_key_exists('runMinutes', $data)) {
@@ -567,20 +609,20 @@ final class Projects
         $ids = array_values(array_unique(array_merge($owner !== null ? [$owner] : [], $ids)));
         $names = self::names($ids);
         return array_map(static fn(int $user) => ['id' => $user, 'name' => $names[$user] ?? 'Сотрудник №' . $user, 'role' => $user === $owner ? 'owner' : 'member',
-            'active' => self::usesAi($user), 'me' => $user === self::user()], $ids);
+            'active' => self::usesAi($user, Space::of($project)), 'me' => $user === self::user()], $ids);
     }
 
     /** Only somebody with the SkeekS AI right can be a member; a repeated call changes nothing. */
     public static function addMember(int $id, int $user): array
     {
         $project = self::require($id, self::MANAGE);
-        self::ensureActive($project);
-        self::eligible($user);
+        self::ensureWorking($project);
+        self::eligible($user, Space::of($project));
         if ((int)$project['owner_id'] !== $user) {
             if ((int)(new Query())->from(self::MEMBER)->where(['ai_project_id' => $id])->count() >= self::MAX_MEMBERS) {
                 throw new ConflictHttpException('В проекте не больше ' . self::MAX_MEMBERS . ' участников.');
             }
-            self::join($id, $user, self::user());
+            self::join($id, $user, self::user(), Space::of($project));
         }
         return self::members($id);
     }
@@ -602,7 +644,7 @@ final class Projects
     /** Employees who can be added to the project: with the SkeekS AI right, not in it yet; $q — a part of the name. */
     public static function candidates(int $id, string $q = '', int $limit = 20): array
     {
-        self::require($id, self::MANAGE);
+        $space = Space::of(self::require($id, self::MANAGE));
         $in = array_column(self::members($id), 'id');
         $query = (new Query())->from('{{%cms_user}}')->where(['is_active' => 1])->andFilterWhere(['not in', 'id', $in])
             ->select(['id', 'name' => self::NAME])->orderBy(['name' => SORT_ASC, 'id' => SORT_ASC]);
@@ -610,7 +652,7 @@ final class Projects
             $query->andWhere(['or', ['like', 'first_name', $q], ['like', 'last_name', $q], ['like', 'username', $q]]);
         }
         // Whom the right was given to directly or by a role; clients of the CRM are never looked through one by one.
-        $query->andWhere(['id' => self::aiUsers()]);
+        $query->andWhere(['id' => $space !== null ? Clients::people($space) : self::aiUsers()]);
         return array_map(static fn(array $r) => ['id' => (int)$r['id'], 'name' => (string)$r['name']], $query->limit(max(1, min(50, $limit)))->all());
     }
 
@@ -630,23 +672,26 @@ final class Projects
         return array_values(array_filter(array_map('intval', $users), [self::class, 'usesAi']));
     }
 
-    private static function usesAi(int $user): bool
+    private static function usesAi(int $user, ?int $space = null): bool
     {
+        if ($space !== null) {
+            return Clients::uses($space, $user);
+        }
         return $user > 0 && Yii::$app->authManager->checkAccess($user, AiAccess::PERMISSION)
             && (new Query())->from('{{%cms_user}}')->where(['id' => $user, 'is_active' => 1])->exists();
     }
 
-    private static function eligible(int $user): int
+    private static function eligible(int $user, ?int $space): int
     {
-        if (!self::usesAi($user)) {
-            throw new BadRequestHttpException('Добавить можно только сотрудника с доступом к SkeekS AI.');
+        if (!self::usesAi($user, $space)) {
+            throw new BadRequestHttpException($space !== null ? 'Добавить можно только человека, который пользуется этой услугой SkeekS AI.' : 'Добавить можно только сотрудника с доступом к SkeekS AI.');
         }
         return $user;
     }
 
-    private static function join(int $id, int $user, int $by, bool $check = true): void
+    private static function join(int $id, int $user, int $by, ?int $space, bool $check = true): void
     {
-        $check && self::eligible($user);
+        $check && self::eligible($user, $space);
         Yii::$app->db->createCommand('INSERT INTO ' . self::MEMBER . ' (ai_project_id, user_id, role, added_by, created_at) VALUES (:p, :u, :r, :b, :t) ON DUPLICATE KEY UPDATE id = id',
             [':p' => $id, ':u' => $user, ':r' => 'member', ':b' => $by, ':t' => time()])->execute();
     }
@@ -672,6 +717,9 @@ final class Projects
         self::require($id, self::EDIT);
         if (array_key_exists('runMinutes', $data) && (!is_numeric($data['runMinutes']) || (int)$data['runMinutes'] !== ProjectRulesStore::runMinutes($id))) {
             self::require($id, self::MANAGE);
+            if (Space::isClient()) {
+                throw new ForbiddenHttpException('Срок поручения изменить нельзя.');
+            }
             ProjectRulesStore::saveRunMinutes($id, $data['runMinutes']);
         }
         ProjectRulesStore::save($id, self::user(), (int)($data['revision'] ?? 0), $data['instructions'] ?? null, $data['skills'] ?? null);
@@ -687,7 +735,7 @@ final class Projects
     public static function payers(): array
     {
         AiAccess::ensure();
-        if (!UnitGate::enabled()) {
+        if (!UnitGate::enabled() || Space::isClient()) {
             return [];
         }
         $result = [];
@@ -722,7 +770,7 @@ final class Projects
 
     /**
      * Names of projects for spending reports and the unit journal, which are read by people who may not be in them: a
-     * project closed to the reader is «Проект №N», a hidden one (chats without a project) is null.
+     * project closed to the reader or of another space is «Проект №N», a hidden one (chats without a project) is null.
      *
      * @return array<int,?string>
      */
@@ -735,7 +783,7 @@ final class Projects
         $result = array_fill_keys($ids, null);
         foreach ((new Query())->from(self::TABLE)->where(['id' => $ids])->all() as $project) {
             if ($project['kind'] === self::PROJECT) {
-                $result[(int)$project['id']] = self::role($project) !== null ? (string)$project['name'] : 'Проект №' . $project['id'];
+                $result[(int)$project['id']] = Space::of($project) === Space::current() && self::role($project) !== null ? (string)$project['name'] : 'Проект №' . $project['id'];
             }
         }
         return $result;
