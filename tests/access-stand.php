@@ -214,6 +214,7 @@ try {
         '/ai-panel/api?op=cancel' => ['chatId' => '{A}', 'runId' => '{R}'],
         '/ai-panel/api?op=steer' => ['chatId' => '{A}', 'runId' => '{R}', 'message' => 'x'],
         '/ai-panel/api?op=approval' => ['chatId' => '{A}', 'mode' => 'ask'],
+        '/ai-panel/api?op=revert' => ['chatId' => '{A}', 'message' => 1],
         '/ai-panel/api?op=settings' => ['instructions' => '', 'skills' => '', 'revision' => 0],
         '/ai-panel/api?op=rename' => ['chatId' => '{A}', 'title' => 'x'],
         '/ai-panel/api?op=delete' => ['chatId' => '{A}'],
@@ -325,6 +326,8 @@ try {
     expect('grantee cancel other', $post('cancel', ['chatId' => $chatA, 'runId' => $runA]), 404);
     expect('grantee cancel other run through own chat', $post('cancel', ['chatId' => $chatB, 'runId' => $runA]), 404);
     expect('grantee mode of other', [$post('approval', ['chatId' => $chatA, 'mode' => 'auto']), $post('approval', ['chatId' => $chatA, 'mode' => 'ask'])], [[404, 404]]);
+    expect('grantee: take back changes in a chat of another', [$post('revert', ['chatId' => $chatA, 'message' => 1]), http('GET', "/ai-panel/api?op=revertPlan&chat=$chatA&message=1", $jar)[0], http('GET', "/ai-panel/api?op=revert&chat=$chatB&message=1", $jar)[0]], [[404, 404, 405]]);
+    expect('grantee: nothing to take back in the own chat', [$post('revert', ['chatId' => $chatB, 'message' => 1]), http('GET', "/ai-panel/api?op=revertPlan&chat=$chatB&message=1", $jar)[0]], [[409, 200]]);
     expect('grantee steer other', $post('steer', ['chatId' => $chatA, 'runId' => $runA, 'message' => 'x']), 404);
     expect('grantee rename other', $post('rename', ['chatId' => $chatA, 'title' => 'x']), 404);
     expect('grantee delete other', $post('delete', ['chatId' => $chatA]), 404);

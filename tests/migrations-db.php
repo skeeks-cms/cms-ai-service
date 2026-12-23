@@ -271,14 +271,18 @@ try {
     foreach (['auto', null] as $i => $mode) {
         $test->createCommand()->insert('{{%cms_ai_run}}', ['chat_id' => 1, 'message_id' => 1, 'request_key' => hash('sha256', 'mode' . $i), 'engine' => 'codex', 'status' => 'running', 'state' => '{}', 'approval' => $mode, 'created_by' => 1, 'created_at' => 1, 'updated_at' => 1])->execute();
     }
+    // «Вернуть как было» holds it while it goes, and leaves with it when it is over: older code would count it as an order.
+    foreach (['running', 'succeeded'] as $status) {
+        $test->createCommand()->insert('{{%cms_ai_run}}', ['chat_id' => 1, 'message_id' => 1, 'kind' => 'revert', 'request_key' => hash('sha256', 'back' . $status), 'engine' => 'codex', 'status' => $status, 'state' => '{}', 'created_by' => 1, 'created_at' => 1, 'updated_at' => 1])->execute();
+    }
     $test->createCommand('SET FOREIGN_KEY_CHECKS=1')->execute();
     $checks++;
-    if ($migrate('down', [1]) === 0 || !str_contains((string)$GLOBALS['migrateOutput'], 'ещё идут поручения в режиме «Подтверждать за меня» (1)') || $test->getTableSchema('{{%cms_ai_action}}', true) === null) {
+    if ($migrate('down', [1]) === 0 || !str_contains((string)$GLOBALS['migrateOutput'], 'ещё идут поручения в режиме «Подтверждать за меня» или возврат прежнего (2)') || $test->getTableSchema('{{%cms_ai_action}}', true) === null) {
         $fail("The down of the modes did not wait for a run:\n" . $GLOBALS['migrateOutput']);
     }
-    $test->createCommand()->update('{{%cms_ai_run}}', ['status' => 'succeeded'], ['approval' => 'auto'])->execute();
+    $test->createCommand()->update('{{%cms_ai_run}}', ['status' => 'succeeded'], ['or', ['approval' => 'auto'], ['kind' => 'revert']])->execute();
     $checks++;
-    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_action}}', true) !== null || array_filter(['cms_ai_chat', 'cms_ai_run', 'cms_ai_chat_message'],
+    if ($migrate('down', [1]) !== 0 || (int)$test->createCommand('SELECT COUNT(*) FROM {{%cms_ai_run}}')->queryScalar() !== 2 || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('kind') !== null || $test->getTableSchema('{{%cms_ai_action}}', true) !== null || array_filter(['cms_ai_chat', 'cms_ai_run', 'cms_ai_chat_message'],
         static fn($t) => $test->getTableSchema('{{%' . $t . '}}', true)->getColumn('approval') !== null) || $test->getTableSchema('{{%cms_ai_chat}}', true)->getColumn('approval_record') !== null) {
         $fail("The down of the modes:\n" . $GLOBALS['migrateOutput']);
     }

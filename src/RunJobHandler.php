@@ -45,6 +45,8 @@ final class RunJobHandler extends AbstractJobHandler
     public const CONTRACT = 2;
     /** The contract of a run in the mode «Подтверждать за меня» only: changes of the site inside the run, agentAct (after 1.2.1). */
     public const CONTRACT_APPROVAL = 3;
+    /** The contract of «Вернуть как было» only: no engine, the changes of one answer back (Reverts; after 1.2.1). */
+    public const CONTRACT_REVERT = 4;
 
     public static function timing(): array
     {
@@ -194,6 +196,10 @@ final class RunJobHandler extends AbstractJobHandler
             $reporter->setStage('agent', 'Сайт проекта не ответил, спрошу ещё раз');
             $context->requestRequeue(RunTargets::PAUSE);
         }
+        if (Reverts::is($run) && $site['state'] !== 'ready') {
+            self::close($run, 'failed', 'Возврат не начат: ' . ($site['reason'] ?? 'у проекта больше нет сайта.'));
+            return null;
+        }
         if (Approval::ofRun($run)) {
             // This mode is the work with the site and nothing else: without it the run does not begin.
             if ($site['state'] !== 'ready') {
@@ -244,11 +250,11 @@ final class RunJobHandler extends AbstractJobHandler
         // The chat's project; the CRM content of the run is bounded by the chat's own site (bridge operation `get`).
         $project = (int)$chat['ai_project_id'];
         $body = [
-            'version' => Approval::ofRun($run) ? self::CONTRACT_APPROVAL : self::CONTRACT, 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
+            'version' => Reverts::is($run) ? self::CONTRACT_REVERT : (Approval::ofRun($run) ? self::CONTRACT_APPROVAL : self::CONTRACT), 'run' => (int)$run['id'], 'chat' => (int)$run['chat_id'], 'lease' => $lease,
             'project' => ['kind' => 'project', 'id' => $project],
             'workspace' => ['project' => $project, 'chat' => (int)$run['chat_id'], 'mode' => 'project'],
             'targets' => $targets,
-        ] + (Approval::ofRun($run) ? ['approval' => Approval::AUTO] : []) + [
+        ] + (Reverts::is($run) ? ['action' => Reverts::KIND] : []) + (Approval::ofRun($run) ? ['approval' => Approval::AUTO] : []) + [
             'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
         ];
         [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $link);
@@ -271,6 +277,10 @@ final class RunJobHandler extends AbstractJobHandler
         }
         if ($status >= 400 && $status < 500) {
             $reason = is_array($answer) ? (string)($answer['error'] ?? '') : '';
+            if ($status === 400 && str_contains($reason, 'версия договора') && Reverts::is($run)) {
+                self::close($run, 'failed', 'Исполнитель SkeekS AI ещё не умеет возвращать прежнее. На сайте ничего не изменено, сообщите администратору.');
+                throw new JobPermanentException('Исполнитель не понимает договор ' . self::CONTRACT_REVERT . ': обновите skeeks-ai-runner. ' . mb_substr($reason, 0, 200));
+            }
             if ($status === 400 && str_contains($reason, 'версия договора') && Approval::ofRun($run)) {
                 self::close($run, 'failed', 'Исполнитель SkeekS AI ещё не умеет работать в режиме «Подтверждать за меня». Включите «Спрашивать разрешение» и повторите поручение или сообщите администратору.');
                 throw new JobPermanentException('Исполнитель не понимает договор ' . self::CONTRACT_APPROVAL . ': обновите skeeks-ai-runner. ' . mb_substr($reason, 0, 200));
@@ -320,6 +330,9 @@ final class RunJobHandler extends AbstractJobHandler
 
     private static function expiredText(array $run): string
     {
+        if (Reverts::is($run)) {
+            return 'Возврат занял слишком много времени и остановлен. Нажмите ещё раз, он продолжится с того же места.';
+        }
         $minutes = (int)round(max(60, (int)$run['time_limit']) / 60);
         return "Срок поручения ($minutes мин) истёк, работа остановлена. Выполненные шаги сохранены в ходе работы; напишите в чат, что делать дальше.";
     }

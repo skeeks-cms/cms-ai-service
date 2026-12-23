@@ -163,7 +163,7 @@ final class ChatApi
         // without units: no rate for its model); tokens, the model and the price only to those who may see them.
         $units = UnitGate::enabled();
         $tokens = self::showTokens();
-        foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id']])->andWhere(['not in', 'status', self::ACTIVE])
+        foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id'], 'kind' => null])->andWhere(['not in', 'status', self::ACTIVE])
             ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis'])->all() as $row) {
             $stat = &$runStats[$row['message_id']];
             if ($tokens) {
@@ -185,7 +185,7 @@ final class ChatApi
         $steps = [];
         foreach ((new Query())->from(['e' => self::EVENT])->innerJoin(['r' => self::RUN], 'r.id = e.run_id')
             ->where(['e.chat_id' => $chat['id'], 'e.type' => ['tool', 'step']])
-            ->andWhere(['not in', 'r.status', self::ACTIVE])
+            ->andWhere(['not in', 'r.status', self::ACTIVE])->andWhere(['r.kind' => null])
             ->select(['r.message_id', 'r.id', 'e.text'])->orderBy('e.id')->all() as $row) {
             $steps[$row['message_id']][] = self::stepText((string)$row['text']);
         }
@@ -205,7 +205,7 @@ final class ChatApi
             'record' => $record,
             // How changes are confirmed (Approval), null — nothing to choose; what was done on the site, under the answers.
             'approval' => $open ? Approval::view($chat, (int)$project['id']) : null,
-            'actions' => (object)RunActions::shown((int)$chat['id']),
+            'actions' => (object)RunActions::shown($chat),
             // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
             'project' => $open ? Projects::info($project) + ['links' => $links, 'target' => ProjectTargets::view((int)$project['id'])] : null,
             'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0), 'movingTo' => self::movingTo($chat),
@@ -507,6 +507,9 @@ final class ChatApi
             self::find($chatId);
             self::lock($chatId);
             $run = (new Query())->from(self::RUN)->where(['id' => $runId, 'chat_id' => $chatId])->one();
+            if ($run && Reverts::is($run) && in_array($run['status'], self::ACTIVE, true)) {
+                throw new ConflictHttpException('Сейчас на сайт возвращается прежнее. Отправьте сообщение, когда это закончится.');
+            }
             if (!$run || !in_array($run['status'], self::ACTIVE, true) || $run['cancel_requested_at']) {
                 throw new ConflictHttpException('Поручение уже завершилось. Отправьте сообщение обычным способом.');
             }
@@ -566,7 +569,7 @@ final class ChatApi
         }
         $order = $units ? ['units' => SORT_DESC] : ['input' => SORT_DESC];
         $base = static fn() => (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
-            ->where(['c.site_id' => $scope['site_id']]);
+            ->where(['c.site_id' => $scope['site_id'], 'r.kind' => null]);
         $cast = static function (array $rows) use ($units, $tokens): array {
             foreach ($rows as &$row) {
                 foreach (['runs', 'input', 'cached', 'output', 'unpriced', 'seconds', 'units', 'unitsUnknown', 'unitsEstimated'] as $k) {
@@ -893,6 +896,10 @@ final class ChatApi
      */
     public static function finish(array $run, string $status, string $text, ?array $pending, array $attachments = [], ?array $proposal = null): int
     {
+        if (Reverts::is($run)) {
+            Reverts::finish($run, $status, $text);
+            return 0;
+        }
         $messageId = self::assistant((int)$run['chat_id'], $text, $pending, $run['approval'] ?? null);
         foreach ($attachments as $file) {
             Yii::$app->db->createCommand()->insert(self::ATTACHMENT, [
@@ -980,7 +987,8 @@ final class ChatApi
         return $runId;
     }
 
-    private static function queue(int $runId): void
+    /** @internal of this package: the job of a run just made, after its transaction. */
+    public static function queue(int $runId): void
     {
         $run = self::findRun($runId);
         try {
@@ -1038,7 +1046,7 @@ final class ChatApi
 
     private static function runSummary(array $run): array
     {
-        return ['id' => (int)$run['id'], 'status' => $run['status'], 'cancelRequested' => (bool)$run['cancel_requested_at']];
+        return ['id' => (int)$run['id'], 'status' => $run['status'], 'cancelRequested' => (bool)$run['cancel_requested_at']] + (Reverts::is($run) ? ['kind' => Reverts::KIND, 'message' => (int)$run['message_id']] : []);
     }
 
     /**

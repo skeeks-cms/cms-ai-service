@@ -106,6 +106,8 @@
 - Режим «Подтверждать за меня» (`Approval`, `RunActions`; README, «Режим подтверждения»): действует ли он, спрашивать только у `Approval::of()`,
   а не по полю чата. Поручению режима не отдаётся ничего, что могло прийти из CRM; новое поле `agentStart` или `get` проверяется на это.
   Всё, что держит ключ объекта хранилища, добавляется в `StorageSync::liveObjects()` и `ChatMove`.
+- «Вернуть как было» (`Reverts`) — поручение без движка с `cms_ai_run.kind = 'revert'`. Любой новый подсчёт или отчёт по поручениям отбирает `kind IS NULL`,
+  новая операция моста для него закрыта, пока не названа в `RunBridge::REVERT_OPS`.
 - Таблицы — utf8mb4: каждый `createTable` с явными опциями кодировки (`package-migrations.md`, «Character set of tables»).
 - Новые миграции — по `package-migrations.md` (повторяемый `safeUp`, честный `safeDown`);
   проверка — `tests/migrations-db.php`.

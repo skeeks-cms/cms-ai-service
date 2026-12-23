@@ -148,7 +148,7 @@ final class UsageLimits
 
     private static function base(int $siteId): Query
     {
-        return (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.site_id' => $siteId]);
+        return (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.site_id' => $siteId, 'r.kind' => null]);
     }
 
     /** Runs and tokens of the period: of the employee or, without one, of the whole project. */

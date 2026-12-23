@@ -20,7 +20,9 @@ use yii\web\HttpException;
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked'];
+    /** What a run of «Вернуть как было» (Reverts) may say; nothing else is given to it. */
+    private const REVERT_OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentRelease', 'agentFinish', 'agentBack', 'agentBacked'];
     /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
     private const INDEX_FILES = 500;
     /** Size of a saved checkpoint of a released run (JSON). */
@@ -291,6 +293,13 @@ final class RunBridge
         if ($op === 'agentActed' && !in_array($run['status'], ChatApi::ACTIVE, true)) {
             RunActions::end($run, $data);
         }
+        if (Reverts::is($run) ? !in_array($op, self::REVERT_OPS, true) : in_array($op, ['agentBack', 'agentBacked'], true)) {
+            throw new BadRequestHttpException();
+        }
+        // A record begun before the run was closed: the same.
+        if ($op === 'agentBacked' && !in_array($run['status'], ChatApi::ACTIVE, true)) {
+            Reverts::end($run, $data);
+        }
         // A closed run tells any delivery of it to stop; an active one talks only to its latest delivery.
         if (!in_array($run['status'], ChatApi::ACTIVE, true) || $job->getIsFinished()) {
             return ['done' => true];
@@ -308,9 +317,12 @@ final class RunBridge
             case 'agentStart':
                 if ($run['status'] === 'queued') {
                     $db->createCommand()->update(ChatApi::RUN, ['status' => 'running', 'updated_at' => time()], ['id' => $run['id']])->execute();
-                    ChatApi::event($run, 'started', 'Начинаю работу.');
+                    Reverts::is($run) || ChatApi::event($run, 'started', 'Начинаю работу.');
                 } elseif ((int)$run['deliveries'] > 1) {
                     ChatApi::event($run, 'step', 'Продолжаю после перезапуска исполнителя');
+                }
+                if (Reverts::is($run)) {
+                    return ['revert' => Reverts::items($run), 'cancel' => $cancel];
                 }
                 $site = RunTargets::issued((int)$run['id']);
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
@@ -330,11 +342,19 @@ final class RunBridge
                     // the session of the other mode has not seen it (skeeks-ai-runner, README «Запись внутри поручения»).
                     'approval' => Approval::ofRun($run) ? Approval::AUTO : Approval::ASK,
                     'openActions' => RunActions::open((int)$chat['id'], $site), 'siteDone' => RunActions::done((int)$chat['id']),
+                    'siteReverted' => Reverts::toldEngine((int)$chat['id']),
+                    // An action confirmed for the site goes through the journal as well (agentAct with `confirm`) and can be taken back; an
+                    // executor that does not know the mark does it the former way (agentClaimWrite), without the way back.
+                    'journal' => true,
                 ] + self::chatContext($chat, Approval::ofRun($run));
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':
                 return RunActions::end($run, $data);
+            case 'agentBack':
+                return Reverts::begin($run, $chat, $data);
+            case 'agentBacked':
+                return Reverts::end($run, $data);
             case 'agentHeartbeat':
                 return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
             case 'agentRelease':
@@ -373,7 +393,7 @@ final class RunBridge
                 if ($cancel) {
                     return ['claimed' => false, 'cancel' => true];
                 }
-                if (!empty($state['claimed'])) {
+                if (!empty($state['claimed']) || (new Query())->from(RunActions::TABLE)->where(['run_id' => $run['id']])->andWhere(['like', 'ref', 'confirm-%', false])->exists()) {
                     return ['claimed' => false];
                 }
                 // The last look before the write: the site may have been taken away or closed since the hand-over.
@@ -387,6 +407,10 @@ final class RunBridge
                 $state['outcome'] = $data['outcome'] ?? null;
                 break;
             case 'agentFinish':
+                if (Reverts::is($run)) {
+                    ChatApi::finish($run, !empty($data['canceled']) ? 'canceled' : (!empty($data['failed']) ? 'failed' : 'succeeded'), is_string($data['text'] ?? null) ? $data['text'] : '', null);
+                    return ['done' => true];
+                }
                 // Screenshots as bytes come only from an executor without a store: they are not kept (no bytes in the
                 // database since step З1в-7) — the answer says so.
                 $files = $data['screenshots'] ?? [];

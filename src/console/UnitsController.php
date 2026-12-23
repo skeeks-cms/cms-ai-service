@@ -46,7 +46,7 @@ final class UnitsController extends Controller
 
     public function actionRecalc(): int
     {
-        $query = (new Query())->from(ChatApi::RUN)->where(['not in', 'status', ChatApi::ACTIVE])->orderBy('id');
+        $query = (new Query())->from(ChatApi::RUN)->where(['not in', 'status', ChatApi::ACTIVE])->andWhere(['kind' => null])->orderBy('id');
         if (!$this->all) {
             $query->andWhere(['units_basis' => null]);
         }
