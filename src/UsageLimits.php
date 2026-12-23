@@ -195,7 +195,7 @@ final class UsageLimits
     private static function message(array $item): string
     {
         if ($item['scope'] === 'service') {
-            return $item['period'] === null ? 'Сейчас уже выполняется поручение' . ($item['limit'] > 1 ? ' (' . $item['used'] . ' из ' . $item['limit'] . ')' : '') . '. Дождитесь его окончания или остановите его.'
+            return $item['period'] === null ? 'По этой услуге уже выполняется ' . ($item['limit'] > 1 ? 'предельное число поручений (' . $item['limit'] . ')' : 'поручение') . ', ваше или коллеги. Отправьте сообщение, когда оно закончится.'
                 : 'Поручения ' . ($item['period'] === 'day' ? 'на сегодня' : 'на этот месяц') . ' закончились: ' . $item['used'] . ' из ' . $item['limit'] . '. Продолжить можно ' . $item['resetText'] . '.';
         }
         $own = $item['scope'] === 'user';
