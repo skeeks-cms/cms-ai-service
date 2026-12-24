@@ -6,8 +6,6 @@ namespace skeeks\cms\ai\service;
 
 use skeeks\cms\models\CmsDeal;
 use skeeks\cms\models\CmsDealType;
-use skeeks\cms\models\CmsUser;
-use skeeks\cms\rbac\CmsManager;
 use Yii;
 use yii\base\UserException;
 use yii\db\Query;
@@ -225,7 +223,7 @@ final class Gifts
                 return;
             }
             $ids = array_filter(array_map('intval', (array)(Clients::params()['notify'] ?? [])));
-            $ids = $ids ?: CmsUser::find()->andWhere(['id' => Yii::$app->authManager->getUserIdsByRole(CmsManager::ROLE_ADMIN), 'is_active' => 1])->select('id')->column();
+            $ids = $ids ?: EngineLimits::administrators();
             Yii::$app->notifications->notify($ids, self::KIND_LIMIT, ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились, выдано подарков — ' . $config['perDay'] . '.',
                 'eventKey' => self::KIND_LIMIT . ':' . UnitAccount::format('Y-m-d', time())]);
         } catch (\Throwable $e) {

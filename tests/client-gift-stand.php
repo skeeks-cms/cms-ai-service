@@ -193,7 +193,8 @@ try {
     Clients::open();
     $ok($code($first) === 409 && str_contains($text, 'на сегодня закончились') && $services($late) === [], 'the limit of the day (two are given: the new one and the one with both)');
     $params['client']['gift'] = ['perDay' => 3, 'units' => 1000, 'days' => 5];
-    $params['client']['notify'] = [1];
+    // Nobody is named in the settings: the administrators, whatever role gives them the right.
+    unset($params['client']['notify']);
     $first();
     $settled();
     $given = $services($late)[0];
