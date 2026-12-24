@@ -227,7 +227,7 @@ try {
     foreach (['files', 'file', 'archive'] as $op) {
         $calls[$op . ' of a project'] = [['project' => $p, 'path' => 'a.txt'], null];
     }
-    foreach (['message' => ['message' => 'x', 'clientKey' => str_repeat('z', 20)], 'steer' => ['runId' => $run, 'message' => 'x'], 'cancel' => ['runId' => $run], 'confirm' => ['id' => 'x'], 'reject' => ['id' => 'x'], 'approval' => ['mode' => 'ask'], 'revert' => ['message' => $message], 'rename' => ['title' => 'x'],
+    foreach (['message' => ['message' => 'x', 'clientKey' => str_repeat('z', 20)], 'steer' => ['runId' => $run, 'message' => 'x'], 'cancel' => ['runId' => $run], 'confirm' => ['id' => 'x'], 'reject' => ['id' => 'x'], 'memory-save' => ['id' => 'x'], 'memory-dismiss' => ['id' => 'x'], 'approval' => ['mode' => 'ask'], 'revert' => ['message' => $message], 'rename' => ['title' => 'x'],
         'pin' => ['pinned' => true], 'move' => ['project' => null], 'delete' => [], 'file-delete' => ['path' => 'a.txt'], 'file-transfer' => [], 'file-refresh' => [], 'file-dismiss' => [], 'file-save' => ['id' => $file, 'path' => 'a.txt']] as $op => $data) {
         $calls[$op] = [[], $data + ['chatId' => $chat]];
     }

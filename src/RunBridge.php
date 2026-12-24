@@ -351,6 +351,8 @@ final class RunBridge
                     // An action confirmed for the site goes through the journal as well (agentAct with `confirm`) and can be taken back; an
                     // executor that does not know the mark does it the former way (agentClaimWrite), without the way back.
                     'journal' => true,
+                    // A record for the project's memory may be proposed here (memoryProposal of agentFinish); without it there is no such tool.
+                    'memory' => MemoryProposal::offered($chat) ? ['limit' => ProjectRulesStore::MAX_LENGTH] : null,
                     // Who has written the order: the executor speaks of «сотрудник» or of the client by it (skeeks-ai-runner).
                     'audience' => Space::of($run) !== null ? 'client' : 'employee',
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
@@ -439,6 +441,7 @@ final class RunBridge
                 }
                 $attachments = self::answerFiles($chat, $data['attachments'] ?? null);
                 $proposal = self::proposal($data['transferProposal'] ?? null);
+                $memory = $status === 'succeeded' ? MemoryProposal::accept($data['memoryProposal'] ?? null, $chat) : null;
                 // Limits of the connection (EngineLimits): kept after this transaction, never in its way.
                 EngineLimits::accept($run, $data);
                 if ($status === 'failed' && is_array($data['limitReached'] ?? null)) {
@@ -448,9 +451,9 @@ final class RunBridge
                 // The answer is saved apart (a savepoint): when the CRM cannot save it, the refusal itself is kept and
                 // the executor hands the same answer over again instead of the run being done again.
                 try {
-                    $db->transaction(static function () use ($run, $data, $status, $text, $pending, $attachments, $proposal) {
+                    $db->transaction(static function () use ($run, $data, $status, $text, $pending, $attachments, $proposal, $memory) {
                         self::saveUsage($run, $data['usage'] ?? null);
-                        ChatApi::finish($run, $status, $text, $pending, $attachments, $status === 'succeeded' ? $proposal : null);
+                        ChatApi::finish($run, $status, $text, $pending, $attachments, $status === 'succeeded' ? $proposal : null, $memory);
                     });
                 } catch (HttpException $error) {
                     throw $error;

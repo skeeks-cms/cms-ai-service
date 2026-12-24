@@ -161,7 +161,7 @@ final class ClientModels
 
     /** What of the state of a chat (ChatApi::chat, blank) a client gets: a list of what is given, so a new field stays closed until it is here. */
     private const STATE = ['chatId', 'title', 'limitNotice', 'engineLimits', 'units', 'approval', 'actions', 'project', 'projectNotice', 'moving', 'movingTo', 'history', 'files', 'pending',
-        'proposal', 'run', 'events', 'steps', 'runStats', 'context', 'resume', 'lastEventId', 'workspace'];
+        'proposal', 'memoryProposal', 'run', 'events', 'steps', 'runStats', 'context', 'resume', 'lastEventId', 'workspace'];
 
     public static function state(array $state, ?array $chat): array
     {

@@ -107,7 +107,7 @@ final class ChatApi
             'units' => self::unitsState($scope['site_id'], null, $engine[0], $engine[1], $projectId),
             'approval' => Approval::view(null, $projectId), 'actions' => [],
             'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => $target] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
-            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'resume' => null, 'lastEventId' => 0]
+            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'memoryProposal' => null, 'run' => null, 'events' => [], 'resume' => null, 'lastEventId' => 0]
             + self::modelHints($engines, $target) + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
         return Space::isClient() ? ClientModels::state($state, null) : $state;
     }
@@ -255,6 +255,8 @@ final class ChatApi
                     ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime', 'a.store_key', 'a.expires_at'])->orderBy('a.id')->all()),
             'pending' => self::publicPending(json_decode($chat['pending'] ?? 'null', true)),
             'proposal' => Workspace::publicProposal($chat),
+            // A record for the project's memory waiting for «Сохранить» (MemoryProposal); nothing of it in a project closed to him.
+            'memoryProposal' => $open ? MemoryProposal::view($chat) : null,
             'run' => $run ? self::runSummary($run) : null,
             'events' => $events,
             'steps' => (object)$steps,
@@ -959,10 +961,10 @@ final class ChatApi
     /**
      * Final state of a run with its answer in the chat; the caller holds the chat lock.
      * $attachments — files and screenshots in the executor's store (RunBridge checked their keys); $proposal — the
-     * agent's proposal to transfer. Bytes are never kept in the database (step З1в-7). A client reads no technical reason of a
+     * agent's proposal to transfer, $memory — for the project's memory. Bytes are never kept in the database (step З1в-7). A client reads no technical reason of a
      * failure: it stays in the progress of the run, which he gets through ClientText as well.
      */
-    public static function finish(array $run, string $status, string $text, ?array $pending, array $attachments = [], ?array $proposal = null): int
+    public static function finish(array $run, string $status, string $text, ?array $pending, array $attachments = [], ?array $proposal = null, ?array $memory = null): int
     {
         if (Reverts::is($run)) {
             Reverts::finish($run, $status, $text);
@@ -983,6 +985,7 @@ final class ChatApi
             Yii::$app->db->createCommand()->update(self::CHAT, ['transfer_proposal' => json_encode($proposal + ['messageId' => $messageId, 'run' => (int)$run['id'],
                 'id' => bin2hex(random_bytes(8))], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)], ['id' => $run['chat_id']])->execute();
         }
+        $memory !== null && MemoryProposal::keep((int)$run['chat_id'], ['id' => bin2hex(random_bytes(8)), 'messageId' => $messageId, 'run' => (int)$run['id']] + $memory);
         $token = RunCredentials::decrypt($run['credential'] ?? null);
         if ($token !== null) {
             RunCredentials::revoke($token);

@@ -16,6 +16,8 @@ use yii\web\ConflictHttpException;
 final class ProjectRulesStore
 {
     public const MAX_LENGTH = 12000;
+    /** How the skills of a project begin. */
+    public const SKILLS = '/^## [^\r\n]+\R.+/su';
     /** Time limit of a run: 60 minutes unless the project sets its own, never more than 120. */
     public const RUN_MINUTES = 60;
     public const RUN_MINUTES_MIN = 10;
@@ -60,8 +62,8 @@ final class ProjectRulesStore
         return (int)$minutes;
     }
 
-    /** Saves a new edition over $revision; returns the current edition. */
-    public static function save(int $project, ?int $user, int $revision, $instructions, $skills): array
+    /** Saves a new edition over $revision; returns the current edition. $chat — the chat whose proposal it is (MemoryProposal). */
+    public static function save(int $project, ?int $user, int $revision, $instructions, $skills, ?int $chat = null): array
     {
         $values = [];
         foreach (['instructions' => $instructions, 'skills' => $skills] as $field => $value) {
@@ -70,11 +72,11 @@ final class ProjectRulesStore
             }
             $values[$field] = trim($value);
         }
-        if ($values['skills'] !== '' && !preg_match('/^## [^\r\n]+\R.+/su', $values['skills'])) {
+        if ($values['skills'] !== '' && !preg_match(self::SKILLS, $values['skills'])) {
             throw new BadRequestHttpException('Начните навык строкой «## Название», ниже запишите инструкции.');
         }
         $db = Yii::$app->db;
-        $db->transaction(static function () use ($db, $project, $user, $revision, $values) {
+        $db->transaction(static function () use ($db, $project, $user, $revision, $values, $chat) {
             $table = '{{%cms_ai_project}}';
             $now = time();
             if (!$db->createCommand()->update($table, $values + ['revision' => $revision + 1, 'updated_by' => $user, 'updated_at' => $now],
@@ -83,18 +85,18 @@ final class ProjectRulesStore
             }
             $db->createCommand()->insert('{{%cms_ai_project_rules_edition}}', $values + [
                 'ai_project_id' => $project, 'site_id' => (int)Projects::row($project)['site_id'], 'revision' => $revision + 1, 'user_id' => $user, 'created_at' => $now,
-            ])->execute();
+            ] + ($chat === null ? [] : ['chat_id' => $chat]))->execute();
         });
         return self::get($project);
     }
 
-    /** Recent editions, newest first: revision, author and time (without the texts). */
+    /** Recent editions, newest first: revision, author, time and the chat it was saved from, null — in the settings (without the texts). */
     public static function editions(int $project, int $limit = 20): array
     {
         return array_map(static fn(array $r) => ['revision' => (int)$r['revision'], 'user_id' => $r['user_id'] === null ? null : (int)$r['user_id'],
-            'created_at' => (int)$r['created_at']],
+            'created_at' => (int)$r['created_at'], 'chat_id' => $r['chat_id'] === null ? null : (int)$r['chat_id']],
             (new Query())->from('{{%cms_ai_project_rules_edition}}')->where(['ai_project_id' => $project])
-                ->select(['revision', 'user_id', 'created_at'])->orderBy(['revision' => SORT_DESC])->limit($limit)->all());
+                ->select(['revision', 'user_id', 'created_at', 'chat_id'])->orderBy(['revision' => SORT_DESC])->limit($limit)->all());
     }
 
     /**

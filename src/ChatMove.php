@@ -132,9 +132,9 @@ final class ChatMove
                     SET a.store_key = CONCAT(:to, '/', SUBSTRING_INDEX(a.store_key, '/', -1)) WHERE m.chat_id = :c AND a.store_key LIKE :from",
                     [':to' => $to, ':c' => $id, ':from' => $from . '/%'])->execute();
                 RunActions::moved($id, $from, $to);
-                // The proposal was for the former project; the account is taken anew with the next run; another project asks
+                // Both proposals were for the former project; the account is taken anew with the next run; another project asks
                 // before every change, whatever site it has (Approval).
-                $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $to, 'move_project_id' => null, 'transfer_proposal' => null, 'account_id' => null, 'approval' => null, 'approval_record' => null]
+                $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $to, 'move_project_id' => null, 'transfer_proposal' => null, 'memory_proposal' => null, 'account_id' => null, 'approval' => null, 'approval_record' => null]
                     + Workspace::draftFields($draft), ['id' => $id])->execute();
             });
             return self::fresh($id);

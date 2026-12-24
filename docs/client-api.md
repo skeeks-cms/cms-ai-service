@@ -91,15 +91,18 @@ php yii cms-ai-client/site                                                   # �
 | `POST steer` | `chatId`, `runId`, `message` | дополнение к идущему поручению |
 | `POST cancel` | `chatId`, `runId` | остановка |
 | `POST confirm`, `reject` | `chatId`, `id` действия из `pending` | |
+| `POST memory-save` | `chatId`, `id`, `texts`? {номер изменения: свой текст} | `memoryProposal` |
+| `POST memory-dismiss` | `chatId`, `id` | |
 | `POST approval` | `chatId`, `mode`: `ask`\|`auto` | `approval` |
 | `GET revert-plan` | `chat`, `message` | что вернётся |
 | `POST revert` | `chatId`, `message` | поручение возврата |
 | `POST rename`, `pin`, `move`, `delete` | `chatId` и `title` / `pinned` / `project` (число или `null`) | |
 | `GET usage` | `chat`? | расход в юнитах: `mine`, `mineByChat`, `mineByProject`, `units`, `limits` |
 
-- **Состояние чата**: `chatId`, `title`, `history`, `files`, `models` [{code, title, available, reason?, note?}], `model`, `modelNotice`, `resume`, `units`, `limitNotice`, `engineLimits`, `approval`, `pending`, `actions`, `proposal`, `run`, `events`, `steps`, `runStats`, `context`, `project`, `workspace`, `moving`. Имён движков и токенов нет. `available: false` — модель доступна только в новом чате.
+- **Состояние чата**: `chatId`, `title`, `history`, `files`, `models` [{code, title, available, reason?, note?}], `model`, `modelNotice`, `resume`, `units`, `limitNotice`, `engineLimits`, `approval`, `pending`, `actions`, `proposal`, `memoryProposal`, `run`, `events`, `steps`, `runStats`, `context`, `project`, `workspace`, `moving`. Имён движков и токенов нет. `available: false` — модель доступна только в новом чате.
 - **Модель**: `available: false` без `reason` — модель другого движка, её не показывать. С `reason` — для этого чата закрыта: пункт показать недоступным с пометкой `note` («не для сайта»), `reason` — полная фраза. `model` — что выбрать сейчас. `modelNotice` (строка или `null`) — чат работал на модели, которая ему больше не подходит, и выбрана другая: **показать обязательно**, замена не должна быть незаметной. `message` с закрытой моделью, а в таком чате и без `model`, отвечает 409 со словами.
 - **`resume`** (`null` или {`after`, `costs`: {код модели: {`units`, `text`}}}): продолжение чата после перерыва обойдётся дорого. Показать под полем через `after` секунд (0 — уже), если для выбранной модели есть строка в `costs`: примерно `text` юнитов, и предложить новый чат в том же проекте. Отправку не задерживать.
+- **`memoryProposal`** (`null` или {`id`, `messageId`, `changes` [{`section`: `instructions`\|`skills`, `action`: `add`\|`replace`\|`remove`, `old`?, `text`?}], `note`, `saved`, `canSave`, `reason`}): помощник предлагает запись в память проекта. Показать карточкой под ответом `messageId` весь текст **только как текст**, с кнопками «Сохранить», «Изменить» (меняется только `text`) и «Не нужно». `canSave: false` — без «Сохранить», с `reason`. `saved: true` — «Сохранено в памяти проекта». 409 — сказать словами и оставить карточку: память изменилась или предложение устарело.
 - **`engineLimits`** (`null` или {код модели: {`text`, `left`}}): модель временно недоступна, ещё `left` секунд. Пока выбрана такая модель, показать `text` под полем и не отправлять, набранное сохранить. Через `left` секунд убрать самим. С остатком юнитов не связано, тариф не предлагать. `message` и `confirm` в это время отвечают 429 с тем же текстом.
 - **Повтор.** `clientKey` создаётся один раз на сообщение. Повтор с тем же ключом возвращает то же поручение: при обрыве связи повторять именно так.
 - **Вложения**: `multipart/form-data`, поле `data` — тот же JSON, файлы — `files[]`, до 4 файлов по 25 МБ.

@@ -12,6 +12,7 @@ use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\DoorClosedException;
+use skeeks\cms\ai\service\MemoryProposal;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\ProjectTargets;
 use skeeks\cms\ai\service\Reverts;
@@ -46,6 +47,7 @@ final class ClientApiController extends Controller
         // Chats.
         'sidebar' => ['GET', true], 'search' => ['GET', true], 'new' => ['GET', true], 'chat' => ['GET', true], 'events' => ['GET', true], 'usage' => ['GET', true], 'attachment' => ['GET', true],
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
+        'memory-save' => ['POST', true], 'memory-dismiss' => ['POST', true],
         'revert-plan' => ['GET', true], 'revert' => ['POST', true], 'rename' => ['POST', true], 'pin' => ['POST', true], 'move' => ['POST', true], 'delete' => ['POST', true],
         // Files of a draft or a project.
         'files' => ['GET', true], 'file' => ['GET', true], 'archive' => ['GET', true], 'diff' => ['GET', true], 'file-upload' => ['POST', true], 'file-delete' => ['POST', true],
@@ -205,6 +207,11 @@ final class ClientApiController extends Controller
                 return ChatApi::confirm($number('chatId'), $text('id'));
             case 'reject':
                 ChatApi::reject($number('chatId'), $text('id'));
+                return $done;
+            case 'memory-save':
+                return MemoryProposal::save($number('chatId'), $text('id'), $data['texts'] ?? null);
+            case 'memory-dismiss':
+                MemoryProposal::dismiss($number('chatId'), $text('id'));
                 return $done;
             case 'approval':
                 return Approval::set($number('chatId'), $text('mode'));
