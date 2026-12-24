@@ -97,6 +97,12 @@ final class ClientRequests
         }
     }
 
+    /** The signed-in person a deal's source was written for, null — another source. */
+    public static function personOf(string $type, string $ref): ?int
+    {
+        return $type === CmsLead::SOURCE_API && preg_match('/^' . preg_quote(self::REF, '/') . '([1-9][0-9]{0,9}):[A-Za-z0-9_-]{16,64}$/D', $ref, $m) ? (int)$m[1] : null;
+    }
+
     /** The consent as it is kept in the deal; the time is ours. Without it there is no request. */
     private static function consent($consent): array
     {

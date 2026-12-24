@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace skeeks\cms\ai\service;
 
 use skeeks\cms\ai\service\assets\ClientViewAsset;
+use skeeks\cms\assets\admin\CrmContactsAsset;
 use skeeks\cms\backend\actions\BackendModelAction;
 use skeeks\cms\backend\actions\BackendModelUpdateAction;
 use skeeks\cms\backend\helpers\BackendUrlHelper;
+use skeeks\cms\backend\widgets\assets\ControllerActionsWidgetAsset;
 use skeeks\cms\backend\widgets\BackendSurfaceWidget;
 use skeeks\cms\models\CmsDeal;
+use skeeks\cms\models\CmsLead;
 use skeeks\cms\widgets\admin\CrmContactBlockWidget;
 use skeeks\yii2\form\fields\HtmlBlock;
 use skeeks\yii2\form\fields\SelectField;
@@ -114,6 +117,27 @@ final class ClientCrmActions
             $html .= self::link('message', 'Переписка клиента', self::url($deal));
         }
         return $html;
+    }
+
+    /**
+     * The block «SkeekS AI» of a deal a request from the site has become: the signed-in person of the request, whether he is let in, and
+     * the window of the section «Пробный доступ» for him. Only for an employee with that right; other deals have no block.
+     */
+    public static function leadBlock(CmsLead $lead): string
+    {
+        if (!ClientInvites::allowed() || !($person = ClientInvites::personOf($lead))) {
+            return '';
+        }
+        $view = Yii::$app->view;
+        CrmContactsAsset::register($view);
+        ControllerActionsWidgetAsset::register($view);
+        [$text, $tone] = ClientInvites::state((int)$person->id);
+        $rows = Html::tag('div', UnitCrmActions::row('user', 'Кто оставил заявку', (string)$person->shortDisplayName, $text), ['class' => 'sx-contact-list']);
+        if ($tone === '') {
+            $url = (string)BackendUrlHelper::createByParams([ClientInvites::ROUTE . '/create', 'lead' => (int)$lead->id])->enableEmptyLayout()->enableNoActions()->url;
+            $rows .= self::link('plus', 'Впустить в SkeekS AI', '#', ['onclick' => 'new sx.classes.backend.widgets.Action(' . Json::encode(['isOpenNewWindow' => true, 'url' => $url, 'size' => 'small']) . ').go(); return false;']);
+        }
+        return self::surface('Доступ к SkeekS AI', $rows);
     }
 
     private static function link(string $icon, string $label, string $url, array $options = []): string

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service\console;
 
+use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\ClientModels;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
@@ -81,7 +82,8 @@ class ClientsController extends Controller
         $client = Clients::params();
         $type = UnitCrm::dealTypeId();
         $open = $type !== null && Yii::$app->get('dealAccess')->hasArea(Clients::AREA) && (Yii::$app->get('dealAccess')->typeOpenLevels($type)[Clients::AREA] ?? 0) >= Clients::LEVEL;
-        $this->stdout('Вход клиентов: ' . (!Clients::enabled() ? 'выключен' : (($client['everyone'] ?? false) === true ? 'открыт всем' : 'только перечисленным, учётных записей: ' . count((array)($client['users'] ?? [])))) . "\n"
+        $this->stdout('Вход клиентов: ' . (!Clients::enabled() ? 'выключен' : (($client['everyone'] ?? false) === true ? 'открыт всем' : 'только перечисленным, учётных записей: ' . count((array)($client['users'] ?? [])) . ', пробному доступу и людям компаний с услугой')) . "\n"
+            . 'Пробный доступ: действует ' . ClientInvites::effective()->count() . ' из ' . ClientInvites::max() . "\n"
             . 'Область в типе услуги: ' . ($open ? 'открыта' : 'закрыта') . "\n" . 'Модели: ' . (implode(', ', array_column(ClientModels::all(), 'title')) ?: 'не заданы') . "\n");
         return ExitCode::OK;
     }

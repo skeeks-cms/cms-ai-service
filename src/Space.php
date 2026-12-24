@@ -21,6 +21,8 @@ final class Space
     public const PERSONAL = 0;
 
     private static ?int $current = null;
+    /** The request is of the executor, about a run it already has. */
+    private static bool $going = false;
 
     /** The number of the client's service, PERSONAL, or null — the studio. */
     public static function current(): ?int
@@ -33,10 +35,17 @@ final class Space
         return self::$current !== null;
     }
 
-    /** @internal Clients::open() and the bridge; it checks nothing. */
-    public static function enter(?int $deal): void
+    /** @internal Clients::open() and the bridge; it checks nothing. $going — the bridge, for a run that is not over (RunCredentials). */
+    public static function enter(?int $deal, bool $going = false): void
     {
         self::$current = $deal;
+        self::$going = $going;
+    }
+
+    /** The request serves a run of this service the executor already has: the end of a trial access does not cut it off (Clients::uses). */
+    public static function going(int $deal): bool
+    {
+        return self::$going && self::$current === $deal;
     }
 
     /** The space of a project, a chat or a run. */

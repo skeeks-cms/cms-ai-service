@@ -79,7 +79,7 @@ final class RunCredentials
     {
         $run = $plain === '' ? null : ((new \yii\db\Query())->from(ChatApi::RUN)->where(['link_hash' => hash('sha256', $plain)])->one() ?: null);
         if ($run) {
-            Space::enter(Space::of($run));
+            Space::enter(Space::of($run), in_array($run['status'], ChatApi::ACTIVE, true));
         }
         return $run;
     }

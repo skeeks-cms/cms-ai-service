@@ -20,6 +20,9 @@ use yii\web\ConflictHttpException;
  * (cms_ai_gift), whatever becomes of the account later. The fingerprint is there to recognise a number, not to hide it: numbers are
  * few enough to be tried one by one. Gifts are made one at a time (a named lock), so first messages sent at once make one service
  * and one gift; the unique phone, the key of the account and the key of the journal's entry stand behind the lock.
+ *
+ * Nothing of it is for somebody a service of a company is open to, also one that is over (Clients::hasCompany): asked here again, under
+ * the lock, because the service may have been made after his window was opened.
  */
 final class Gifts
 {
@@ -50,6 +53,9 @@ final class Gifts
     /** Why the person without a personal service gets none now, null — his first message makes it. */
     public static function refusal(int $user): ?string
     {
+        if (Clients::hasCompany($user)) {
+            return Clients::COMPANY_PAYS;
+        }
         $config = self::config();
         $type = UnitCrm::dealTypeId();
         $access = Yii::$app->get('dealAccess');

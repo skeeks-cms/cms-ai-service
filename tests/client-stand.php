@@ -16,11 +16,13 @@ use skeeks\cms\ai\service\Approval;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ChatList;
 use skeeks\cms\ai\service\ChatMove;
+use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\ClientView;
 use skeeks\cms\ai\service\ClientRequests;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ExecutorClient;
+use skeeks\cms\ai\service\models\AiClientInvite;
 use skeeks\cms\ai\service\ProjectLinks;
 use skeeks\cms\ai\service\ProjectRulesStore;
 use skeeks\cms\ai\service\Projects;
@@ -202,8 +204,8 @@ try {
     // ---------- profiles and numbers of services ----------
     $as($anna);
     $profiles = Clients::profiles();
-    $ok(array_column($profiles, 'key') === [(string)$a, 'personal'] && array_column($profiles, 'name') === ['Ромашка', 'Личный'] && array_column($profiles, 'default') === [true, false] && $profiles[0]['balance'] === 1000000 && $profiles[0]['active'],
-        'the profile of the company first and by default; a company without the service gives none');
+    $ok(array_column($profiles, 'key') === [(string)$a] && array_column($profiles, 'name') === ['Ромашка'] && array_column($profiles, 'default') === [true] && $profiles[0]['balance'] === 1000000 && $profiles[0]['active'],
+        'the profile of the company alone, without a personal one; a company without the service gives none');
     $ok($code(fn() => Clients::open((string)$b)) === 404 && ($alien = $text) !== '' && $code(fn() => Clients::open('99999999')) === 404 && $text === $alien, 'the number of another service — not found, as one that does not exist');
     $ok($code(fn() => Clients::open((string)(new Query())->from('{{%cms_deal}}')->where(['<>', 'cms_deal_type_id', UnitCrm::dealTypeId()])->max('id'))) === 404, 'a service of another type — not found');
     $ok($code(fn() => Clients::open("$a OR 1=1")) === 400 && $code(fn() => Clients::open('-1')) === 400 && $code(fn() => Clients::open('0')) === 400 && Space::current() === null, 'garbage instead of a number, and nobody has entered anything');
@@ -427,7 +429,8 @@ try {
         $ok($mine && !$mine['active'] && $mine['reason'] !== null && !$mine['default'] && ChatApi::chat($ca)['chatId'] === $ca && ChatList::sidebar()['projects'] !== [], "$what: the profile is there for whoever has chats in it, to read them");
         $ok($code(fn() => $send(['chatId' => $ca])) === 409 && $code(fn() => $send()) === 429 && $code(fn() => Projects::create(['name' => 'x'])) === 409 && $code(fn() => Workspace::upload(null, 'x.txt', 'x', null, $pa)) === 409 && $code(fn() => Approval::set($ca, Approval::AUTO)) === 409, "$what: no orders, projects or changes");
         $as($boris);
-        $ok(!in_array((string)$a, array_column(Clients::profiles(), 'key'), true), "$what: a person without chats there is not offered it");
+        $only = Clients::profiles();
+        $ok(array_column($only, 'key') === [(string)$a] && !$only[0]['active'] && $only[0]['reason'] !== null && $only[0]['default'], "$what: a person without chats there sees it too, with the reason, when nothing else works for him");
         $db->createCommand()->update('{{%cms_deal}}', $was, ['id' => $a])->execute();
     }
 
@@ -462,9 +465,41 @@ try {
     $ok(!in_array((string)$a, array_column(Clients::profiles(), 'key'), true) && $code(fn() => Clients::open((string)$a)) === 404, 'the profile is gone');
     $params['client']['users'] = array_values(array_diff($params['client']['users'], [$vera]));
     $as($vera);
-    $ok($code(fn() => Clients::open((string)$b)) === 403, 'taken off the list of the door: refused');
+    $ok(Clients::open((string)$b) === (string)$b, 'taken off the list of the door: the service of his company lets him in');
+
+    // ---------- the end of a trial access in the middle of a run ----------
+    $guest = $person('Пробный');
+    $phone($guest, '+7 000 777-00-01');
+    $as(1);
+    $invite = new AiClientInvite(['user_id' => $guest, 'until_at' => time() + 86400]);
+    $ok($invite->save(), 'let in for a trial');
+    $as($guest);
+    $ok(Clients::open() === 'personal', 'the person comes in');
+    $handed = $send();
+    $own = (int)Space::current();
+    $execute($handed['id']);
+    $ok($run($handed['id'])['lease'] !== null && $bridge('agentStart', $handed['id']) !== [], 'his run is at the executor');
+    $db->createCommand()->update(ClientInvites::TABLE, ['until_at' => time() - 1], ['id' => $invite->id])->execute();
+    $as($guest);
+    $ok($code(fn() => Clients::open((string)$own)) === 403 && $code(fn() => Clients::open()) === 403, 'the term is over: the door is closed at the next request');
+    Space::enter($own);
+    $ok($code(fn() => $send(['chatId' => $handed['chatId']])) === 403 && $code(fn() => ChatApi::chat($handed['chatId'])) === 403, 'no orders and no reading, also in a profile opened before');
+    $execute($handed['id']);
+    $ok(in_array($run($handed['id'])['status'], ChatApi::ACTIVE, true) && $bridge('agentHeartbeat', $handed['id']) !== [], 'the run the executor has goes on: the observer and the bridge serve it');
+    $bridge('agentFinish', $handed['id'], ['text' => 'Готово, срок вышел']);
+    $ok($run($handed['id'])['status'] === 'succeeded' && (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $handed['chatId'], 'text' => 'Готово, срок вышел'])->exists(), 'and ends with its answer in the chat');
+    $ok($code(fn() => $bridge('agentHeartbeat', $handed['id'])) === 403, 'after that its key opens nothing');
+    $db->createCommand()->update(ClientInvites::TABLE, ['until_at' => time() + 86400], ['id' => $invite->id])->execute();
+    $as($guest, $own);
+    $ok(count(ChatApi::chat($handed['chatId'])['history']) === 2, 'the term is prolonged: his chats are where they were');
+    $queued = $send(['chatId' => $handed['chatId']]);
+    $as(1);
+    $invite->delete();
+    $execute($queued['id']);
+    $ok($run($queued['id'])['status'] === 'failed' && (int)$run($queued['id'])['deliveries'] === 0, 'taken back: a run still waiting in the queue is not handed over');
     $params['client']['everyone'] = true;
-    $ok(Clients::open((string)$b) === (string)$b, '«for all» is a setting of its own');
+    $as($guest);
+    $ok(Clients::open() === (string)$own, '«for all» is a setting of its own');
 
     // ---------- the look of the studio ----------
     $lines = static fn(): int => (int)(new Query())->from(ClientView::TABLE)->count();

@@ -22,11 +22,12 @@ use yii\web\NotFoundHttpException;
  *
  *     'cmsAi' => ['client' => [
  *         'enabled' => true,                    // false — for clients there is nothing here (404)
- *         'users' => [15, 27],                  // who may come in while the door is closed to the rest
+ *         'users' => [15, 27],                  // who may come in while the door is closed to the rest, besides those of admits()
  *         'everyone' => false,                  // true — anybody
  *         'models' => ['fast' => ['title' => 'Быстрая', 'engine' => 'codex', 'model' => '…', 'effort' => 'low'], …], // ClientModels
  *         'defaultModel' => 'standard',
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
+ *         'trial' => ['max' => 20],             // how many people may have a trial access at once (ClientInvites)
  *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits
  *         'parallel' => 1,                      // runs of all clients at the executor at once, the rest of it is the studio's
  *         'queueSeconds' => 1800,               // how long a client's run waits for such a place
@@ -37,6 +38,9 @@ use yii\web\NotFoundHttpException;
  * area AREA of the service type and of the service; until the type opens it, nobody has a profile. The owner of a service without
  * a company has it by dealAccess too. In a company service the person must be its contact, and then `client_people` of the account
  * decides: `all` — every contact, no grant is asked for or written; `chosen` — those with a grant in dealAccess.
+ *
+ * Who has a service of a company open to him (working or not) works at its expense only: the door is open to him, and there is no
+ * personal profile and no gift; a personal service he has already stays (owner, 24.12.2026; crm/ai-client.md, section 12).
  */
 final class Clients
 {
@@ -47,6 +51,8 @@ final class Clients
     public const CHOSEN = 'chosen';
     public const PERSONAL_KEY = 'personal';
     public const SITE = '{{%cms_ai_space_site}}';
+
+    public const COMPANY_PAYS = 'SkeekS AI открыт вам услугой компании, отдельного личного профиля нет. Выберите профиль компании.';
 
     private const DEAL = '{{%cms_deal}}';
     private const SOON = 'Доступ к SkeekS AI скоро откроется. Оставьте заявку, и мы напишем, когда можно будет начать.';
@@ -65,12 +71,33 @@ final class Clients
         return (self::params()['enabled'] ?? false) === true && UnitGate::enabled() && AiAccess::configured();
     }
 
-    /** Is the door open to this account. */
+    /**
+     * Is the door open to this account: by the project's params, by a trial access that is not over, or by a service of a company open
+     * to him, also one that is over or switched off. One request to the database: it is asked on every operation. The condition of
+     * services is the plain one (services()), which never asks about the door.
+     */
     public static function admits(int $user): bool
     {
+        if ($user <= 0 || !self::enabled()) {
+            return false;
+        }
+        $query = self::account($user);
+        if (!self::listed($user)) {
+            $query->andWhere(['or', ['exists', ClientInvites::effective($user)], ['exists', self::companyServices($user)]]);
+        }
+        return $query->exists();
+    }
+
+    /** Named in the project's params. */
+    public static function listed(int $user): bool
+    {
         $client = self::params();
-        return $user > 0 && self::enabled() && (($client['everyone'] ?? false) === true || in_array($user, array_map('intval', (array)($client['users'] ?? [])), true))
-            && (new Query())->from('{{%cms_user}}')->where(['id' => $user, 'is_active' => 1])->exists();
+        return ($client['everyone'] ?? false) === true || in_array($user, array_map('intval', (array)($client['users'] ?? [])), true);
+    }
+
+    private static function account(int $user): Query
+    {
+        return (new Query())->from('{{%cms_user}}')->where(['id' => $user, 'is_active' => 1]);
     }
 
     /** For every operation in a client's space (AiAccess::ensure): the door, then the service. */
@@ -83,19 +110,40 @@ final class Clients
         if ($user <= 0) {
             throw new ForbiddenHttpException('Войдите, чтобы продолжить.');
         }
+        $deal = (int)Space::current();
+        if ($deal !== Space::PERSONAL && self::uses($deal, $user)) {
+            return;
+        }
         if (!self::admits($user)) {
             throw new DoorClosedException(self::SOON);
         }
-        $deal = (int)Space::current();
-        if ($deal !== Space::PERSONAL && !self::uses($deal, $user)) {
+        if ($deal !== Space::PERSONAL) {
             throw new NotFoundHttpException('Профиль не найден.');
         }
     }
 
-    /** May the person use the service now; also without a signed-in user (the observer of runs). */
-    public static function uses(int $deal, int $user): bool
+    /**
+     * May the person use the service now; also without a signed-in user (the observer of runs). A service of a company opens the door
+     * itself, the personal one needs it open. $going — for a run the executor already has (its own requests say it themselves, Space::going): the end of
+     * a trial access does not cut it off, the loss of the service does.
+     */
+    public static function uses(int $deal, int $user, bool $going = false): bool
     {
-        return self::admits($user) && self::services($user)->andWhere(['d.id' => $deal])->exists();
+        if ($user <= 0 || !self::enabled() || !($service = self::services($user)->andWhere(['d.id' => $deal])->one())) {
+            return false;
+        }
+        return $service['cms_company_id'] !== null || $going || Space::going($deal) ? self::account($user)->exists() : self::admits($user);
+    }
+
+    /** Has the person a service of a company open to him, working or not: then he has no personal profile of his own and no gift. */
+    public static function hasCompany(int $user): bool
+    {
+        return self::companyServices($user)->exists();
+    }
+
+    private static function companyServices(int $user): Query
+    {
+        return self::services($user)->andWhere(['not', ['d.cms_company_id' => null]]);
     }
 
     /** Services open to the person — the only condition of it, for one service and for the list. */
@@ -129,14 +177,29 @@ final class Clients
         return $row['end_at'] !== null && (int)$row['end_at'] <= $now ? UnitGate::text('expired', ['end' => (int)$row['end_at'], 'now' => $now], true) : null;
     }
 
+    /**
+     * How a person stands, for an employee: `company` — the name of a company whose service is open to him, `balance` — units of his
+     * personal service; null — there is none.
+     */
+    public static function standing(int $user): array
+    {
+        $rows = self::services($user)->all();
+        $personal = self::personalOf($rows);
+        $company = array_values(array_filter(array_column($rows, 'cms_company_id')))[0] ?? null;
+        return ['company' => $company === null ? null : (string)(new Query())->from('{{%cms_company}}')->where(['id' => $company])->select('name')->scalar(),
+            'balance' => $personal === null ? null : (int)array_column($rows, 'balance', 'id')[$personal]];
+    }
+
     // ---------- profiles ----------
 
     /**
      * Profiles of the signed-in person, company ones first: `key` for open(), `kind` personal|company, `name`, `service`, `active`,
      * `reason` — why no orders are taken, `balance`, `termEnd`, `termEndText`, `default` — the one opened at the first visit;
-     * the personal one without a service yet also has `gift` — [units, days] waiting for the first message, or null.
+     * the personal one without a service yet also has `gift` — [units, days] waiting for the first message, or null. Such a one is
+     * only for a person without a service of a company (hasCompany).
      *
-     * A service that is over or switched off is shown to somebody who has chats in it, to read them, and as the personal profile.
+     * A service that is over or switched off is shown to somebody who has chats in it, to read them, as the personal profile, and when
+     * no service of a company is working: then it says why nothing can be done. So the list is never empty.
      */
     public static function profiles(): array
     {
@@ -146,12 +209,13 @@ final class Clients
         $personal = self::personalOf($rows);
         $chats = $rows ? array_map('intval', (new Query())->from(ChatApi::CHAT)->where(['owner_id' => $user, 'space_deal_id' => array_column($rows, 'id')])->select('space_deal_id')->distinct()->column()) : [];
         $companies = array_filter(array_map('intval', array_column($rows, 'cms_company_id')));
+        $working = (bool)array_filter($rows, static fn(array $r): bool => $r['cms_company_id'] !== null && self::stopped((int)$r['id']) === null);
         $names = $companies ? (new Query())->from('{{%cms_company}}')->where(['id' => $companies])->select(['name', 'id'])->indexBy('id')->column() : [];
         $result = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
             $reason = self::stopped($id);
-            if ($reason !== null && $id !== $personal && !in_array($id, $chats, true)) {
+            if ($reason !== null && $id !== $personal && !in_array($id, $chats, true) && ($working || $row['cms_company_id'] === null)) {
                 continue;
             }
             $company = $row['cms_company_id'] !== null ? (int)$row['cms_company_id'] : null;
@@ -160,16 +224,14 @@ final class Clients
                 'service' => (string)$row['name'], 'active' => $reason === null, 'reason' => $reason, 'balance' => (int)$row['balance'],
                 'termEnd' => $end, 'termEndText' => $end === null ? null : UnitGate::date($end)];
         }
-        if ($personal === null) {
+        if ($personal === null && !$companies) {
             $reason = Gifts::refusal($user);
             $result[] = ['key' => self::PERSONAL_KEY, 'kind' => 'personal', 'name' => 'Личный', 'service' => null, 'active' => $reason === null, 'reason' => $reason,
                 'balance' => 0, 'termEnd' => null, 'termEndText' => null, 'gift' => $reason === null ? Gifts::size() : null];
         }
         usort($result, static fn(array $a, array $b): int => [$a['kind'] !== 'company', !$a['active'], $a['name'], (int)$a['key']] <=> [$b['kind'] !== 'company', !$b['active'], $b['name'], (int)$b['key']]);
-        $default = $personal === null ? self::PERSONAL_KEY : (string)$personal;
-        if ($result[0]['kind'] === 'company' && $result[0]['active']) {
-            $default = $result[0]['key'];
-        }
+        // The first one that works: of a company, then the personal one; none — the first of the list says why.
+        $default = (array_values(array_filter($result, static fn(array $p): bool => $p['active']))[0] ?? $result[0])['key'];
         return array_map(static fn(array $p): array => $p + ['default' => $p['key'] === $default], $result);
     }
 
@@ -183,6 +245,10 @@ final class Clients
         $key ??= array_values(array_filter(self::profiles(), static fn(array $p): bool => $p['default']))[0]['key'];
         if ($key === self::PERSONAL_KEY) {
             $deal = self::personal(self::user()) ?? Space::PERSONAL;
+            if ($deal === Space::PERSONAL && self::hasCompany(self::user())) {
+                // The page was opened before the company got its service: the site asks for the profiles again.
+                throw new NotFoundHttpException(self::COMPANY_PAYS);
+            }
         } elseif (preg_match('/^[1-9][0-9]{0,8}$/D', $key)) {
             $deal = (int)$key;
         } else {

@@ -14,7 +14,9 @@ declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
+use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\Gifts;
+use skeeks\cms\ai\service\models\AiClientInvite;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\Space;
 use skeeks\cms\ai\service\UnitAccount;
@@ -37,9 +39,24 @@ $queue = new class {
 };
 Yii::$app->set('jobs', $queue);
 
+if (($argv[1] ?? '') === 'invite') {
+    [, , $user, $max, $startAt] = $argv;
+    $params['client']['trial'] = ['max' => (int)$max];
+    $invite = new AiClientInvite(['user_id' => (int)$user]);
+    time_sleep_until((float)$startAt);
+    try {
+        // Without the check of the form: what counts is asked again under the lock.
+        echo json_encode(['saved' => $invite->save(false), 'errors' => $invite->getFirstErrors()], JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        echo json_encode(['error' => get_class($e) . ': ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit(0);
+}
 if (($argv[1] ?? '') === 'child') {
     [, , $user, $key, $perDay, $startAt] = $argv;
     $params['client']['gift'] = ['perDay' => (int)$perDay];
+    // Somebody let in for a trial comes in by that alone.
+    $params['client']['everyone'] = !ClientInvites::effective((int)$user)->exists();
     Yii::$app->user->setIdentity(skeeks\cms\models\CmsUser::findOne((int)$user));
     Clients::open('personal');
     time_sleep_until((float)$startAt);
@@ -139,10 +156,38 @@ try {
     $as($worker, null);
     $ok(Clients::open() === (string)$firmDeal && $first() && $services($worker) === [], 'a contact who works in the profile of the company gets no gift');
     $settled();
-    Clients::open('personal');
+    $ok($code(fn() => Clients::open('personal')) === 404 && Gifts::refusal($worker) === Clients::COMPANY_PAYS && array_column(Clients::profiles(), 'kind') === ['company'], 'and has no personal profile to get one in');
+    foreach (['over' => ['end_at' => time() - 60], 'switched off' => ['is_active' => 0]] as $what => $change) {
+        $was = (new Query())->from('{{%cms_deal}}')->where(['id' => $firmDeal])->select(array_keys($change))->one();
+        $db->createCommand()->update('{{%cms_deal}}', $change, ['id' => $firmDeal])->execute();
+        $only = Clients::profiles();
+        $ok(array_column($only, 'key') === [(string)$firmDeal] && !$only[0]['active'] && $code(fn() => Clients::open('personal')) === 404, "the service of the company $what: still no personal profile");
+        Space::enter(Space::PERSONAL);
+        $ok($code($first) === 409 && $text === Clients::COMPANY_PAYS && $services($worker) === [] && !(new Query())->from(Gifts::TABLE)->where(['user_id' => $worker])->exists(), "the service of the company $what: a first message past the profiles gives nothing");
+        $db->createCommand()->update('{{%cms_deal}}', $was, ['id' => $firmDeal])->execute();
+    }
+    // The window was opened before the company got its service.
+    $early = $person('Ранний');
+    $phone($early, '+7 000 444-22-44');
+    $earlyFirm = $company('Фирма позже', [$early]);
+    $as($early, null);
+    $ok(Clients::open() === 'personal' && ChatApi::blank()['units']['gift'] !== null, 'a company without a service: a personal profile with a gift');
+    $service($earlyFirm, null, 'SkeekS AI позже');
+    $ok($code($first) === 409 && $text === Clients::COMPANY_PAYS && $services($early) === [], 'the company has got its service since: the first message makes no personal one');
+    $ok($code(fn() => Clients::open('personal')) === 404 && array_column(Clients::profiles(), 'kind') === ['company'], 'the next request is told to choose the profile of the company');
+    // A personal service from before stays.
+    $both = $person('Обе');
+    $phone($both, '+7 000 444-22-55');
+    $as($both, null);
+    Clients::open();
     $first();
     $settled();
-    $ok(count($services($worker)) === 1 && array_column(Clients::profiles(), 'kind') === ['company', 'personal'], 'until he starts a chat of his own');
+    $mine = (int)$services($both)[0]['id'];
+    $bothDeal = $service($company('Фирма обеих', [$both]), null, 'SkeekS AI обеих');
+    $ok(array_column(Clients::profiles(), 'key') === [(string)$bothDeal, (string)$mine] && array_column(Clients::profiles(), 'default') === [true, false] && Clients::open('personal') === (string)$mine && $first() && count($services($both)) === 1, 'a personal service there already stays the second profile and works');
+    $settled();
+    $db->createCommand()->update('{{%cms_deal}}', ['is_active' => 0], ['id' => $bothDeal])->execute();
+    $ok(Clients::open() === (string)$mine, 'and is the one opened when the service of the company does not work');
 
     // ---------- settings ----------
     $params['client']['gift'] = ['perDay' => 2];
@@ -150,7 +195,7 @@ try {
     $phone($late, '+7 000 555-22-33');
     $as($late, null);
     Clients::open();
-    $ok($code($first) === 409 && str_contains($text, 'на сегодня закончились') && $services($late) === [], 'the limit of the day (two are given: the new one and the contact)');
+    $ok($code($first) === 409 && str_contains($text, 'на сегодня закончились') && $services($late) === [], 'the limit of the day (two are given: the new one and the one with both)');
     $params['client']['gift'] = ['perDay' => 3, 'units' => 1000, 'days' => 5];
     $params['client']['notify'] = [1];
     $first();
@@ -208,6 +253,28 @@ if (!$exit) {
         $answers = $together([[$one, $key()], [$one, $key()], [$one, $key()], [$one, $key()]], 20);
         $ok(count(array_filter($answers, static fn($x) => isset($x['run']))) === 1 && count(array_filter($answers, static fn($x) => ($x['refused'] ?? 0) === 429)) === 3 && count($services($one)) === 1 && $grants([$one]) === 1,
             'four first messages of one person: one service, one gift, one run, three are asked to wait ' . $show($answers));
+        // Let in for a trial: two employees at one moment, two people for the last place, then two first messages.
+        $trial = static function (array $users, int $max): array {
+            $at = microtime(true) + 3;
+            $children = array_map(static function (int $user) use ($max, $at): array {
+                $process = proc_open([PHP_BINARY, __FILE__, 'invite', (string)$user, (string)$max, (string)$at], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+                return [$process, $pipes[1]];
+            }, $users);
+            return array_map(static fn(array $c): array => json_decode((string)stream_get_contents($c[1]), true) ?? ['error' => 'no answer'], $children);
+        };
+        [$guest, $spare] = [$person('Пробный'), $person('Пробный')];
+        array_push($people, $guest, $spare);
+        $phone($guest, '+7 000 700-00-09');
+        $busy = (int)ClientInvites::effective()->count();
+        $answers = $trial([$guest, $guest, $guest], $busy + 5);
+        $ok(count(array_filter(array_column($answers, 'saved'))) === 1 && (int)(new Query())->from(ClientInvites::TABLE)->where(['user_id' => $guest])->count() === 1, 'one person let in three times at one moment: one access ' . $show($answers));
+        $db->createCommand()->delete(ClientInvites::TABLE, ['user_id' => $guest])->execute();
+        $answers = $trial([$guest, $spare], $busy + 1);
+        $ok(count(array_filter(array_column($answers, 'saved'))) === 1 && (int)ClientInvites::effective()->count() === $busy + 1, 'two people for the last place: one gets it ' . $show($answers));
+        $db->createCommand()->delete(ClientInvites::TABLE, ['user_id' => $people])->execute();
+        $trial([$guest], $busy + 1);
+        $answers = $together([[$guest, $key()], [$guest, $key()]], 20);
+        $ok(count(array_column($answers, 'run')) === 1 && count($services($guest)) === 1 && $grants([$guest]) === 1, 'two first messages of a person on trial: one service, one gift ' . $show($answers));
         $two = $people[] = $person('Повтор');
         $phone($two, '+7 000 700-00-02');
         $same = $key();
@@ -224,8 +291,8 @@ if (!$exit) {
         foreach ($rest as $i => $user) {
             $phone($user, '+7 000 700-01-0' . $i);
         }
-        $answers = $together(array_map(static fn(int $u): array => [$u, $key()], $rest), 4);
-        $ok(count(array_column($answers, 'run')) === 1 && $grants($rest) === 1, 'three given today, the limit is four: one of three gets the last ' . $show($answers));
+        $answers = $together(array_map(static fn(int $u): array => [$u, $key()], $rest), 5);
+        $ok(count(array_column($answers, 'run')) === 1 && $grants($rest) === 1, 'four given today, the limit is five: one of three gets the last ' . $show($answers));
         $ok(UnitAccount::reconcile() === [] || !array_intersect(array_column(UnitAccount::reconcile(), 'id'), array_map(static fn($u) => (int)(UnitCrm::account((int)($services($u)[0]['id'] ?? 0))['id'] ?? 0), $people)), 'the journals add up');
     } catch (Throwable $e) {
         fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n");
@@ -235,7 +302,7 @@ if (!$exit) {
         $deals = $people ? (new Query())->from('{{%cms_deal}}')->where(['cms_user_id' => $people])->select('id')->column() : [];
         $accounts = $deals ? (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deals])->select('id')->column() : [];
         foreach ([[ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]],
-            [Gifts::TABLE, ['user_id' => $people]], ['{{%cms_web_notify}}', ['kind' => Gifts::KIND_LIMIT]], ['{{%cms_deal}}', ['id' => $deals]], ['{{%cms_user_phone}}', ['cms_user_id' => $people]], ['{{%cms_user}}', ['id' => $people]]] as [$table, $where]) {
+            [Gifts::TABLE, ['user_id' => $people]], [ClientInvites::TABLE, ['user_id' => $people]], ['{{%cms_web_notify}}', ['kind' => Gifts::KIND_LIMIT]], ['{{%cms_deal}}', ['id' => $deals]], ['{{%cms_user_phone}}', ['cms_user_id' => $people]], ['{{%cms_user}}', ['id' => $people]]] as [$table, $where]) {
             reset($where) && $db->createCommand()->delete($table, $where)->execute();
         }
         $made = UnitCrm::dealTypeId();

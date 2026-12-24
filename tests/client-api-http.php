@@ -17,6 +17,7 @@
 declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\ClientModels;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
@@ -158,7 +159,7 @@ try {
 
     // ---------- profiles ----------
     $mine = $api($annaKey, 'profiles');
-    $ok($mine['status'] === 200 && array_column($mine['json']['profiles'], 'key') === [(string)$a, 'personal'] && $mine['json']['person']['id'] === $anna && !isset($mine['headers']['set-cookie']), 'profiles of the person; no cookie is given');
+    $ok($mine['status'] === 200 && array_column($mine['json']['profiles'], 'key') === [(string)$a] && $mine['json']['person']['id'] === $anna && !isset($mine['headers']['set-cookie']), 'profiles of the person; no cookie is given');
     $pa = ['profile' => (string)$a];
     $pb = ['profile' => (string)$b];
     $ok($api($annaKey, 'sidebar')['status'] === 400 && $api($annaKey, 'sidebar', ['profile' => 'x y'])['status'] === 400 && $api($annaKey, 'sidebar', ['profile' => ['a']])['status'] === 400, 'every request names its profile');
@@ -316,9 +317,29 @@ try {
         $ok($asked['json'] === ['accepted' => true] && count($leads()) === 4 && (int)$leads()[3]->cms_user_id === $outside && $leads()[3]->cms_company_id === null, 'the request is taken from a person the door is closed to');
         $ok($api($late['access_token'], 'request', $pa, ['key' => 'req-' . str_repeat('z', 20)] + $ask)['status'] === 404 && count($leads()) === 4, 'but tells him nothing of the profiles of others');
         $ok($api($late['access_token'], 'logout', [], [])['status'] === 200 && $api($late['access_token'], 'request', [], ['key' => 'req-' . str_repeat('y', 20)] + $ask)['status'] === 401, 'he can sign out; after that no request either');
-        $door([$vera]);
-        $ok($api($annaKey, 'chat', $pa + ['chat' => $chat])['json']['code'] === 'door_closed', 'taken off the list: closed at the next request');
-        $door([$anna, $vera]);
+        $door([]);
+        $ok($api($annaKey, 'chat', $pa + ['chat' => $chat])['status'] === 200 && array_column($api($annaKey, 'profiles')['json']['profiles'], 'key') === [(string)$a], 'nobody on the list of the params: a contact of a company with a service works on, in the profile of the company alone');
+        $ok($api($annaKey, 'new', ['profile' => 'personal'])['status'] === 404 && $api($annaKey, 'message', ['profile' => 'personal'], ['message' => 'x', 'clientKey' => str_repeat('p', 20)])['status'] === 404, 'a personal profile remembered by the site — not found, no gift');
+        $db->createCommand()->update('{{%cms_deal}}', ['end_at' => time() - 60], ['id' => $a])->execute();
+        $over = $api($annaKey, 'profiles')['json']['profiles'];
+        $ok(count($over) === 1 && !$over[0]['active'] && $over[0]['reason'] !== null && $api($annaKey, 'chat', $pa + ['chat' => $chat])['status'] === 200 && $api($annaKey, 'message', $pa, ['chatId' => $chat, 'message' => 'x', 'clientKey' => str_repeat('o', 20)])['status'] === 409, 'the service is over: he comes in, reads and is told to prolong it');
+        $db->createCommand()->update('{{%cms_deal}}', ['end_at' => time() + 30 * 86400], ['id' => $a])->execute();
+        // Trial access: from the next request, both ways.
+        $guest = $signIn($browser($outside), ClientSite::CLIENT_ID, (string)ClientSite::save(null, true), $redirect, $resource)['access_token'];
+        $ok($api($guest, 'profiles')['json']['code'] === 'door_closed', 'the other person is still outside');
+        $db->createCommand()->insert(ClientInvites::TABLE, ['user_id' => $outside, 'until_at' => time() + 86400, 'created_by' => 1, 'created_at' => time()])->execute();
+        $in = $api($guest, 'profiles');
+        $ok($in['status'] === 200 && array_column($in['json']['profiles'], 'key') === ['personal'], 'let in for a trial: the next request answers');
+        $foreign = [];
+        foreach (['chat' => ['chat' => $chat], 'events' => ['chat' => $chat, 'after' => 0], 'files' => ['project' => $p], 'project' => ['project' => $p]] as $op => $query) {
+            foreach (['personal', (string)$a] as $profile) {
+                $answer = $api($guest, $op, ['profile' => $profile] + $query);
+                in_array($answer['status'], [404, 409], true) && !str_contains($answer['body'], 'Ромашк') || $foreign[] = "$op $profile {$answer['status']}";
+            }
+        }
+        $ok($foreign === [] && $api($guest, 'chat', ['profile' => 'personal', 'chat' => $chat])['status'] === 404, 'chats, files and projects of others stay not found' . ($foreign ? ': ' . implode(', ', $foreign) : ''));
+        $db->createCommand()->update(ClientInvites::TABLE, ['until_at' => time() - 1], ['user_id' => $outside])->execute();
+        $ok($api($guest, 'sidebar', ['profile' => 'personal'])['json']['code'] === 'door_closed' && $api($guest, 'message', ['profile' => 'personal'], ['message' => 'x', 'clientKey' => str_repeat('g', 20)])['json']['code'] === 'door_closed', 'the term is over in the middle of the session: closed at the next request');
     }
     $db->createCommand()->update('{{%cms_user}}', ['is_active' => 0], ['id' => $anna])->execute();
     $ok($api($annaKey, 'profiles')['status'] === 401, 'an account switched off — 401');
@@ -337,7 +358,7 @@ try {
     $made = $users ? (new Query())->from('{{%cms_lead}}')->where(['cms_user_id' => $users])->select('id')->column() : [];
     $db->createCommand('SET FOREIGN_KEY_CHECKS=0')->execute();
     foreach ([['{{%cms_log}}', ['model_code' => (new skeeks\cms\models\CmsLead())->skeeksModelCode, 'model_id' => $made]], ['{{%cms_web_notify}}', ['model_code' => (new skeeks\cms\models\CmsLead())->skeeksModelCode, 'model_id' => $made]], ['{{%cms_lead_phone}}', ['cms_lead_id' => $made]], ['{{%cms_lead}}', ['id' => $made]], ['{{%cms_user_phone}}', ['cms_user_id' => $users]],
-        [ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]], ['{{%cms_deal}}', ['id' => $deals]],
+        [ClientInvites::TABLE, ['user_id' => $users]], [ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]], ['{{%cms_deal}}', ['id' => $deals]],
         ['cms_oauth_access_token', ['cms_user_id' => $users]], ['cms_oauth_refresh_token', ['cms_user_id' => $users]], ['cms_oauth_authorization_code', ['cms_user_id' => $users]], ['cms_oauth_consent', ['cms_user_id' => $users]], ['cms_oauth_client', ['client_id' => $registered]],
         ['{{%cms_company2user}}', ['cms_company_id' => $companies]], ['{{%cms_company}}', ['id' => $companies]], ['{{%cms_user}}', ['id' => $users]]] as [$table, $where]) {
         reset($where) && $db->createCommand()->delete($table, $where)->execute();

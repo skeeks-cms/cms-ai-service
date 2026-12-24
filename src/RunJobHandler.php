@@ -83,7 +83,7 @@ final class RunJobHandler extends AbstractJobHandler
             return;
         }
         $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->one();
-        if (($refusal = Projects::chatRefusal($chat)) !== null) {
+        if (($refusal = Projects::chatRefusal($chat, (int)$run['deliveries'] > 0)) !== null) {
             self::close($run, 'failed', $refusal);
             return;
         }
