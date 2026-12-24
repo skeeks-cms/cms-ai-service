@@ -96,7 +96,8 @@ final class ChatApi
         $project = $projectId !== null ? Projects::require($projectId) : null;
         $own = self::ownRecord($record, $projectId);
         $engines = self::engines($scope['owner_id']);
-        $engine = self::blankEngine($engines);
+        $target = $project ? ProjectTargets::view((int)$project['id']) : null;
+        $engine = self::blankEngine($engines, $target !== null && $target['closed'] === null);
         $state = ['chatId' => null, 'title' => self::DEFAULT_TITLE, 'engine' => $engines[0] ?? null, 'engines' => $engines,
             'models' => self::models($engines), 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
             'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
@@ -104,17 +105,39 @@ final class ChatApi
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
             'units' => self::unitsState($scope['site_id'], null, $engine[0], $engine[1], $projectId),
             'approval' => Approval::view(null, $projectId), 'actions' => [],
-            'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => ProjectTargets::view((int)$project['id'])] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
-            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'lastEventId' => 0]
-            + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
+            'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => $target] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
+            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'run' => null, 'events' => [], 'resume' => null, 'lastEventId' => 0]
+            + self::modelHints($engines, $target) + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
         return Space::isClient() ? ClientModels::state($state, null) : $state;
     }
 
     /** What a new chat runs on unless another is chosen, for the balance known in advance: [engine, model]. */
-    private static function blankEngine(array $engines): array
+    private static function blankEngine(array $engines, bool $site): array
     {
-        $model = Space::isClient() ? (ClientModels::all()[(string)ClientModels::codeOf(null)] ?? null) : null;
-        return $model ? [$model['engine'], $model['model']] : [(string)($engines[0] ?? ''), ''];
+        return (Space::isClient() ? ClientModels::start(null, $site) : null) ?? [(string)($engines[0] ?? ''), ''];
+    }
+
+    /** Models an employee is advised against while the site of the project is open to him (ClientModels::hints). */
+    private static function modelHints(array $engines, ?array $target): array
+    {
+        return ['modelHints' => !Space::isClient() && $target !== null && ($target['closed'] ?? null) === null ? ClientModels::hints($engines) : []];
+    }
+
+    /** What going on in the chat after a break costs with each model of its engine (ChatResume). */
+    private static function resume(array $chat): ?array
+    {
+        $engine = (string)$chat['engine'];
+        $models = [];
+        if (Space::isClient()) {
+            foreach (ClientModels::all() as $code => $m) {
+                $m['engine'] === $engine && $models[$code] = ModelCatalog::resolve($engine, $m['model']);
+            }
+        } else {
+            foreach (array_merge([''], array_column(ModelCatalog::forEngine($engine), 'id')) as $id) {
+                $models[$id] = ModelCatalog::resolve($engine, (string)$id);
+            }
+        }
+        return ChatResume::of($chat, $models);
     }
 
     /**
@@ -201,6 +224,7 @@ final class ChatApi
             ->select(['r.message_id', 'r.id', 'e.text'])->orderBy('e.id')->all() as $row) {
             $steps[$row['message_id']][] = self::stepText((string)$row['text']);
         }
+        $target = $open ? ProjectTargets::view((int)$project['id']) : null;
         $state = [
             'chatId' => (int)$chat['id'],
             'title' => $chat['title'],
@@ -219,7 +243,7 @@ final class ChatApi
             'approval' => $open ? Approval::view($chat, (int)$project['id']) : null,
             'actions' => (object)RunActions::shown($chat),
             // The chat's project (null — a chat without one), why work in it is closed to the employee, a move not finished yet.
-            'project' => $open ? Projects::info($project) + ['links' => $links, 'target' => ProjectTargets::view((int)$project['id'])] : null,
+            'project' => $open ? Projects::info($project) + ['links' => $links, 'target' => $target] : null,
             'projectNotice' => $refusal, 'moving' => (bool)(int)($chat['move_project_id'] ?? 0), 'movingTo' => self::movingTo($chat),
             'history' => (new Query())->from(self::MESSAGE)->where(['chat_id' => $chat['id']])
                 ->select(['id', 'role', 'text'])->orderBy('id')->all(),
@@ -235,7 +259,8 @@ final class ChatApi
             'runStats' => (object)$runStats,
             'context' => self::contextOf((int)$chat['id'], (string)$chat['engine'], self::showTokens()),
             'lastEventId' => (int)((new Query())->from(self::EVENT)->where(['chat_id' => $chat['id']])->max('id') ?: 0),
-        ] + Workspace::chatState($chat, $project);
+            'resume' => self::resume($chat),
+        ] + self::modelHints([(string)$chat['engine']], $target) + Workspace::chatState($chat, $project);
         return Space::isClient() ? ClientModels::state($state, $chat) : $state;
     }
 
@@ -251,7 +276,8 @@ final class ChatApi
      * assistant is told of it, unless the project is linked to it already. $data['approval'] — `auto` for a new chat: the mode
      * «Подтверждать за меня» from its first message (Approval); the mode of a chat that is there is changed by Approval::set.
      *
-     * A client chooses $data['model'] by its plain name (ClientModels), nothing else of the engine is taken from him. His first
+     * A client chooses $data['model'] by its plain name (ClientModels), nothing else of the engine is taken from him; one that is not for
+     * this chat is refused. His first
      * message in the personal profile makes the service and its free units (Gifts), after everything that can refuse the message itself.
      *
      * @param array $files [['name' => string, 'bytes' => string]], or `path` — a local file instead of `bytes`
@@ -286,9 +312,11 @@ final class ChatApi
         // Usage limits (UsageLimits), then the unit balance (UnitGate) before the bytes go anywhere; a repeat of an
         // accepted message is never refused. Both are checked again in the transaction (the balance under its lock).
         if (Space::isClient()) {
-            $chosen = ClientModels::resolve($model, empty($data['chatId']) ? null : self::find((int)$data['chatId']));
+            $chosen = ClientModels::resolve($model, empty($data['chatId']) ? null : self::find((int)$data['chatId']), isset($data['project']) ? (int)$data['project'] : null);
             [$data['engine'], $model, $effort] = [$chosen['engine'], $chosen['model'], $chosen['effort']];
             if (Space::current() === Space::PERSONAL) {
+                // Before the service is made: a refused order gives nothing.
+                ClientModels::ensure($chosen['code'], null);
                 Gifts::start();
                 $scope = self::scope();
             }
@@ -311,6 +339,7 @@ final class ChatApi
             if (!$known && isset($data['record'])) {
                 $own = self::ownRecord((string)$data['record'], $projectId);
             }
+            Space::isClient() && ClientModels::ensure($chosen['code'], $known, $projectId ?: null);
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
             // An engine the employee may not use is refused by the transaction with its own answer (403).

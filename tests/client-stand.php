@@ -230,6 +230,7 @@ try {
     $post = $sent()[0];
     $ok($post['body']['run'] === $first1['id'] && $post['body']['targets'] === [] && $post['body']['version'] === 2, 'the hand-over: contract 2 with an empty list of targets');
     $start = $bridge('agentStart', $first1['id']);
+    $ok($start['audience'] === 'client' && str_contains($start['knowledge']['globalRules'], '«Память и навыки проекта»'), 'the executor is told that a client writes, the assistant — where the memory of the project is');
     $all = json_encode([$post, $start], JSON_UNESCAPED_UNICODE);
     $ok(Space::current() === $a && $start['record'] === null && $start['project']['links'] === [] && $start['site'] === null, 'the bridge works in the space of the run: no records, no links');
     $ok($start['knowledge']['globalRules'] === file_get_contents(dirname(__DIR__) . '/knowledge/client/AGENTS.md') && $start['knowledge']['skills'] === [] && !preg_match('/\bCRM\b|crm_|rest-api|oauth/iu', $all), 'the client\'s own rules; not a word of the CRM in anything sent');
@@ -357,6 +358,8 @@ try {
     $execute($studioRun['id']);
     $studioPost = $sent()[count($sent()) - 1];
     $ok($studioPost['body']['run'] === $studioRun['id'] && array_column($studioPost['body']['targets'], 'kind') === ['crm'] && $run($studioRun['id'])['space_deal_id'] === null, 'the studio does not wait for clients; its run has the CRM as before');
+    $ok($bridge('agentStart', $studioRun['id'])['audience'] === 'employee', 'and is an order of an employee to the executor');
+    $as(1);
     $db->createCommand()->update(ChatApi::RUN, ['created_at' => time() - 4000], ['id' => $rb['id']])->execute();
     $execute($rb['id']);
     $ok($run($rb['id'])['status'] === 'failed' && str_contains($last($cb), 'очередь не дошла') && UnitAccount::entry((int)UnitCrm::account($b)['id'], 'run:' . $rb['id']) === null, 'a run that waited too long is closed, nothing is debited');

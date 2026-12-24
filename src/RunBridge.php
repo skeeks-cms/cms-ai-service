@@ -351,6 +351,8 @@ final class RunBridge
                     // An action confirmed for the site goes through the journal as well (agentAct with `confirm`) and can be taken back; an
                     // executor that does not know the mark does it the former way (agentClaimWrite), without the way back.
                     'journal' => true,
+                    // Who has written the order: the executor speaks of «сотрудник» or of the client by it (skeeks-ai-runner).
+                    'audience' => Space::of($run) !== null ? 'client' : 'employee',
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);

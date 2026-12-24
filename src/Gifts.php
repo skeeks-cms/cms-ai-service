@@ -37,6 +37,9 @@ final class Gifts
     public const KIND_LIMIT = 'cms-ai.client.gifts';
 
     private const LOCK = 'cms-ai-gift';
+    /** The words of the entry; those of 1.7.0 and 1.8.0 are told by them. */
+    public const LET_IN_COMMENT = 'Впущен в SkeekS AI сотрудником';
+
     private const SPENT = 'Бесплатные юниты вам уже выдавались. Чтобы продолжить, выберите тариф.';
 
     /** @return array{units:int,days:int,perDay:int} */
@@ -117,13 +120,14 @@ final class Gifts
     /**
      * «Впустить в SkeekS AI»: the personal service of a person made by an employee, with units until the end of a day (ClientLetInForm). Under the
      * lock of the gifts, so two clicks, two employees or the person's own first message make one service; the same form again finds what it
-     * has made ($source is its key). His confirmed phones are remembered as with a gift. A phone he confirms later is not: he himself gets
+     * has made ($source is its key, kept in the journal as `letin:…`: UnitAccount::origin tells such units from a tariff). His confirmed phones are remembered as with a gift. A phone he confirms later is not: he himself gets
      * no gift anyway, having a service. The limit of gifts of a day does not hold an employee, but what he gives counts in it.
      *
      * @return array{deal:int,repeated:bool}
      */
     public static function letIn(int $user, int $units, int $termEnd, string $source, ?int $lead = null): array
     {
+        $source = (string)preg_replace('/^form:/', UnitAccount::LET_IN . ':', $source);
         $db = Yii::$app->db;
         if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 15)', [':n' => self::LOCK])->queryScalar()) {
             throw new UserException('Сейчас создаётся другая услуга. Повторите через минуту.');
@@ -139,7 +143,7 @@ final class Gifts
             }
             // The key of a former service that is gone stays taken: an employee may still let the person in.
             $key = UnitAccount::byOpenKey('person:' . $user) === null ? 'person:' . $user : $source;
-            return ['deal' => $db->transaction(static fn(): int => self::make($user, $units, $termEnd, $source, 'Впущен в SkeekS AI сотрудником', $key, (int)Yii::$app->user->id, $lead)), 'repeated' => false];
+            return ['deal' => $db->transaction(static fn(): int => self::make($user, $units, $termEnd, $source, self::LET_IN_COMMENT, $key, (int)Yii::$app->user->id, $lead)), 'repeated' => false];
         } finally {
             $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::LOCK])->queryScalar();
         }

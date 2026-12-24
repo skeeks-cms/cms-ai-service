@@ -84,7 +84,10 @@ class ClientsController extends Controller
         $type = UnitCrm::dealTypeId();
         $open = $type !== null && Yii::$app->get('dealAccess')->hasArea(Clients::AREA) && (Yii::$app->get('dealAccess')->typeOpenLevels($type)[Clients::AREA] ?? 0) >= Clients::LEVEL;
         $this->stdout('Вход клиентов: ' . (!Clients::enabled() ? 'выключен' : (($client['everyone'] ?? false) === true ? 'открыт всем' : 'людям с доступом к услуге SkeekS AI и перечисленным в настройках, учётных записей: ' . count((array)($client['users'] ?? [])))) . "\n"
-            . 'Область в типе услуги: ' . ($open ? 'открыта' : 'закрыта') . "\n" . 'Модели: ' . (implode(', ', array_column(ClientModels::all(), 'title')) ?: 'не заданы') . "\n");
+            . 'Область в типе услуги: ' . ($open ? 'открыта' : 'закрыта') . "\n" . 'Модели: ' . (implode(', ', array_map(static function (array $m): string {
+                $not = array_keys(array_filter(['проект с сайтом' => !$m['site'], 'только подарочные юниты' => !$m['gift'], 'впущен сотрудником' => !$m['letIn']]));
+                return $m['title'] . ($not ? ' (кроме: ' . implode(', ', $not) . ')' : '');
+            }, ClientModels::all())) ?: 'не заданы') . "\n");
         // Numbers only: who comes in through each service, and how many people of the company were given no access to it.
         $deals = $type === null ? [] : (new Query())->from(['d' => '{{%cms_deal}}'])->innerJoin(['a' => UnitAccount::ACCOUNT], 'a.cms_deal_id = d.id')->where(['d.cms_deal_type_id' => $type])
             ->select(['d.id', 'd.cms_company_id', 'd.is_active', 'd.end_at'])->orderBy('d.id')->all();

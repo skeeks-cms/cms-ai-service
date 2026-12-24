@@ -38,6 +38,10 @@ final class UnitAccount
     public const ENTRY = '{{%cms_ai_unit_entry}}';
     public const PROJECT = '{{%cms_ai_account_project}}';
     private const DEAL = '{{%cms_deal}}';
+    /** Where all the units an account was ever given come from (origin()). */
+    public const GIFT = 'gift';
+    public const LET_IN = 'letin';
+    public const GIVEN = 'given';
 
     public const KINDS = ['grant', 'topup', 'debit', 'burn', 'adjust', 'refund'];
     /** What a renewal before the end of the term does with a positive remainder (owner decision 2: cap). */
@@ -101,6 +105,27 @@ final class UnitAccount
     {
         $end = (new Query())->from(self::DEAL)->where(['id' => $account['cms_deal_id']])->select('end_at')->scalar();
         return $end ? (int)$end : null;
+    }
+
+    /**
+     * Where the units of the account come from, by its journal and not by what is left: GIFT — only the free units of a new person, LET_IN —
+     * nothing but those and what an employee gave when he let the person in (Gifts::letIn), GIVEN — anything else was ever added: a
+     * tariff, a top-up, a correction upwards. Null — nothing has been given yet.
+     */
+    public static function origin(int $accountId): ?string
+    {
+        $kinds = [];
+        foreach ((new Query())->from(self::ENTRY)->where(['account_id' => $accountId, 'kind' => ['grant', 'topup', 'adjust']])->andWhere(['>', 'amount', 0])->select(['source', 'comment'])->all() as $row) {
+            // «Впустить» of 1.7.0 and 1.8.0 kept the key of its form and is told by its words.
+            $kinds[] = str_starts_with((string)$row['source'], self::GIFT . ':') ? self::GIFT
+                : (str_starts_with((string)$row['source'], self::LET_IN . ':') || $row['comment'] === Gifts::LET_IN_COMMENT ? self::LET_IN : self::GIVEN);
+        }
+        foreach ([self::GIVEN, self::LET_IN, self::GIFT] as $kind) {
+            if (in_array($kind, $kinds, true)) {
+                return $kind;
+            }
+        }
+        return null;
     }
 
     /** A new key for a form: issued when the form opens, a repeated submit of the same form writes nothing twice. */
