@@ -257,7 +257,15 @@ try {
     $check($throws(fn() => $bridge('agentFinish', $shotRun, ['text' => 'x', 'attachments' => [$shot + ['expiresAt' => time() - 5]]]), yii\web\BadRequestHttpException::class)
         && $throws(fn() => $bridge('agentFinish', $shotRun, ['text' => 'x', 'attachments' => [['name' => 'r.txt', 'kind' => 'file', 'expiresAt' => time() + 60] + $report]]), yii\web\BadRequestHttpException::class),
         'agentFinish: an expiry in the past, or on a file that is not a screenshot, is refused');
-    $bridge('agentFinish', $shotRun, ['text' => 'Снимок готов', 'usage' => null, 'attachments' => [$shot + ['expiresAt' => time() + 90 * 86400]]]);
+    $check($throws(fn() => $bridge('agentFinish', $shotRun, ['text' => 'x', 'attachments' => [['name' => 'web-a/b-phone.jpg'] + $shot]]), yii\web\BadRequestHttpException::class)
+        && $throws(fn() => $bridge('agentFinish', $shotRun, ['text' => 'x', 'attachments' => [['name' => 'web-labtile.ru-phone.html'] + $shot]]), yii\web\BadRequestHttpException::class),
+        'agentFinish: a screenshot is a .jpg with a plain name');
+    // Names as the executor gives them: browser_check, then web_view of a site, of an address and of a national name.
+    $other = Workspace::store($site, "\xFF\xD8\xFFчужой сайт");
+    $views = array_map(static fn(string $name): array => ['name' => $name, 'expiresAt' => time() + 90 * 86400] + $other + $shot, ['web-labtile.ru-desktop.jpg', 'web-xn--e1afmkfd.xn--p1ai-phone.jpg', 'web-page-phone.jpg']);
+    $bridge('agentFinish', $shotRun, ['text' => 'Снимок готов', 'usage' => null, 'attachments' => [$shot + ['expiresAt' => time() + 90 * 86400], ...$views]]);
+    $check(array_column(array_filter(ChatApi::chat((int)$shotRun['chat_id'])['files'], static fn($f) => ($f['kind'] ?? '') === 'screenshot'), 'name') === ['preview-1-phone.jpg', ...array_column($views, 'name')],
+        'screenshots of the project\'s pages and of other sites are both kept with the answer');
     $shotRow = (new Query())->from(ChatApi::ATTACHMENT . ' a')->innerJoin(ChatApi::MESSAGE . ' m', 'm.id = a.message_id')
         ->where(['m.chat_id' => $shotRun['chat_id'], 'a.kind' => 'screenshot'])->select('a.*')->one();
     $check(abs((int)$shotRow['expires_at'] - (time() + 90 * 86400)) < 60 && $shotRow['store_key'] === $jpg['key'], 'a screenshot keeps its expiry date from the executor (90 days)');

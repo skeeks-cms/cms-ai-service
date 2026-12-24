@@ -137,6 +137,8 @@ final class RunBridge
     /**
      * Files of the answer in the executor's store (agentFinish.attachments): screenshots and files the agent attached
      * from the draft. Only a key of the chat's project, its sha256 and a plain name are accepted.
+     * A screenshot is named after its page (browser_check: preview-7-phone.jpg) or its site (web_view: web-labtile.ru-desktop.jpg): a name
+     * the executor gives and this does not know costs the whole answer.
      */
     private static function answerFiles(array $chat, $files): array
     {
@@ -154,7 +156,7 @@ final class RunBridge
             if (!Workspace::validKey((int)$chat['ai_project_id'], $key) || ($file['sha256'] ?? '') !== substr($key, strpos($key, '/') + 1)
                 || !is_int($file['size'] ?? null) || $file['size'] < 0 || $file['size'] > Workspace::MAX_ATTACHMENT
                 || !in_array($kind, ['file', 'screenshot'], true) || trim($name) === '' || mb_strlen($name) > 200 || preg_match('~[[:cntrl:]/\\\\]~', $name)
-                || ($kind === 'screenshot' && !preg_match('/^preview-[0-9]+-(phone|desktop)\.jpg$/D', $name))) {
+                || ($kind === 'screenshot' && !preg_match('/^(preview|web)-[a-z0-9.-]+-(phone|desktop)\.jpg$/D', $name))) {
                 throw new BadRequestHttpException();
             }
             // A screenshot's expiry date comes from the executor's retention setting (screenshotDays); up to ten years.
