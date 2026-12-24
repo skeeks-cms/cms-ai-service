@@ -217,21 +217,43 @@ try {
     $ok(true, 'an unknown time, one of the past or beyond a month — half an hour');
 
     // ---------- one model ----------
+    $scope = ['resetsAt' => $now + 3600, 'scope' => 'model'];
     $clear();
-    EngineLimits::record('codex', null, ['resetsAt' => $now + 3600, 'model' => 'secret-fast'], ['model' => 'secret-fast']);
-    $ok($until('codex', 'secret-fast') === $now + 3600 && $until('codex', '') === $now + 3600 && $until('codex', 'other') === null && $until('claude') === null, 'a limit of one model closes that model, by its name and as the default one, and nothing else');
-    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 5, 'model' => 'other'], true, $now + 9);
-    $ok($until('codex', 'secret-fast') !== null, 'a run on another model does not open it');
-    EngineLimits::record('codex', [$w(300, 3, $now + 9000, $now + 6)], null, ['delivered_at' => $now + 5, 'model' => 'secret-fast'], true, $now + 9);
-    $ok($until('codex', 'secret-fast') === null, 'a run on this one does');
-    foreach (['nobody', 5, '', ['secret-fast'], 'secret-strong'] as $bad) {
+    EngineLimits::record('codex', [$w(300, 3, $now + 9000)], $scope, ['model' => 'chosen']);
+    $ok($until('codex', 'chosen') === $now + 3600 && $until() === null && $until('codex', 'secret-fast') === null && $until('claude') === null, 'a limit of the chosen model closes it alone: not the default one, not another, not another connection; 3 % of the connection say nothing against it');
+    EngineLimits::record('codex', [$w(300, 4, $now + 9000, $now + 6)], null, ['delivered_at' => $now + 5, 'model' => 'other'], true, $now + 9);
+    $ok($until('codex', 'chosen') !== null, 'neither a report of the connection nor a run on another model opens it');
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 5, 'model' => 'chosen'], true, $now + 9);
+    $ok($until('codex', 'chosen') === null, 'a run on this one does');
+    $clear();
+    $spentBefore = $told(EngineLimits::KIND_SPENT);
+    EngineLimits::record('codex', null, $scope, ['model' => null, 'used' => 'named-by-engine']);
+    $ok($until('codex', 'named-by-engine') === $now + 3600 && $until() === $now + 3600 && $until('codex', 'chosen') === null, 'no model in the chat: the one the engine has named and every chat without a choice');
+    EngineLimits::record('codex', null, $scope, ['model' => 'named-by-engine']);
+    $ok($until() === $now + 3600 && count($log('refused')) === 1 && $told(EngineLimits::KIND_SPENT) === $spentBefore + 1, 'the same model refused by its name: the same closing, told once');
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 5, 'used' => 'named-by-engine'], true, $now + 9);
+    $ok($until() === null && $until('codex', 'named-by-engine') === null, 'a run without a choice opens it');
+    $models = $params['engineModels'];
+    foreach ([null, '', 5, ['x'], "a b\n"] as $bad) {
         $clear();
-        EngineLimits::record('codex', null, ['resetsAt' => $now + 3600, 'model' => $bad], ['model' => 'secret-fast']);
-        if ($until('codex', 'other') !== $now + 3600) {
-            throw new RuntimeException('FAILED: a model that is not of the connection ' . json_encode($bad));
+        $params['engineModels'] = [];
+        EngineLimits::record('codex', null, $scope, ['model' => '', 'used' => $bad]);
+        $title = EngineLimits::overview($now)[0]['spent'][0]['model'] ?? null;
+        if ($until() !== $now + 3600 || $until('codex', 'chosen') !== null || $title !== 'по умолчанию') {
+            throw new RuntimeException('FAILED: a default model nobody has named ' . json_encode([$bad, $title]));
         }
     }
-    $ok(true, 'a model that is not of the connection: the whole connection');
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 5, 'model' => ''], true, $now + 9);
+    $ok($until() === null, 'a default model nobody has named: chats without a choice wait, a chosen model works, the next run without a choice opens it');
+    $params['engineModels'] = $models;
+    foreach ([null, 'connection', ['model'], true, 'Model'] as $bad) {
+        $clear();
+        EngineLimits::record('codex', null, ['resetsAt' => $now + 3600, 'scope' => $bad], ['model' => 'chosen']);
+        if ($until('codex', 'other') !== $now + 3600) {
+            throw new RuntimeException('FAILED: another scope ' . json_encode($bad));
+        }
+    }
+    $ok(true, 'any other scope: the whole connection');
 
     // ---------- lifted by an administrator ----------
     $clear();
@@ -302,7 +324,7 @@ try {
     $clear();
     $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode(['workspace' => ['files' => 2]])], ['id' => $third['id']])->execute();
     ChatApi::event($run($third['id']), 'started', 'Начинаю работу.');
-    $finish($third['id'], ['failed' => true, 'text' => 'x', 'usage' => ['input' => 90000, 'cached' => 0, 'output' => 5000, 'calls' => 3], 'limitReached' => ['resetsAt' => $resets, 'model' => 'secret-fast']]);
+    $finish($third['id'], ['failed' => true, 'text' => 'x', 'usage' => ['input' => 90000, 'cached' => 0, 'output' => 5000, 'calls' => 3], 'limitReached' => ['resetsAt' => $resets, 'scope' => 'model']]);
     $ok((int)$run($third['id'])['units'] > 0 && str_contains($last($chat), 'Лимит модели «Vendor Fast» исчерпан') && str_contains($last($chat), 'сохранено в черновике'), 'refused in the middle: the usage is counted, the draft is kept');
     $ok(array_keys((array)ChatApi::chat($chat)['engineLimits']) === ['codex|', 'codex|secret-fast'], 'the window gets the closed model only');
 

@@ -18,13 +18,14 @@ use yii\web\TooManyRequestsHttpException;
  * The executor tells what the programs themselves recorded, with the end of a run (agentFinish):
  *
  *     limits: [{window: minutes, usedPercent: 0–100, resetsAt: unix|null, at: unix, engine?: another connection of this installation}]
- *     limitReached: {resetsAt: unix|null, model?: the limit is of this model of the connection only}   // the run was refused because the limit is spent
+ *     limitReached: {resetsAt: unix|null, scope?: 'model'}   // the run was refused: the limit of its model only, without `scope` — of the connection
  *
  * Nothing of it is taken on trust (window()). The last state of a period is kept, an older report never replaces a newer one. A period whose
  * time has come is «обновился», not the former per cent. No report — no figures; nothing is guessed.
  *
- * Only a refusal closes (ban()), never 100 % in a report: one model when the refusal is of that model, otherwise the whole connection; other
- * connections go on. Asked on the server when an order is taken (ensure) and before the first hand-over of a waiting one (RunJobHandler).
+ * Only a refusal closes (ban()), never 100 % in a report: the model of the run when the refusal is of it alone, otherwise the whole connection; other
+ * connections go on. The model is the one chosen in the chat; without a choice — the one the engine has named (usage.model), and then chats
+ * without a choice are closed with it, whatever the default one is called. Asked on the server when an order is taken (ensure) and before the first hand-over of a waiting one (RunJobHandler).
  * A run refused in the middle of its work keeps its draft and is counted as any other.
  *
  * It ends by the time the provider named (HOLD after the refusal when none can be believed); by a run that worked or a report newer than the
@@ -47,6 +48,8 @@ final class EngineLimits
 
     private const ONE_TROUBLE = 18000;
     private const REFUSAL = 0;
+    /** The default model of an engine that has not named it. */
+    private const UNNAMED = '-';
     private const YEAR = 527040;
     /** The longest period of a subscription is a month: a later renewal is a mistake. */
     private const LONGEST = 32 * 86400;
@@ -72,7 +75,7 @@ final class EngineLimits
         $db = Yii::$app->db;
         $keep = static function () use ($db, $run, $data) {
             try {
-                $db->transaction(static fn() => self::record((string)$run['engine'], $data['limits'] ?? null, $data['limitReached'] ?? null, $run,
+                $db->transaction(static fn() => self::record((string)$run['engine'], $data['limits'] ?? null, $data['limitReached'] ?? null, self::withModel($run, $data),
                     empty($data['failed']) && empty($data['canceled']) && empty($data['expired'])));
             } catch (\Throwable $e) {
                 Yii::error('SkeekS AI: limits of run ' . $run['id'] . ' were not kept: ' . $e->getMessage(), self::class);
@@ -92,7 +95,13 @@ final class EngineLimits
         $db->on(Connection::EVENT_ROLLBACK_TRANSACTION, $after);
     }
 
-    /** $run — id, delivered_at and model of the run that tells it; $worked — it has done its work. */
+    /** The run with the model its engine has named (usage.model). */
+    private static function withModel(array $run, array $data): array
+    {
+        return ['used' => is_array($data['usage'] ?? null) ? $data['usage']['model'] ?? null : null] + $run;
+    }
+
+    /** $run — id, delivered_at, model and `used` (withModel) of the run that tells it; $worked — it has done its work. */
     public static function record(string $engine, $limits, $reached, array $run = [], bool $worked = false, ?int $now = null): void
     {
         $now ??= time();
@@ -128,18 +137,20 @@ final class EngineLimits
         }
         $db = Yii::$app->db;
         $started = (int)($run['delivered_at'] ?? 0);
-        $own = ModelCatalog::resolve($engine, (string)($run['model'] ?? ''));
+        $own = self::modelOf($run, $engine);
+        $unchosen = (string)($run['model'] ?? '') === '';
         if (is_array($reached)) {
             if (self::late($engine, $started)) {
                 return;
             }
-            $model = self::modelOf($reached, $engine, $own);
+            $model = self::ofModel($reached) ? $own : '';
             $former = self::row($engine, $model);
             $active = $former !== null && !self::over($former, $now);
             $resets = self::renewed($reached, $now);
             // A refusal that does not know the time does not take away the one known already.
             $resets ??= $active && $former['resets_at'] !== null ? (int)$former['resets_at'] : null;
-            self::keep($engine, ['period' => self::REFUSAL, 'model' => $model, 'used_percent' => 100, 'resets_at' => $resets, 'received_at' => $now], $now);
+            self::keep($engine, ['period' => self::REFUSAL, 'model' => $model, 'used_percent' => 100, 'resets_at' => $resets, 'received_at' => $now,
+                'unchosen' => (int)($model !== '' && ($unchosen || ($active && $former['unchosen'])))], $now);
             $active || self::log($engine, $model, 'refused', $now, $run);
             return;
         }
@@ -169,11 +180,21 @@ final class EngineLimits
         return $lifted !== null && $lifted !== false && $started <= (int)$lifted;
     }
 
-    /** The model a refusal is about; '' — the whole connection: not said or not a model of it. */
-    private static function modelOf(array $reached, string $engine, string $own): string
+    private static function ofModel(array $reached): bool
     {
-        $model = $reached['model'] ?? null;
-        return is_string($model) && $model !== '' && ($model === $own || in_array($model, array_column(ModelCatalog::forEngine($engine), 'id'), true)) ? $model : '';
+        return ($reached['scope'] ?? null) === 'model';
+    }
+
+    /** The model of a run: chosen in the chat, named by the engine, the default one of the settings; UNNAMED — nobody has named it. */
+    private static function modelOf(array $run, string $engine): string
+    {
+        $used = is_string($run['used'] ?? null) && preg_match('/^[\x21-\x7E]{1,100}$/D', trim($run['used'])) ? trim($run['used']) : '';
+        return ModelCatalog::resolve($engine, (string)($run['model'] ?? '') ?: $used) ?: self::UNNAMED;
+    }
+
+    private static function modelTitle(string $model): string
+    {
+        return $model === self::UNNAMED ? 'по умолчанию' : ModelCatalog::title($model);
     }
 
     private static function row(string $engine, string $model): ?array
@@ -279,9 +300,9 @@ final class EngineLimits
     public static function ban(string $engine, string $model = '', ?int $now = null): ?array
     {
         $now ??= time();
-        $model = ModelCatalog::resolve($engine, $model);
+        $which = ['or', ['model' => array_unique(['', ModelCatalog::resolve($engine, $model)])], $model === '' ? ['unchosen' => 1] : '0=1'];
         $result = null;
-        foreach ((new Query())->from(self::TABLE)->where(['engine' => $engine, 'period' => self::REFUSAL, 'model' => array_unique(['', $model])])->orderBy('model')->all() as $row) {
+        foreach ((new Query())->from(self::TABLE)->where(['engine' => $engine, 'period' => self::REFUSAL])->andWhere($which)->orderBy('model')->all() as $row) {
             if ($result === null && !self::over($row, $now)) {
                 $result = ['until' => $row['resets_at'] !== null ? (int)$row['resets_at'] : (int)$row['received_at'] + self::HOLD, 'model' => (string)$row['model']];
             }
@@ -306,17 +327,18 @@ final class EngineLimits
     }
 
     /** The words of a run the program refused: the executor names the reason, which is not for everybody. */
-    public static function refused(array $run, array $reached): string
+    public static function refused(array $run, array $data): string
     {
+        $reached = $data['limitReached'];
         $engine = (string)$run['engine'];
         $client = Space::of($run) !== null;
         if (self::late($engine, (int)($run['delivered_at'] ?? 0))) {
             return 'Не получилось выполнить поручение. Отправьте его ещё раз.';
         }
         $now = time();
-        $model = self::modelOf($reached, $engine, ModelCatalog::resolve($engine, (string)($run['model'] ?? '')));
-        $former = self::ban($engine, $model, $now);
-        $until = self::renewed($reached, $now) ?? ($former !== null && $former['model'] === $model ? $former['until'] : $now + self::HOLD);
+        $model = self::ofModel($reached) ? self::modelOf(self::withModel($run, $data), $engine) : '';
+        $former = self::row($engine, $model);
+        $until = self::renewed($reached, $now) ?? ($former !== null && $former['resets_at'] !== null && !self::over($former, $now) ? (int)$former['resets_at'] : $now + self::HOLD);
         return self::text($engine, ['until' => $until, 'model' => $model], (int)$run['created_by'], $client, $now);
     }
 
@@ -333,9 +355,9 @@ final class EngineLimits
             return $other ? 'Выбранная модель временно не принимает поручения. Попробуйте снова ' . $when . ' или выберите в новом чате другую.'
                 : 'SkeekS AI временно не принимает поручения. Попробуйте снова ' . $when . '.';
         }
-        $what = $ban['model'] !== '' ? 'Модель «' . ModelCatalog::title($ban['model']) . '»' : 'Движок «' . self::title($engine) . '»';
+        $what = $ban['model'] !== '' ? 'Модель «' . self::modelTitle($ban['model']) . '»' : 'Движок «' . self::title($engine) . '»';
         $why = !Projects::isAdmin($user) ? $what . ' временно не принимает поручения.'
-            : ($ban['model'] !== '' ? 'Лимит модели «' . ModelCatalog::title($ban['model']) . '» исчерпан.' : 'Лимит подключения «' . self::title($engine) . '» исчерпан.');
+            : ($ban['model'] !== '' ? 'Лимит модели «' . self::modelTitle($ban['model']) . '» исчерпан.' : 'Лимит подключения «' . self::title($engine) . '» исчерпан.');
         $others = array_map(static fn(string $e): string => '«' . self::title($e) . '»', array_filter(AiAccess::engines($user), static fn(string $e): bool => $e !== $engine && self::ban($e) === null));
         return $why . ' Попробуйте снова ' . $when . ($ban['model'] !== '' && count(ModelCatalog::forEngine($engine)) > 1 ? ' или выберите другую модель'
             : ($others ? ' или начните новый чат с другим движком: ' . implode(', ', $others) : '')) . '.';
@@ -403,7 +425,7 @@ final class EngineLimits
                     $item['windows'][] = ['title' => self::periodTitle((int)$row['period']), 'used' => self::over($row, $now) ? null : (float)$row['used_percent'],
                         'resetsAt' => $row['resets_at'] === null ? null : (int)$row['resets_at'], 'receivedAt' => (int)$row['received_at']];
                 } elseif (!self::over($row, $now)) {
-                    $item['spent'][] = ['model' => $row['model'] === '' ? null : ModelCatalog::title($row['model']), 'until' => $row['resets_at'] !== null ? (int)$row['resets_at'] : (int)$row['received_at'] + self::HOLD];
+                    $item['spent'][] = ['model' => $row['model'] === '' ? null : self::modelTitle($row['model']), 'until' => $row['resets_at'] !== null ? (int)$row['resets_at'] : (int)$row['received_at'] + self::HOLD];
                 }
             }
             $last = (new Query())->from(self::LOG)->where(['engine' => $engine, 'event' => 'lifted'])->orderBy(['id' => SORT_DESC])->one();
@@ -457,7 +479,7 @@ final class EngineLimits
         $period = $window['period'] === self::REFUSAL ? '' : ' (' . mb_strtolower(self::periodTitle($window['period'])) . ')';
         $renewed = $window['resets_at'] === null ? '' : ' Обновится ' . self::when($window['resets_at'], $now) . '.';
         $model = (string)($window['model'] ?? '');
-        $of = $model !== '' ? 'модели «' . ModelCatalog::title($model) . '» (подключение «' . self::title($engine) . '»)' : 'подключения «' . self::title($engine) . '»';
+        $of = $model !== '' ? 'модели «' . self::modelTitle($model) . '» (подключение «' . self::title($engine) . '»)' : 'подключения «' . self::title($engine) . '»';
         $name = $kind === self::KIND_SPENT
             ? 'SkeekS AI: лимит ' . $of . ' исчерпан.' . ($renewed ?: ' Когда обновится, неизвестно.') . ' Новые поручения ' . ($model !== '' ? 'на ней' : 'на нём') . ' сейчас не принимаются.'
             : 'SkeekS AI: лимит ' . $of . $period . ' израсходован на ' . str_replace('.', ',', (string)$window['used_percent']) . ' %.' . $renewed;

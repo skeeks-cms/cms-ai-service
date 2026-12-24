@@ -443,7 +443,7 @@ final class RunBridge
                 EngineLimits::accept($run, $data);
                 if ($status === 'failed' && is_array($data['limitReached'] ?? null)) {
                     // What was done before the refusal is in the draft, and its usage is counted as ever.
-                    $text = EngineLimits::refused($run, $data['limitReached']) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
+                    $text = EngineLimits::refused($run, $data) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
                 }
                 // The answer is saved apart (a savepoint): when the CRM cannot save it, the refusal itself is kept and
                 // the executor hands the same answer over again instead of the run being done again.

@@ -34,6 +34,7 @@ class m261227_120000_ai_engine_limits extends Migration
             'engine' => 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL',
             'period' => $this->integer()->notNull()->comment('Minutes of the period, 0 - a refusal'),
             'model' => $this->string(100)->notNull()->defaultValue('')->comment('Of a refusal: empty - the whole connection'),
+            'unchosen' => $this->boolean()->notNull()->defaultValue(0)->comment('Closes chats without a chosen model as well'),
             'used_percent' => $this->decimal(4, 1)->notNull(),
             'resets_at' => $this->integer()->comment('NULL - not known'),
             'received_at' => $this->integer()->notNull(),
