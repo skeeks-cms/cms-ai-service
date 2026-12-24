@@ -102,6 +102,7 @@ final class ChatApi
             'models' => self::models($engines), 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
             'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
+            'engineLimits' => EngineLimits::forWindow($engines) ?: null,
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
             'units' => self::unitsState($scope['site_id'], null, $engine[0], $engine[1], $projectId),
             'approval' => Approval::view(null, $projectId), 'actions' => [],
@@ -237,6 +238,7 @@ final class ChatApi
             'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
             'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
+            'engineLimits' => EngineLimits::forWindow([(string)$chat['engine']]) ?: null,
             'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'record' => $record,
             // How changes are confirmed (Approval), null — nothing to choose; what was done on the site, under the answers.
@@ -341,8 +343,10 @@ final class ChatApi
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
             // An engine the employee may not use is refused by the transaction with its own answer (403).
-            if (UnitGate::enabled() && in_array($engine, self::engines($scope['owner_id']), true)) {
-                UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
+            if (in_array($engine, self::engines($scope['owner_id']), true)) {
+                // A spent limit of the connection next: only here — an order that slips past it is closed by its job (RunJobHandler).
+                EngineLimits::ensure($engine, $model);
+                UnitGate::enabled() && UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
             }
         }
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
@@ -490,6 +494,8 @@ final class ChatApi
             if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                 throw new ConflictHttpException('В этом чате уже выполняется поручение.');
             }
+            // The action keeps waiting for its confirmation.
+            EngineLimits::ensure((string)$chat['engine'], (string)($chat['model'] ?? ''));
             $messageId = (int)($pending['messageId'] ?? 0);
             $message = (new Query())->from(self::MESSAGE)->where(['chat_id' => $chatId, 'role' => 'user'])
                 ->andWhere($messageId ? ['id' => $messageId] : [])->orderBy(['id' => SORT_DESC])->select('id')->scalar();

@@ -102,6 +102,12 @@ final class RunJobHandler extends AbstractJobHandler
         if ($run['lease'] === null) {
             // Not delivered yet, or released by an executor that stops gracefully.
             $first = (int)$run['deliveries'] === 0;
+            // The connection has run out of its limit while the order waited: the executor could only refuse it. Nothing is spent.
+            $spent = $first && !Reverts::is($run) ? EngineLimits::refusal($run) : null;
+            if ($spent !== null) {
+                self::close($run, 'failed', $spent);
+                return;
+            }
             if ($first && Space::of($run) !== null && !self::clientPlace($runId)) {
                 $this->waitForPlace($context, $reporter, $run, $t);
                 return;

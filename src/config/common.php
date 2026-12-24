@@ -13,6 +13,7 @@ use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\CrmLinkKind;
+use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\StorageJobHandler;
@@ -93,6 +94,9 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
 }
 
 if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
+    // Limits of the connections (EngineLimits), to administrators: once in a period each.
+    $config['components']['notifications']['kinds'][EngineLimits::KIND_LOW] = ['name' => 'SkeekS AI: заканчивается лимит подключения', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
+    $config['components']['notifications']['kinds'][EngineLimits::KIND_SPENT] = ['name' => 'SkeekS AI: лимит подключения исчерпан', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
     // One run: the job delivers it to the executor and observes it by requeueing itself (RunJobHandler);
     // every observation is short, the run itself lasts up to its time limit (60 minutes, up to 120 by project).
     // 3 attempts only while the executor is unreachable at the first delivery.

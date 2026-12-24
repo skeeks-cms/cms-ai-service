@@ -14,7 +14,7 @@ final class ClientText
     public const FAILED = 'Не получилось выполнить поручение. Повторите его чуть позже, а если не поможет, напишите нам.';
     public const STEP = 'Продолжаю работу';
     public const REFUSED = 'Не получилось. Повторите чуть позже, а если не поможет, напишите нам.';
-    private const WORDS = '/исполнител|движ(ок|к)|(?<![\p{L}\p{N}])CRM(?![\p{L}\p{N}])|администратор|сотрудник|codex|claude|opencode|HTTP \d|skeeks-ai-runner/iu';
+    private const WORDS = '/исполнител|движ(ок|к)|(?<![\p{L}\p{N}])CRM(?![\p{L}\p{N}])|администратор|сотрудник|подписк|лимит\p{L}* подключени|usage limit|codex|claude|opencode|HTTP \d|skeeks-ai-runner/iu';
 
     public static function plain(string $text, string $instead): string
     {
