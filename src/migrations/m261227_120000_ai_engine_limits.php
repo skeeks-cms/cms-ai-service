@@ -1,0 +1,37 @@
+<?php
+
+use yii\db\Migration;
+
+/**
+ * Limits of the engines' connections (platform-plan crm/ai-client.md, «Остаток лимита подписок в CRM»): the last known state of every period of every
+ * connection, and `period` 0 — the last refusal because of a spent limit. What a run reported, not a journal: the down just drops it.
+ */
+class m261227_120000_ai_engine_limits extends Migration
+{
+    private const TABLE = '{{%cms_ai_engine_limit}}';
+
+    public function safeUp()
+    {
+        if ($this->db->getTableSchema(self::TABLE, true) !== null) {
+            return;
+        }
+        $this->createTable(self::TABLE, [
+            'id' => $this->primaryKey(),
+            'engine' => 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL',
+            'period' => $this->integer()->notNull()->comment('Minutes of the period, 0 - a refusal'),
+            'used_percent' => $this->decimal(4, 1)->notNull(),
+            'resets_at' => $this->integer()->comment('NULL - not known'),
+            'received_at' => $this->integer()->notNull(),
+            'warned_at' => $this->integer()->comment('Administrators were warned in this period'),
+            'spent_at' => $this->integer()->comment('Administrators were told that it is spent'),
+            'UNIQUE KEY ai_engine_limit_period (engine, period)',
+        ], $this->db->driverName === 'mysql' ? 'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci ENGINE=InnoDB' : null);
+    }
+
+    public function safeDown()
+    {
+        if ($this->db->getTableSchema(self::TABLE, true) !== null) {
+            $this->dropTable(self::TABLE);
+        }
+    }
+}

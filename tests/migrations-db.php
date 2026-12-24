@@ -147,9 +147,9 @@ $utf8Database = static function () use ($stand, $test, $testName, $migrate, $cle
         }
 
         // The state the old migrations left: the tables they created without options are utf8 except the columns
-        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions). Down 11: the spaces of clients (m261226_100000), the modes of confirmation (m261225_100000), the targets (m261224_100000), the record of a chat (m261223_100000), the projects (m261222_200000), the section of units (m261222_120000, m261222_130000), the pictures of runs (m261221_220000),
+        // declared explicitly (ascii keys, utf8mb4_bin paths and sessions). Down 12: the limits of connections (m261227_120000), the spaces of clients (m261226_100000), the modes of confirmation (m261225_100000), the targets (m261224_100000), the record of a chat (m261223_100000), the projects (m261222_200000), the section of units (m261222_120000, m261222_130000), the pictures of runs (m261221_220000),
         // the units of runs (m261221_200000) and the units (m261221_180000, its tables did not exist then), then the conversion.
-        if ($migrate('down', [11]) !== 0) {
+        if ($migrate('down', [12]) !== 0) {
             $fail("utf8 database: down of the conversion failed:\n" . $GLOBALS['migrateOutput']);
         }
         $old = ['cms_ai_task_request', 'cms_ai_chat', 'cms_ai_chat_message', 'cms_ai_project', 'cms_ai_attachment',
@@ -202,7 +202,7 @@ $utf8Database = static function () use ($stand, $test, $testName, $migrate, $cle
 
         // Fixed by hand or converted already: the migration does nothing.
         $snapshot = array_map(static fn($t) => $schemaOf($db, $t), $aiTables($db));
-        if ($migrate('down', [10]) !== 0 || $migrate('up') !== 0) {
+        if ($migrate('down', [11]) !== 0 || $migrate('up') !== 0) {
             $fail("utf8 database: the repeated conversion failed:\n" . $GLOBALS['migrateOutput']);
         }
         $checks++;
@@ -264,6 +264,19 @@ try {
     $checks++;
     if ($migrate('up') !== 0 || (int)(new yii\db\Query())->from($history)->count('*', $test) !== $rows) {
         $fail('Repeated up was not empty.');
+    }
+    // Limits of connections (m261227_120000): what the executor reported, nothing to keep; one row for a period of a connection.
+    $limit = ['engine' => 'codex', 'period' => 300, 'used_percent' => 41.5, 'received_at' => 1];
+    $test->createCommand()->insert('{{%cms_ai_engine_limit}}', $limit)->execute();
+    $checks++;
+    try {
+        $test->createCommand()->insert('{{%cms_ai_engine_limit}}', $limit)->execute();
+        $fail('Two rows for one period of a connection.');
+    } catch (yii\db\IntegrityException $e) {
+    }
+    $checks++;
+    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_engine_limit}}', true) !== null) {
+        $fail("The down of limits:\n" . $GLOBALS['migrateOutput']);
     }
     // Spaces of clients (m261226_100000): the down is refused while a client has a chat, a project, a gift or a line of the journal —
     // older code would take his chats for the studio's; the studio's own rows do not hold it. It stays down here, the modes go next.
@@ -349,11 +362,11 @@ try {
     }
 
     // Units (m261221_180000): the down refuses while an account holds rows (the pictures of runs, m261221_220000, and the
-    // units of runs, m261221_200000, the section of units, the projects, the record of a chat and the targets, m261222_*, m261223_*, m261224_*, the modes of confirmation, m261225_*, and the spaces of clients, m261226_*, go down first: down 10); a run stopped after its first statements (the units column added, the tables not yet) is finished
+    // units of runs, m261221_200000, the section of units, the projects, the record of a chat and the targets, m261222_*, m261223_*, m261224_*, the modes of confirmation, m261225_*, the spaces of clients, m261226_*, and the limits of connections, m261227_*, go down first: down 11); a run stopped after its first statements (the units column added, the tables not yet) is finished
     // by the next up to the stand's schema, the units of runs with it.
     $test->createCommand()->insert('{{%cms_ai_account}}', ['cms_deal_id' => 1, 'balance' => 5, 'created_at' => time(), 'updated_at' => time()])->execute();
     $checks++;
-    if ($migrate('down', [10]) === 0 || $test->getTableSchema('{{%cms_ai_account}}', true) === null
+    if ($migrate('down', [11]) === 0 || $test->getTableSchema('{{%cms_ai_account}}', true) === null
         || !str_contains((string)$GLOBALS['migrateOutput'], 'Откат невозможен')
         || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('account_id') !== null
         || $test->getTableSchema('{{%cms_ai_chat}}', true)->getColumn('account_id') !== null
@@ -378,8 +391,8 @@ try {
     }
 
     // The removal of the old files in the database (step З1в-7) refuses while anything is not moved to the executor
-    // (down 12 with it: the spaces of clients, the modes, the targets, the record of a chat, the projects, the section of units, the pictures of runs, the units of runs, the units and the utf8mb4 conversion after it, then the removal itself).
-    if ($migrate('down', [12]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
+    // (down 13 with it: the limits of connections, the spaces of clients, the modes, the targets, the record of a chat, the projects, the section of units, the pictures of runs, the units of runs, the units and the utf8mb4 conversion after it, then the removal itself).
+    if ($migrate('down', [13]) !== 0 || $test->getTableSchema('{{%cms_ai_project_file}}', true) === null
         || $test->getTableSchema('{{%cms_ai_attachment}}', true)->getColumn('content') === null) {
         $fail("down of the legacy drop did not bring the structure back:\n" . $GLOBALS['migrateOutput']);
     }
