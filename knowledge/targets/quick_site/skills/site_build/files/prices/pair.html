@@ -1,0 +1,21 @@
+<!-- Два предложения неравного веса: рекомендуемое крупно и цветом, простое — рядом спокойно. Кому: два тарифа или набора. Не подходит: больше трёх вариантов -->
+<style>
+.pr .two{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);align-items:end;margin-top:clamp(28px,3.4vw,56px)}
+.pr article{padding:clamp(26px,3.6vw,60px)}
+.pr .main{background:var(--ink);color:var(--bg);border-radius:var(--card)}
+.pr .plain{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.pr .sum{display:block;margin:10px 0 18px;font:var(--weight) clamp(34px,3.6vw,56px)/1 var(--display);letter-spacing:var(--track)}
+.pr .main .sum{font-size:clamp(46px,7vw,112px)}
+.pr li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:12px;padding:8px 0}
+.pr li::before{content:"";width:14px;height:7px;margin-top:.55em;border-left:2px solid;border-bottom:2px solid;transform:rotate(-45deg)}
+.pr .btn{margin-top:26px}
+.pr .main .btn:hover{background:var(--bg);color:var(--ink)}
+@media (max-width:820px){.pr .two{grid-template-columns:minmax(0,1fr)}.pr article{padding-inline:22px}}
+</style>
+<section class="sec pr"><div class="in">
+  <h2>{{заголовок цен}}</h2>
+  <div class="two">
+    <article class="main"><h3>{{главное предложение}}</h3><span class="sum">{{цена}}</span><ul><li>{{что входит}}</li><li>{{что входит}}</li><li>{{что входит}}</li></ul><a class="btn" href="{{адрес}}">{{действие}}</a></article>
+    <article class="plain"><h3>{{простое предложение}}</h3><span class="sum">{{цена}}</span><ul><li>{{что входит}}</li><li>{{что входит}}</li></ul><a class="link" href="{{адрес}}">{{действие}}</a></article>
+  </div>
+</div></section>

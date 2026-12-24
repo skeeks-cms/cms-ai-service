@@ -1,0 +1,20 @@
+<!-- Шапка поверх фото первого экрана, без своей полосы. Только если на КАЖДОЙ странице сверху тёмное фото высотой с экран («Занавес», тёмный «Было — стало»); иначе бери line или centre -->
+<style>
+.ho{position:absolute!important;inset:0 0 auto;z-index:50;background:linear-gradient(rgb(0 0 0/.72),transparent)!important;color:#fff!important;overflow:visible!important}
+.ho .in{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:clamp(72px,7vw,108px)}
+.ho .name{font:var(--weight) clamp(22px,1.9vw,30px)/1 var(--display);text-decoration:none;padding-block:12px}
+.ho nav{display:flex;gap:clamp(16px,2.4vw,40px)}
+.ho nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
+.ho nav a:hover{text-decoration:underline}
+.ho details{display:none}
+.ho summary{display:flex;align-items:center;min-height:48px;cursor:pointer;list-style:none;font-weight:600}
+.ho summary::-webkit-details-marker{display:none}
+.ho details nav{position:absolute;inset:100% 0 auto;flex-direction:column;gap:0;padding:8px var(--pad) 28px;background:#0c0b0a}
+.ho details nav a{min-height:60px;font-size:24px;border-bottom:1px solid rgb(255 255 255/.24)}
+@media (max-width:820px){.ho .in>nav{display:none}.ho details{display:block}}
+</style>
+<header class="pg ho"><div class="in">
+  <a class="name" href="/">{{имя или название}}</a>
+  <nav aria-label="Разделы"><a href="{{адрес 1}}">{{раздел 1}}</a><a href="{{адрес 2}}">{{раздел 2}}</a><a href="{{адрес 3}}">{{раздел 3}}</a></nav>
+  <details><summary>Меню</summary><nav aria-label="Разделы"><a href="{{адрес 1}}">{{раздел 1}}</a><a href="{{адрес 2}}">{{раздел 2}}</a><a href="{{адрес 3}}">{{раздел 3}}</a></nav></details>
+</div></header>

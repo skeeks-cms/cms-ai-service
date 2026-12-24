@@ -1,0 +1,108 @@
+<?php
+
+namespace skeeks\cms\ai\service;
+
+/**
+ * Shared skills of the package (knowledge/) as a run gets them: the text for the one who writes, the names of the files beside it and
+ * a file by its name.
+ *
+ *   knowledge/skills/<name>/                     employees only
+ *   knowledge/targets/<kind>/                    how a site of the kind is made: runs with the key of such a site, both audiences
+ *   knowledge/targets/<kind>/skills/<name>/      more skills of the same runs
+ *
+ * One text serves both audiences: a line that begins with «[сотруднику] » or «[клиенту] » is for one of them. A folder of a skill may have
+ * files/ — samples the assistant takes one by one (bridge agentSkillFile). «{{каталог}}» in the text becomes their list, made of the
+ * first comment of every file; its order depends on the project, so that sites made of the same samples are not alike.
+ */
+final class Skills
+{
+    /** A file of a skill: small text only. */
+    private const FILE = '~^[a-z0-9-]+(/[a-z0-9-]+){0,2}\.(html|css|md|svg)$~D';
+    private const MARK = '~^\[(сотруднику|клиенту)\] ?~u';
+
+    /** @return array<int, array{name: string, description: string, body: string, files?: string[]}> */
+    public static function forRun(bool $client, ?string $target, int $project): array
+    {
+        $skills = [];
+        foreach (self::folders($client, $target) as $name => $folder) {
+            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client);
+            $files = self::files($folder);
+            $skills[] = ['name' => $name, 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : $name,
+                'body' => str_replace('{{каталог}}', self::catalog($folder, $files, $project), $body)] + ($files ? ['files' => $files] : []);
+        }
+        return $skills;
+    }
+
+    /** The text of a file of a skill this run has; null — no such skill or file. */
+    public static function file(bool $client, ?string $target, $skill, $file): ?string
+    {
+        $folder = is_string($skill) ? self::folders($client, $target)[$skill] ?? null : null;
+        // Only by the very name from the list: nothing of what came is made into a path before it is found there.
+        return $folder !== null && is_string($file) && in_array($file, self::files($folder), true) ? (string)file_get_contents($folder . '/files/' . $file) : null;
+    }
+
+    /** @return string[] names of the skills */
+    public static function names(bool $client, ?string $target): array
+    {
+        return array_keys(self::folders($client, $target));
+    }
+
+    /** @return array<string, string> name → folder */
+    private static function folders(bool $client, ?string $target): array
+    {
+        $root = dirname(__DIR__) . '/knowledge';
+        $found = $client ? [] : (glob($root . '/skills/*/SKILL.md') ?: []);
+        if ($target !== null && preg_match('/^[a-z][a-z0-9_]{1,31}$/D', $target)) {
+            $own = $root . '/targets/' . $target;
+            $found = array_merge($found, is_file($own . '/SKILL.md') ? [$own . '/SKILL.md'] : [], glob($own . '/skills/*/SKILL.md') ?: []);
+        }
+        $folders = [];
+        foreach ($found as $file) {
+            $folders[basename(dirname($file))] = dirname($file);
+        }
+        return $folders;
+    }
+
+    /** @return string[] */
+    private static function files(string $folder): array
+    {
+        $root = $folder . '/files/';
+        $files = array_map(static fn(string $path) => substr(str_replace('\\', '/', $path), strlen($root)), array_merge(glob($root . '*') ?: [], glob($root . '*/*') ?: []));
+        $files = array_values(array_filter($files, static fn(string $file) => preg_match(self::FILE, $file) && is_file($root . $file)));
+        sort($files);
+        return $files;
+    }
+
+    private static function words(string $text, bool $client): string
+    {
+        $lines = [];
+        foreach (preg_split('/\R/u', $text) as $line) {
+            if (preg_match(self::MARK, $line, $m)) {
+                if (($m[1] === 'клиенту') !== $client) {
+                    continue;
+                }
+                $line = (string)preg_replace(self::MARK, '', $line);
+            }
+            $lines[] = $line;
+        }
+        return implode("\n", $lines);
+    }
+
+    /** «- file — what it is» by folders; within a folder the order is the project's own and does not change from run to run. */
+    private static function catalog(string $folder, array $files, int $project): string
+    {
+        $groups = [];
+        foreach ($files as $file) {
+            $head = (string)file_get_contents($folder . '/files/' . $file);
+            $groups[strpos($file, '/') ? dirname($file) : ''][$file] = preg_match('~^(?:<!--|/\*)\s*(.+?)\s*(?:-->|\*/)~s', $head, $m) ? (string)preg_replace('/\s+/u', ' ', $m[1]) : '';
+        }
+        $lines = [];
+        foreach ($groups as $group) {
+            uksort($group, static fn($a, $b) => strcmp(sha1($project . '|' . $a), sha1($project . '|' . $b)));
+            foreach ($group as $file => $about) {
+                $lines[] = '- `' . $file . '`' . ($about === '' ? '' : ' — ' . $about);
+            }
+        }
+        return implode("\n", $lines);
+    }
+}

@@ -1,0 +1,10 @@
+<!-- Имя крупно по середине, ссылки строкой под ним — как вывеска. На телефоне ссылки прокручиваются пальцем, прятать нечего. Кому: кафе, мастерская, магазинчик. Не подходит: больше пяти разделов -->
+<style>
+.hc{border-bottom:1px solid var(--line);text-align:center}
+.hc .name{display:inline-block;padding:clamp(18px,1.8vw,30px) 0 6px;font:var(--weight) clamp(34px,4.4vw,72px)/1 var(--display);letter-spacing:var(--track);text-decoration:none}
+.hc nav{display:flex;justify-content:safe center;gap:clamp(18px,2.6vw,44px);overflow-x:auto;scrollbar-width:none;padding-bottom:6px}
+.hc nav a{flex:none;display:inline-flex;align-items:center;min-height:48px;font-size:17px;text-decoration:none}
+.hc nav a:hover{text-decoration:underline}
+</style>
+<header class="pg hc"><div class="in"><a class="name" href="/">{{имя или название}}</a>
+  <nav aria-label="Разделы"><a href="{{адрес 1}}">{{раздел 1}}</a><a href="{{адрес 2}}">{{раздел 2}}</a><a href="{{адрес 3}}">{{раздел 3}}</a></nav></div></header>

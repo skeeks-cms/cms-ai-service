@@ -102,44 +102,35 @@ final class ProjectRulesStore
     /**
      * What a run needs from the rules (agentStart): SkeekS rules and shared skills with their texts (files of
      * this package, never copied to the executor) and the project's current rules and skills. $target — the kind of the site the
-     * run works with: its own skill (knowledge/targets/<kind>) comes only to such runs. A client's project gets the client's own set
-     * (knowledge/client): nothing of the studio's rules, the CRM or its people.
+     * run works with: its skills (knowledge/targets/<kind>) come only to such runs, their files are asked for one by one (skillFile).
+     * A client's project gets the client's own rules (knowledge/client) and the words for a client (Skills): nothing of the studio's
+     * rules, the CRM or its people.
      */
     public static function forRun(int $project, ?string $target = null): array
     {
         $row = Projects::row($project);
-        $root = self::root(Space::of($row) !== null);
-        $skills = [];
-        foreach (self::files($root, $target) as $file) {
-            $body = (string)file_get_contents($file);
-            $skills[] = ['name' => basename(dirname($file)), 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : basename(dirname($file)),
-                'body' => $body];
-        }
+        $client = Space::of($row) !== null;
         $own = ($row['kind'] ?? null) === Projects::PROJECT ? self::get($project) : self::blank();
-        return ['globalRules' => is_file($root . '/AGENTS.md') ? (string)file_get_contents($root . '/AGENTS.md') : '', 'skills' => $skills,
+        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project),
             'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 
-    private static function root(bool $client): string
+    private static function rules(bool $client): string
     {
-        return dirname(__DIR__) . '/knowledge' . ($client ? '/client' : '');
+        $file = dirname(__DIR__) . '/knowledge' . ($client ? '/client' : '') . '/AGENTS.md';
+        return is_file($file) ? (string)file_get_contents($file) : '';
     }
 
-    /** Files of the shared skills and of the skill of a kind of targets. @return string[] */
-    private static function files(string $root, ?string $target): array
-    {
-        $own = $target !== null && preg_match('/^[a-z][a-z0-9_]{1,31}$/D', $target) ? $root . '/targets/' . $target . '/SKILL.md' : '';
-        return array_merge(glob($root . '/skills/*/SKILL.md') ?: [], is_file($own) ? [$own] : []);
-    }
-
-    /** SkeekS rules and the names of the shared skills (files of this package), with the one of the project's site. */
+    /** SkeekS rules and the names of the shared skills (files of this package), with those of the project's site. */
     public static function shared(?string $target = null): array
     {
-        $root = self::root(Space::isClient());
-        $skills = [];
-        foreach (self::files($root, $target) as $file) {
-            $skills[] = 'skeeks/' . basename(dirname($file));
-        }
-        return ['rules' => is_file($root . '/AGENTS.md') ? (string)file_get_contents($root . '/AGENTS.md') : '', 'skills' => $skills];
+        $client = Space::isClient();
+        return ['rules' => self::rules($client), 'skills' => array_map(static fn(string $name) => 'skeeks/' . $name, Skills::names($client, $target))];
+    }
+
+    /** A file of a skill for a run of the project (bridge agentSkillFile): only of the skills the run has. */
+    public static function skillFile(int $project, ?string $target, $skill, $file): ?string
+    {
+        return Skills::file(Space::of(Projects::row($project)) !== null, $target, $skill, $file);
     }
 }

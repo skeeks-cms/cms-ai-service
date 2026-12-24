@@ -1,0 +1,4 @@
+/* Фото открываются из середины при прокрутке: класс mv-open на img. Приём на 2–4 главных фото страницы, не на всё подряд */
+@supports (animation-timeline:view()){@media (prefers-reduced-motion:no-preference){
+  .pg .mv-open{animation:mv-open linear both;animation-timeline:view();animation-range:entry 0% cover 34%}
+  @keyframes mv-open{from{clip-path:inset(20% 16%)}to{clip-path:inset(0)}}}}

@@ -1,0 +1,30 @@
+<!-- «С чем вы пришли» — вместо лозунга ситуации посетителя: открыл свою — прочитал ответ, и весь экран сменил цвет. Кому: юрист, врач, ремонт техники, бухгалтер, психолог. Не подходит: дело, которое покупают глазами -->
+<style>
+.ask{--tone:var(--soft);background:var(--tone);transition:background-color .6s;min-height:min(86vh,860px);display:grid;align-items:center;padding-block:clamp(48px,7vw,110px)}
+.ask .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(36px,6vw,110px);align-items:start}
+.ask h1{font-size:clamp(36px,4.9vw,78px)}
+.ask .about{margin-top:24px}
+.ask details{border-top:1px solid var(--line)}
+.ask details:last-of-type{border-bottom:1px solid var(--line)}
+.ask summary{display:flex;justify-content:space-between;gap:20px;align-items:center;min-height:76px;padding:14px 0;cursor:pointer;list-style:none;font:var(--weight) clamp(20px,1.9vw,30px)/1.2 var(--display);letter-spacing:var(--track)}
+.ask summary::-webkit-details-marker{display:none}
+.ask summary::after{content:"";flex:none;width:18px;height:18px;background:linear-gradient(currentColor 0 0) center/100% 2px no-repeat,linear-gradient(currentColor 0 0) center/2px 100% no-repeat;transition:transform .3s}
+.ask details[open] summary::after{transform:rotate(45deg)}
+.ask details p{padding-bottom:18px}
+.ask details .btn{margin-bottom:30px}
+.ask:has(details:nth-of-type(2)[open]){--tone:color-mix(in srgb,var(--accent) 14%,var(--bg))}
+.ask:has(details:nth-of-type(3)[open]){--tone:color-mix(in srgb,var(--accent) 26%,var(--bg))}
+.ask:has(details:nth-of-type(4)[open]){--tone:color-mix(in srgb,var(--ink) 11%,var(--bg))}
+@media (max-width:900px){.ask .in{grid-template-columns:minmax(0,1fr)}.ask{min-height:0}}
+</style>
+<section class="ask">
+  <div class="in">
+    <div><h1>{{вопрос посетителю или обещание, до 7 слов}}</h1><p class="about">{{кто вы и чем помогаете, одно-два предложения}}</p></div>
+    <div>
+      <details name="ask" open><summary>{{ситуация 1 словами посетителя}}</summary><p>{{что вы сделаете, сколько это займёт, чего ждать}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></details>
+      <details name="ask"><summary>{{ситуация 2}}</summary><p>{{ответ}}</p><a class="btn" href="{{адрес}}">{{действие}}</a></details>
+      <details name="ask"><summary>{{ситуация 3}}</summary><p>{{ответ}}</p><a class="btn" href="{{адрес}}">{{действие}}</a></details>
+      <details name="ask"><summary>{{ситуация 4}}</summary><p>{{ответ}}</p><a class="btn" href="{{адрес}}">{{действие}}</a></details>
+    </div>
+  </div>
+</section>

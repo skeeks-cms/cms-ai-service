@@ -1,0 +1,23 @@
+<!-- Указатель: список названий огромными буквами, фото появляется рядом с тем, на что навели; на телефоне фото стоят в списке. Кому: 4–10 работ с говорящими названиями. Не подходит: у работ нет имён -->
+<style>
+.wi .in{position:relative}
+.wi h2{font-size:clamp(20px,1.7vw,28px);margin-bottom:22px}
+.wi li{border-top:1px solid var(--line)}
+.wi li:last-child{border-bottom:1px solid var(--line)}
+.wi a{display:block;padding:clamp(10px,1vw,18px) 0;text-decoration:none;font:var(--weight) clamp(32px,5.8vw,94px)/1.06 var(--display);letter-spacing:var(--track)}
+.wi a small{display:block;margin-top:6px;font:400 17px/1.4 var(--text);letter-spacing:0;color:var(--muted)}
+.wi img{object-fit:cover;border-radius:var(--card)}
+@media (hover:hover) and (min-width:901px){
+  .wi ul:hover a:not(:hover){opacity:.62}
+  .wi a{transition:opacity .2s}
+  .wi img{position:absolute;right:var(--pad);top:50%;width:min(31%,440px);aspect-ratio:4/5;pointer-events:none;clip-path:inset(0 0 100% 0);transform:translateY(-50%);transition:clip-path .5s cubic-bezier(.2,.8,.2,1);z-index:1}
+  .wi li:first-child img{clip-path:inset(0)}
+  .wi ul:hover img{clip-path:inset(0 0 100% 0)}
+  .wi ul li a:hover img,.wi ul li a:focus-visible img{clip-path:inset(0);z-index:2}}
+@media (hover:none),(max-width:900px){.wi img{width:100%;aspect-ratio:4/3;margin:12px 0 6px}}
+</style>
+<section class="sec wi"><div class="in"><h2>{{заголовок работ}}</h2><ul>
+  <li><a href="{{адрес}}">{{работа 1}}<small>{{что сделали}}</small><img src="{{адрес фото 1}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"></a></li>
+  <li><a href="{{адрес}}">{{работа 2}}<small>{{что сделали}}</small><img src="{{адрес фото 2}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"></a></li>
+  <li><a href="{{адрес}}">{{работа 3}}<small>{{что сделали}}</small><img src="{{адрес фото 3}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"></a></li>
+</ul></div></section>

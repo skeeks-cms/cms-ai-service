@@ -390,7 +390,9 @@ try {
     $post = $sent()[count($sent()) - 1];
     $ok(array_column($post['body']['targets'], 'kind') === ['site'] && $post['body']['targets'][0]['url'] === 'https://romashka.sites.example', 'the run gets the key of the site and nothing else');
     $start = $bridge('agentStart', $withSite['id']);
-    $ok(array_column($start['knowledge']['skills'], 'name') === ['quick_site'] && !preg_match('/\bCRM\b|сотрудник/iu', $start['knowledge']['skills'][0]['body']) && !str_contains(json_encode($start), 'secret-card'), 'the skill of the site in the words for a client');
+    $ok(array_column($start['knowledge']['skills'], 'name') === ['quick_site', 'site_build'] && !preg_match('/\bCRM\b|сотрудник/iu', implode(' ', array_column($start['knowledge']['skills'], 'body'))) && !str_contains(json_encode($start), 'secret-card'), 'the skills of the site in the words for a client');
+    $ok(str_contains((string)$bridge('agentSkillFile', $withSite['id'], ['skill' => 'site_build', 'file' => 'base.css'])['text'], '.pg{') && $bridge('agentSkillFile', $withSite['id'], ['skill' => 'site_build', 'file' => '../SKILL.md']) === ['text' => null]
+        && $bridge('agentSkillFile', $withSite['id'], ['skill' => 'site-content', 'file' => 'base.css']) === ['text' => null], 'a sample of the skill by its name, nothing else');
     $as(1);
     $db->createCommand()->update('{{%cms_deal}}', ['is_active' => 0], ['id' => $a])->execute();
     $ok(RunTargets::refusal(['target' => RunTargets::remember(RunTargets::issued($withSite['id']))], $pa, $anna) !== null, 'the service is switched off: nothing is written to the site any more');

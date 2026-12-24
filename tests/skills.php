@@ -1,0 +1,70 @@
+<?php
+/**
+ * Shared skills (src/Skills.php, knowledge/): the words for an employee and a client from one text, files of a skill only by their
+ * names, the order of samples by the project, and the samples themselves. No database, no site.
+ *
+ *   php tests/skills.php [<src/ai/SiteMarkup.php of cms-hosting>]
+ *
+ * With the rules of cms-hosting every sample is also judged as the site would judge it: none may stop the assistant with a question.
+ */
+require dirname(__DIR__) . '/src/Skills.php';
+
+use skeeks\cms\ai\service\Skills;
+
+$checks = 0;
+$ok = static function ($condition, string $label) use (&$checks) {
+    if (!$condition) {
+        fwrite(STDERR, "FAILED: $label\n");
+        exit(1);
+    }
+    echo 'ok ' . ++$checks . " — $label\n";
+};
+$by = static fn(array $skills) => array_column($skills, null, 'name');
+$staff = $by(Skills::forRun(false, 'quick_site', 5));
+$client = $by(Skills::forRun(true, 'quick_site', 5));
+$all = implode("\n", array_merge(array_column($staff, 'body'), array_column($client, 'body'), array_column($client, 'description')));
+
+$ok(array_keys($staff) === ['site-content', 'quick_site', 'site_build'] && array_keys($client) === ['quick_site', 'site_build'], 'a site gives two skills; the skills of the studio only to an employee');
+$ok(array_keys($by(Skills::forRun(false, null, 5))) === ['site-content'] && Skills::forRun(true, null, 5) === [] && Skills::forRun(true, '../client', 5) === [], 'without a site none of them');
+$ok(!preg_match('/^\[(сотруднику|клиенту)\]|\{\{каталог/mu', $all), 'no marks of the source are left');
+$ok(preg_match('/до трёх картинок/u', $staff['site_build']['body']) && !preg_match('/до трёх картинок/u', $client['site_build']['body']) && preg_match('/создавай одну картинку/u', $client['site_build']['body']), 'pictures without a question: three for an employee, one for a client');
+$ok(!preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]/iu', implode("\n", array_column($client, 'body'))), 'a client reads nothing of the studio and of what the assistant is made of');
+$files = $client['site_build']['files'];
+$texts = array_combine($files, array_map(static fn($f) => Skills::file(true, 'quick_site', 'site_build', $f), $files));
+$ok(!preg_match('/openai|anthropic|claude|codex|gpt|kimi|moonshot|deepseek|gemini/i', $all . implode("\n", $texts)), 'no names of those who make the models');
+$ok(count($files) >= 36 && !array_filter($texts, static fn($t) => !is_string($t) || $t === '') && $files === $staff['site_build']['files'] && !isset($client['quick_site']['files']), count($files) . ' files, each is given by its name');
+$ok(count(array_filter(['../SKILL.md', 'hero/../base.css', '/etc/passwd', 'hero', '', null, ['base.css'], 'hero/arc.html%00', 'HERO/arc.html'], static fn($f) => Skills::file(true, 'quick_site', 'site_build', $f) !== null)) === 0
+    && Skills::file(true, 'quick_site', 'site-content', 'base.css') === null && Skills::file(true, null, 'site_build', 'base.css') === null && Skills::file(true, 'quick_site', '../site_build', 'base.css') === null, 'nothing else is given: a path, another skill, a run without a site');
+$order = static function (int $project) use ($by) { preg_match_all('~^- `(hero/[\w-]+\.html)`~mu', $by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], $m); return $m[1]; };
+$first = array_map(static fn($p) => $order($p)[0], range(1, 48));
+$ok($order(5) === $order(5) && count($order(5)) === 8 && count(array_unique($first)) >= 7 && max(array_count_values($first)) < 16, 'the order of samples is the project\'s own: the same for one, no sample is the first for all');
+$ok(preg_match_all('~^- `[\w/.-]+` — .{40,}~mu', $client['site_build']['body']) === count($files), 'every file says in the list what it is and whom it suits');
+$ok(max(array_map(static fn($s) => mb_strlen($s['description']), $client)) <= 230 && mb_strlen($client['site_build']['body']) < 14000, 'what every order carries is short: ' . array_sum(array_map(static fn($s) => mb_strlen($s['name'] . $s['description']) + 5, $client)) . ' characters');
+
+foreach ($texts as $file => $text) {
+    $css = str_ends_with($file, '.css');
+    $bad = [];
+    preg_match('/<script|\son\w+=|https?:|\/\/fonts|@import/i', $text) && $bad[] = 'a script or a foreign address';
+    preg_match('/animation(?!-)[^;}]*:|animation:/', $text) && !preg_match('/prefers-reduced-motion/', $text) && $bad[] = 'motion for those who switched it off';
+    preg_match('/animation-timeline/', $text) && !preg_match('/@supports \(animation-timeline:view\(\)\)/', $text) && $bad[] = 'a scroll effect without a fallback';
+    preg_match('/class="[^"]*\b(row|col|card|lead|nav|navbar|container|badge|modal|collapse|fade|show)\b/', $text) && $bad[] = 'a class of the theme';
+    if (!$css) {
+        substr_count($text, '<h1') === (str_starts_with($file, 'hero/') ? 1 : 0) || $bad[] = 'h1';
+        preg_match_all('/<img [^>]*>/', $text, $m);
+        array_filter($m[0], static fn($i) => !preg_match('/ width="\d+" height="\d+"/', $i) || !preg_match('/ alt="/', $i)) && $bad[] = 'a picture without its size or alt';
+        str_contains($text, '{{') || $bad[] = 'no marks to fill';
+        preg_match('/\d{3}[- ]\d\d[- ]\d\d|\d+ ?₽|₽ ?\d/', $text) && $bad[] = 'something that looks like a real price or phone';
+    }
+    $ok(!$bad, $file . ($bad ? ': ' . implode(', ', $bad) : ''));
+}
+if (isset($argv[1])) {
+    require $argv[1];
+    $markup = new \skeeks\hosting\ai\SiteMarkup(['https://site.example']);
+    foreach ($texts as $file => $text) {
+        $why = str_ends_with($file, '.css') ? $markup->css($text) : $markup->html($text);
+        $ok($why === null, $file . ' is written to a site without a question' . ($why === null ? '' : ': ' . $why));
+    }
+} else {
+    echo "SKIP — the rules of the site: no path to SiteMarkup.php\n";
+}
+echo "OK: $checks checks\n";

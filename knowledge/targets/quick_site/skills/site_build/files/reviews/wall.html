@@ -1,0 +1,16 @@
+<!-- Стена отзывов: столбцы разной высоты, один выделен цветом. Только настоящие отзывы. Кому: 5–9 отзывов разной длины. Не подходит: отзывов меньше пяти -->
+<style>
+.rw .cols{columns:3;column-gap:clamp(12px,1.4vw,22px);margin-top:clamp(28px,3.4vw,56px)}
+.rw figure{break-inside:avoid;margin-bottom:clamp(12px,1.4vw,22px);padding:clamp(22px,2vw,34px);background:var(--soft);border-radius:var(--card)}
+.rw figure:nth-child(4n+2){background:var(--accent);color:var(--on-accent)}
+.rw figure:nth-child(4n+2) blockquote{font:var(--weight) clamp(21px,1.8vw,30px)/1.22 var(--display);letter-spacing:var(--track)}
+.rw figcaption{margin-top:16px;font-weight:600}
+@media (max-width:980px){.rw .cols{columns:2}}@media (max-width:640px){.rw .cols{columns:1}}
+</style>
+<section class="sec rw"><div class="in"><h2>{{что говорят}}</h2><div class="cols">
+  <figure><blockquote>{{отзыв 1 дословно}}</blockquote><figcaption>{{имя, что делали}}</figcaption></figure>
+  <figure><blockquote>{{отзыв 2, самый короткий и сильный}}</blockquote><figcaption>{{имя, что делали}}</figcaption></figure>
+  <figure><blockquote>{{отзыв 3 дословно}}</blockquote><figcaption>{{имя, что делали}}</figcaption></figure>
+  <figure><blockquote>{{отзыв 4 дословно}}</blockquote><figcaption>{{имя, что делали}}</figcaption></figure>
+  <figure><blockquote>{{отзыв 5 дословно}}</blockquote><figcaption>{{имя, что делали}}</figcaption></figure>
+</div></div></section>

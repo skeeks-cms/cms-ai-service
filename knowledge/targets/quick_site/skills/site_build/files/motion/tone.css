@@ -1,0 +1,5 @@
+/* Страница меняет цвет, когда доходит до важного блока: класс mv-tone на section, цвет в --to. Один раз на страницу; буквы должны читаться и на --bg, и на --to */
+@supports (animation-timeline:view()){@media (prefers-reduced-motion:no-preference){
+  .pg .mv-tone{animation:mv-tone linear both;animation-timeline:view();animation-range:entry 10% entry 90%}
+  @keyframes mv-tone{from{background-color:var(--bg)}to{background-color:var(--to,var(--soft))}}}}
+.pg .mv-tone{background-color:var(--to,var(--soft))}

@@ -1,0 +1,13 @@
+<!-- Как найти: фото входа и дорога словами вместо карты. Кому: место, куда приходят и где легко заблудиться. Не подходит: работаете на выезде -->
+<style>
+.cf .in{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:clamp(24px,5vw,90px);align-items:center}
+.cf img{width:100%;aspect-ratio:5/4;object-fit:cover;border-radius:var(--card)}
+.cf address{font-style:normal;margin:18px 0 22px;font-size:clamp(20px,1.7vw,27px);line-height:1.35}
+.cf li{padding:12px 0;border-top:1px solid var(--line)}
+.cf .btn{margin-top:26px}
+@media (max-width:820px){.cf .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="sec cf"><div class="in">
+  <img src="{{адрес фото входа}}" width="1200" height="960" loading="lazy" alt="{{что на фото}}">
+  <div><h2>{{как нас найти}}</h2><address>{{адрес}}<br>{{часы работы}}</address><ul><li>{{от метро или остановки}}</li><li>{{на машине, где поставить}}</li><li>{{какая дверь, этаж, домофон}}</li></ul><a class="btn" href="tel:{{телефон цифрами, +7…}}">{{телефон или действие}}</a></div>
+</div></section>

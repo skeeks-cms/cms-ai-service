@@ -1,0 +1,20 @@
+<!-- Заголовок стоит слева и ждёт, справа проходят услуги с фото разной величины. Кому: 3–5 услуг, о каждой есть что рассказать. Не подходит: короткий список без подробностей -->
+<style>
+.sa .in{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.5fr);gap:clamp(32px,6vw,120px)}
+.sa .hold{position:sticky;top:clamp(90px,12vh,140px);align-self:start}
+.sa .hold p{margin:20px 0 26px}
+.sa article+article{margin-top:clamp(48px,6vw,100px)}
+.sa article:nth-child(even){width:min(76%,620px);margin-left:auto}
+.sa img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:var(--card);margin-bottom:20px}
+.sa article:nth-child(even) img{aspect-ratio:1}
+.sa article p{margin-top:8px}
+@media (max-width:860px){.sa .in{grid-template-columns:minmax(0,1fr)}.sa .hold{position:static}.sa article:nth-child(even){width:100%}}
+</style>
+<section class="sec sa"><div class="in">
+  <div class="hold"><h2>{{чем поможете}}</h2><p>{{одно-два предложения}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></div>
+  <div>
+    <article><img src="{{адрес фото 1}}" width="1200" height="750" loading="lazy" alt="{{что на фото}}"><h3>{{услуга 1}}</h3><p>{{что входит и сколько занимает}}</p></article>
+    <article><img src="{{адрес фото 2}}" width="900" height="900" loading="lazy" alt="{{что на фото}}"><h3>{{услуга 2}}</h3><p>{{что входит и сколько занимает}}</p></article>
+    <article><img src="{{адрес фото 3}}" width="1200" height="750" loading="lazy" alt="{{что на фото}}"><h3>{{услуга 3}}</h3><p>{{что входит и сколько занимает}}</p></article>
+  </div>
+</div></section>

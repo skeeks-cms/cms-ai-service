@@ -1,0 +1,12 @@
+<!-- Все ответы сразу видны, без нажатий: вопрос крупно, ответ под ним, в два столбца. Кому: 4–6 коротких вопросов. Не подходит: длинные ответы -->
+<style>
+.fo dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(32px,4.4vw,76px) clamp(28px,6vw,110px);margin-top:clamp(28px,3.4vw,56px)}
+.fo dt{font:var(--weight) clamp(21px,1.9vw,31px)/1.2 var(--display);letter-spacing:var(--track);margin-bottom:10px;text-wrap:balance}
+@media (max-width:760px){.fo dl{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="sec fo"><div class="in"><h2>{{заголовок вопросов}}</h2><dl>
+  <div><dt>{{вопрос 1}}</dt><dd>{{ответ, одно-два предложения}}</dd></div>
+  <div><dt>{{вопрос 2}}</dt><dd>{{ответ}}</dd></div>
+  <div><dt>{{вопрос 3}}</dt><dd>{{ответ}}</dd></div>
+  <div><dt>{{вопрос 4}}</dt><dd>{{ответ}}</dd></div>
+</dl></div></section>

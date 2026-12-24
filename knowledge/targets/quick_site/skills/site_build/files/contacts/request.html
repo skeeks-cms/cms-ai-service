@@ -1,0 +1,17 @@
+<!-- Заявка: слева что будет после отправки, справа настоящая форма сайта. Кому: главное действие — оставить телефон. Другую форму не ставь: её никто не получит -->
+<style>
+.cr .in{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(28px,6vw,110px);align-items:start}
+.cr ol{margin-top:26px;counter-reset:n}
+.cr ol li{display:grid;grid-template-columns:44px minmax(0,1fr);padding:14px 0;border-top:1px solid var(--line);counter-increment:n}
+.cr ol li::before{content:counter(n);font-weight:600}
+.cr .box{padding:clamp(22px,2.6vw,44px);background:var(--soft);border-radius:var(--card)}
+.cr .box :is(input:not([type=checkbox]),textarea){width:100%;min-height:54px;padding:12px 16px;border:1px solid var(--muted);border-radius:var(--card);background:var(--bg);color:var(--ink);font:400 17px/1.4 var(--text)}
+.cr .box label{font-size:16px;font-weight:600;color:var(--ink)}
+.cr .box .form-group{margin-bottom:18px}
+.cr .box button{min-height:56px;padding:14px 30px;border:0;border-radius:var(--r);background:var(--accent);color:var(--on-accent);font:600 17px/1.2 var(--text)}
+@media (max-width:820px){.cr .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="sec cr" id="zayavka"><div class="in">
+  <div><h2>{{что получит после заявки}}</h2><ol><li>{{что будет сразу}}</li><li>{{что потом}}</li><li>{{чем закончится}}</li></ol></div>
+  <div class="box">[sx]w=form&amp;form_code=callback[/sx]</div>
+</div></section>

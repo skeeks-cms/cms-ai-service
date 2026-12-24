@@ -1,0 +1,15 @@
+<!-- Спокойный подвал: имя, контакты, разделы, кто владелец. Подходит всем, особенно строгим делам. Ставится в тему: footer = custom, footer_custom_html -->
+<style>
+.fp{background:var(--soft)}
+.fp .in{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:26px clamp(24px,5vw,90px);padding-block:clamp(40px,4.6vw,76px)}
+.fp .name{font:var(--weight) clamp(24px,2.2vw,36px)/1.1 var(--display);letter-spacing:var(--track)}
+.fp a{display:inline-flex;align-items:center;min-height:44px}
+.fp .law{grid-column:1/-1;padding-top:20px;border-top:1px solid var(--line);font-size:16px}
+@media (max-width:760px){.fp .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<footer class="pg fp"><div class="in">
+  <div><p class="name">{{имя или название}}</p><p class="mute">{{чем занимаетесь, одной строкой}}</p></div>
+  <p><a href="tel:{{телефон цифрами, +7…}}">{{телефон}}</a><br>{{адрес и часы работы}}</p>
+  <ul><li><a href="{{адрес 1}}">{{раздел 1}}</a></li><li><a href="{{адрес 2}}">{{раздел 2}}</a></li></ul>
+  <p class="law">{{владелец сайта: ИП или ООО, ИНН — если человек дал}}</p>
+</div></footer>

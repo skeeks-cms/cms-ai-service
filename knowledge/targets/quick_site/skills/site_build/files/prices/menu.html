@@ -1,0 +1,18 @@
+<!-- Прейскурант с отточием, как в хорошем меню: два столбца, разделы. Кому: много позиций с простой ценой — еда, салон, мастерская. Не подходит: цена зависит от многих условий -->
+<style>
+.pm .cols{columns:2;column-gap:clamp(36px,6vw,110px);margin-top:clamp(28px,3.4vw,56px)}
+.pm section{break-inside:avoid;margin-bottom:clamp(32px,3.6vw,56px)}
+.pm h3{margin-bottom:12px;color:var(--accent)}
+.pm dl div{display:flex;align-items:baseline;gap:10px;padding:9px 0}
+.pm dl div::before{content:"";order:1;flex:1;border-bottom:2px dotted var(--line);min-width:24px}
+.pm dd{order:2;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media (max-width:760px){.pm .cols{columns:1}}
+</style>
+<section class="sec pm"><div class="in">
+  <h2>{{заголовок цен}}</h2>
+  <div class="cols">
+    <section><h3>{{раздел 1}}</h3><dl><div><dt>{{позиция}}</dt><dd>{{цена}}</dd></div><div><dt>{{позиция}}</dt><dd>{{цена}}</dd></div><div><dt>{{позиция}}</dt><dd>{{цена}}</dd></div></dl></section>
+    <section><h3>{{раздел 2}}</h3><dl><div><dt>{{позиция}}</dt><dd>{{цена}}</dd></div><div><dt>{{позиция}}</dt><dd>{{цена}}</dd></div><div><dt>{{позиция}}</dt><dd>{{цена}}</dd></div></dl></section>
+  </div>
+  <p class="mute">{{что не входит, как платить, с какой даты цены}}</p>
+</div></section>

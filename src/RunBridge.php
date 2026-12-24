@@ -20,7 +20,7 @@ use yii\web\HttpException;
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked', 'agentSkillFile'];
     /** What a run of «Вернуть как было» (Reverts) may say; nothing else is given to it. */
     private const REVERT_OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentRelease', 'agentFinish', 'agentBack', 'agentBacked'];
     /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
@@ -358,6 +358,9 @@ final class RunBridge
                     // Who has written the order: the executor speaks of «сотрудник» or of the client by it (skeeks-ai-runner).
                     'audience' => Space::of($run) !== null ? 'client' : 'employee',
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
+            case 'agentSkillFile':
+                // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.
+                return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null)];
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':

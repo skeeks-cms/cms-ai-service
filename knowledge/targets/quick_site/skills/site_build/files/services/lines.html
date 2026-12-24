@@ -1,0 +1,19 @@
+<!-- Строки во всю ширину: название крупно, при наведении строка заливается цветом слева направо. Кому: 4–9 услуг с ценой или сроком. Не подходит: услуги без названий, понятных посетителю -->
+<style>
+.sl h2{margin-bottom:clamp(28px,3.4vw,56px)}
+.sl a{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,.5fr);gap:8px clamp(20px,3vw,56px);align-items:baseline;padding:clamp(18px,2vw,30px) 0;border-top:1px solid var(--line);text-decoration:none;background:linear-gradient(var(--accent) 0 0) 0 0/0 100% no-repeat;transition:background-size .45s cubic-bezier(.2,.7,.2,1),color .25s,padding .45s cubic-bezier(.2,.7,.2,1)}
+.sl li:last-child a{border-bottom:1px solid var(--line)}
+.sl a:hover,.sl a:focus-visible{background-size:100% 100%;color:var(--on-accent);padding-inline:clamp(14px,1.8vw,30px)}
+.sl b{font:var(--weight) clamp(24px,2.7vw,44px)/1.12 var(--display);letter-spacing:var(--track)}
+.sl i{font-style:normal;font-weight:600;text-align:right}
+@media (max-width:760px){.sl a{grid-template-columns:minmax(0,1fr) auto}.sl b{grid-column:1/-1}}
+</style>
+<section class="sec sl"><div class="in">
+  <h2>{{что вы делаете}}</h2>
+  <ul>
+    <li><a href="{{адрес}}"><b>{{услуга 1}}</b><span>{{что входит, одной строкой}}</span><i>{{цена или срок}}</i></a></li>
+    <li><a href="{{адрес}}"><b>{{услуга 2}}</b><span>{{что входит}}</span><i>{{цена или срок}}</i></a></li>
+    <li><a href="{{адрес}}"><b>{{услуга 3}}</b><span>{{что входит}}</span><i>{{цена или срок}}</i></a></li>
+    <li><a href="{{адрес}}"><b>{{услуга 4}}</b><span>{{что входит}}</span><i>{{цена или срок}}</i></a></li>
+  </ul>
+</div></section>

@@ -1,0 +1,22 @@
+<!-- «Занавес» — фото на весь экран один раз раскрывается от середины, название огромное внизу. Кому: ресторан, отель, событие, фотограф, автомобили. Не подходит: светлое пёстрое фото, важный длинный текст -->
+<style>
+.cur{position:relative;min-height:min(92svh,980px);display:grid;align-items:end;background:#0c0b0a;color:#fff;overflow:clip}
+.cur figure{position:absolute;inset:0}
+.cur img{width:100%;height:100%;object-fit:cover}
+.cur figure::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgb(8 7 6/.92) 4%,rgb(8 7 6/.62) 38%,rgb(8 7 6/.12) 72%)}
+.cur .in{position:relative;padding-block:clamp(120px,18vw,240px) clamp(32px,4vw,64px)}
+.cur h1{font-size:clamp(48px,11.5vw,196px);line-height:.92;margin-left:-.04em}
+.cur .low{display:flex;flex-wrap:wrap;gap:24px clamp(28px,5vw,80px);align-items:end;justify-content:space-between;margin-top:clamp(24px,3vw,44px)}
+.cur .low p{font-size:clamp(18px,1.4vw,22px);max-width:44ch}
+.cur .btn{background:#fff;color:#0c0b0a}
+@media (prefers-reduced-motion:no-preference){
+  .cur figure{animation:cur-open 1.5s cubic-bezier(.75,0,.15,1) both}
+  .cur img{animation:cur-calm 2.6s cubic-bezier(.2,.7,.2,1) both}
+  @keyframes cur-open{from{clip-path:inset(0 50%)}to{clip-path:inset(0)}}
+  @keyframes cur-calm{from{transform:scale(1.14)}}}
+</style>
+<section class="cur">
+  <figure><img src="{{адрес тёмного фото 1920×1080}}" width="1920" height="1080" alt="{{что на фото}}" fetchpriority="high"></figure>
+  <div class="in"><h1>{{название, 1–2 слова}}</h1>
+    <div class="low"><p>{{что это, где и когда — одно-два предложения}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></div></div>
+</section>

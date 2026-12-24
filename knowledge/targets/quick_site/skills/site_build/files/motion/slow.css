@@ -1,0 +1,6 @@
+/* Фото движется медленнее страницы и кажется глубже: класс mv-slow на figure с одной img внутри. Для широкого фото между блоками */
+.pg .mv-slow{overflow:clip;height:clamp(320px,62vh,720px)}
+.pg .mv-slow img{width:100%;height:100%;object-fit:cover}
+@supports (animation-timeline:view()){@media (prefers-reduced-motion:no-preference){
+  .pg .mv-slow img{height:130%;animation:mv-slow linear both;animation-timeline:view()}
+  @keyframes mv-slow{from{transform:translateY(-22%)}to{transform:none}}}}

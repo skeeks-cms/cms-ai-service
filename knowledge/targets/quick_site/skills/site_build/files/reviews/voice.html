@@ -1,0 +1,13 @@
+<!-- Один голос во весь экран, остальные рядом — листаются вбок. Только настоящие отзывы с именем и источником. Кому: 2–6 сильных отзывов. Не подходит: отзывов нет — тогда блок не ставить -->
+<style>
+.rv{background:var(--soft);padding-block:var(--gap)}
+.rv ul{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:clamp(24px,5vw,80px);padding-inline:max(var(--pad),calc((100vw - var(--wide))/2));scroll-padding-inline:max(var(--pad),calc((100vw - var(--wide))/2));padding-bottom:22px}
+.rv li{flex:0 0 min(86%,1000px);scroll-snap-align:start}
+.rv blockquote{font:var(--weight) clamp(26px,3.9vw,60px)/1.14 var(--display);letter-spacing:var(--track);text-wrap:balance}
+.rv footer{margin-top:clamp(20px,2.4vw,38px)}
+.rv footer b{display:block}
+</style>
+<section class="rv"><ul tabindex="0" aria-label="Отзывы">
+  <li><figure><blockquote>{{отзыв 1: самая сильная фраза дословно}}</blockquote><footer><b>{{имя}}</b><span class="mute">{{что делали, когда, откуда отзыв}}</span></footer></figure></li>
+  <li><figure><blockquote>{{отзыв 2}}</blockquote><footer><b>{{имя}}</b><span class="mute">{{что делали, когда, откуда отзыв}}</span></footer></figure></li>
+</ul></section>
