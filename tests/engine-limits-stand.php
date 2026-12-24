@@ -91,7 +91,12 @@ $finish = static function (int $id, array $fields, string $end = Connection::EVE
 };
 $rows = static fn(): array => (new Query())->from(EngineLimits::TABLE)->orderBy(['engine' => SORT_ASC, 'period' => SORT_ASC])->all();
 $row = static fn(string $engine, int $period): ?array => (new Query())->from(EngineLimits::TABLE)->where(['engine' => $engine, 'period' => $period])->one() ?: null;
-$clear = static fn() => $db->createCommand()->delete(EngineLimits::TABLE)->execute();
+$clear = static function () use ($db): void {
+    $db->createCommand()->delete(EngineLimits::TABLE)->execute();
+    $db->createCommand()->delete(EngineLimits::LOG)->execute();
+};
+$until = static fn(string $engine = 'codex', string $model = '', ?int $at = null): ?int => EngineLimits::ban($engine, $model, $at)['until'] ?? null;
+$log = static fn(string $event): array => (new Query())->from(EngineLimits::LOG)->where(['event' => $event])->orderBy('id')->all();
 $told = static fn(string $kind): int => (int)(new Query())->from('{{%cms_web_notify}}')->where(['kind' => $kind])->count('DISTINCT [[event_key]]');
 $last = static fn(int $chat): string => (string)(new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat, 'role' => 'assistant'])->orderBy(['id' => SORT_DESC])->select('text')->scalar();
 $now = time();
@@ -137,8 +142,8 @@ try {
     $clear();
     EngineLimits::record('codex', [$w(300, 40, null)], null);
     $ok($of($now + 299 * 60)['codex']['windows'][0]['used'] === 40.0 && $of($now + 301 * 60)['codex']['windows'][0]['used'] === null, 'without a known end a report is out of date after a whole period');
-    $ok($of($now)['claude']['windows'] === [] && $of($now)['claude']['spent'] === null, 'no report — no figures');
-    EngineLimits::record('codex', [$w(10080, 7, null, $now + 299)], null, null, $now + 301 * 60);
+    $ok($of($now)['claude']['windows'] === [] && $of($now)['claude']['spent'] === [], 'no report — no figures');
+    EngineLimits::record('codex', [$w(10080, 7, null, $now + 299)], null, [], false, $now + 301 * 60);
     $ok($row('codex', 300) === null, 'a period the provider does not count any more leaves when it is over');
     $ok(EngineLimits::periodTitle(300) === '5 часов' && EngineLimits::periodTitle(10080) === 'Неделя' && EngineLimits::periodTitle(43200) === '30 дней' && EngineLimits::periodTitle(90) === '90 минут', 'names of periods');
 
@@ -156,15 +161,15 @@ try {
     $ok($people && $admins && !array_filter($admins, static fn(int $id): bool => !Yii::$app->authManager->checkAccess($id, skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS)) && !array_diff(array_map('intval', array_column($people, 'cms_user_id')), $admins) && str_contains($people[0]['name'], '«Основной» (5 часов) израсходован на 80 %'), 'administrators only, with the connection, the period and the per cent');
     EngineLimits::record('codex', [$w(10080, 85, $now + 500000)], null);
     $ok($told(EngineLimits::KIND_LOW) === $low + 2, 'another period — a warning of its own');
-    EngineLimits::record('codex', [$w(300, 82, $now + 21600, $now + 3700)], null, null, $now + 3700);
+    EngineLimits::record('codex', [$w(300, 82, $now + 21600, $now + 3700)], null, [], false, $now + 3700);
     $ok($told(EngineLimits::KIND_LOW) === $low + 3, 'the next period — again');
-    EngineLimits::record('codex', [$w(300, 100, $now + 21600, $now + 3800)], null, null, $now + 3800);
-    EngineLimits::record('codex', [$w(300, 100, $now + 21600, $now + 3900)], ['resetsAt' => $now + 21600], null, $now + 3900);
-    EngineLimits::record('codex', null, ['resetsAt' => $now + 21600], null, $now + 3950);
+    EngineLimits::record('codex', [$w(300, 100, $now + 21600, $now + 3800)], null, [], false, $now + 3800);
+    EngineLimits::record('codex', [$w(300, 100, $now + 21600, $now + 3900)], ['resetsAt' => $now + 21600], [], false, $now + 3900);
+    EngineLimits::record('codex', null, ['resetsAt' => $now + 21600], [], false, $now + 3950);
     $ok($told(EngineLimits::KIND_SPENT) === $spent + 1 && $told(EngineLimits::KIND_LOW) === $low + 3, 'a spent limit is another message, told once: the period and the refusal are one trouble');
     $clear();
     foreach ([0, 2000, 4000] as $later) {
-        EngineLimits::record('codex', null, ['resetsAt' => null], null, $now + $later);
+        EngineLimits::record('codex', null, ['resetsAt' => null], [], false, $now + $later);
     }
     $ok($told(EngineLimits::KIND_SPENT) === $spent + 2, 'refusals without a time every half an hour — one message');
     $params['engineLimits'] = ['warnPercent' => 0];
@@ -172,7 +177,7 @@ try {
     EngineLimits::record('codex', [$w(300, 99, $now + 3600)], null);
     $ok($told(EngineLimits::KIND_LOW) === $low + 3, 'the warning is switched off by the setting');
     $params['engineLimits'] = ['warnPercent' => 50];
-    EngineLimits::record('codex', [$w(300, 51, $now + 3600, $now + 60)], null, null, $now + 60);
+    EngineLimits::record('codex', [$w(300, 51, $now + 3600, $now + 60)], null, [], false, $now + 60);
     $ok($told(EngineLimits::KIND_LOW) === $low + 4, 'and its threshold is a setting');
     $params['engineLimits'] = ['warnPercent' => 'много'];
     $ok(EngineLimits::warnPercent() === 80.0, 'rubbish in the setting — the default');
@@ -181,25 +186,64 @@ try {
     // ---------- the gate ----------
     $clear();
     EngineLimits::record('codex', [$w(300, 100, $now + 3600)], null);
-    $ok(EngineLimits::spent('codex') === null, 'a full period alone closes nothing: only a refusal does');
+    $ok($until() === null, 'a full period alone closes nothing: only a refusal does');
     EngineLimits::record('codex', null, ['resetsAt' => $now + 3600]);
-    $ok(EngineLimits::spent('codex') === $now + 3600 && EngineLimits::spent('codex', $now + 3600) === null && EngineLimits::spent('claude') === null, 'a refusal closes its own connection until the time it named');
-    EngineLimits::record('codex', [$w(300, 100, $now + 3600, $now + 60)], null, null, $now + 60);
-    EngineLimits::record('codex', [$w(300, 5, $now + 3600, $now - 60), $w(301, 5, null, $now - 60)], null, $now - 100, $now + 60);
-    $ok(EngineLimits::spent('codex') !== null, 'a report still full, an older one and a run handed over before the refusal do not open it');
-    EngineLimits::record('codex', [$w(300, 3, $now + 18000, $now + 60)], null, null, $now + 60);
-    $ok(EngineLimits::spent('codex') === null, 'a newer report below 100 % opens it');
+    $ok($until() === $now + 3600 && $until('codex', 'secret-fast') === $now + 3600 && $until('codex', '', $now + 3600) === null && $until('claude') === null, 'a refusal closes its own connection with all its models until the time it named; another connection is not touched');
+    $spentBefore = $told(EngineLimits::KIND_SPENT);
+    EngineLimits::record('codex', null, ['resetsAt' => null], ['id' => 7, 'delivered_at' => $now - 5]);
+    $ok($until() === $now + 3600 && count($log('refused')) === 1 && $told(EngineLimits::KIND_SPENT) === $spentBefore, 'one more refusal, without a time: the known time stays, one line of the journal, nobody is told again');
+    EngineLimits::record('codex', [$w(300, 100, $now + 3600, $now + 60)], null, [], false, $now + 60);
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 30], true, $now + 60);
+    $ok($until() !== null, 'a run that worked does not open it while a period is full');
+    EngineLimits::record('codex', [$w(300, 5, $now + 3600, $now - 60)], null, [], false, $now + 60);
+    $ok($until() !== null, 'nor does a report older than the refusal');
+    EngineLimits::record('codex', [$w(300, 3, $now + 18000, $now + 60)], null, [], false, $now + 60);
+    $ok($until() === null && count($log('opened')) === 1, 'a newer report below 100 % opens it');
     EngineLimits::record('codex', null, ['resetsAt' => $now + 3600]);
-    EngineLimits::record('codex', null, null, $now + 30, $now + 60);
-    $ok(EngineLimits::spent('codex') === null, 'a run that worked after the refusal opens it');
-    foreach ([null, 5, 'завтра', $now - 10, $now + 600 * 86400] as $bad) {
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now - 100], true, $now + 60);
+    $ok($until() !== null, 'a run begun before the refusal proves nothing against a time the provider named');
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 30], true, $now + 60);
+    $ok($until() === null, 'a run begun after it that worked opens it');
+    EngineLimits::record('codex', null, ['resetsAt' => null]);
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now - 100], true);
+    $ok($until() === null, 'closed by guess: any run that worked opens it');
+    foreach ([null, 5, 'завтра', $now - 10, $now + 60 * 86400, $now * 1000] as $bad) {
         $clear();
         EngineLimits::record('codex', null, ['resetsAt' => $bad]);
-        if (EngineLimits::spent('codex') !== $now + EngineLimits::HOLD && abs(EngineLimits::spent('codex') - time() - EngineLimits::HOLD) > 2) {
+        if (abs($until() - time() - 1800) > 2) {
             throw new RuntimeException('FAILED: the time of a refusal ' . json_encode($bad));
         }
     }
-    $ok(true, 'a refusal without a usable time holds for half an hour');
+    $ok(true, 'an unknown time, one of the past or beyond a month — half an hour');
+
+    // ---------- one model ----------
+    $clear();
+    EngineLimits::record('codex', null, ['resetsAt' => $now + 3600, 'model' => 'secret-fast'], ['model' => 'secret-fast']);
+    $ok($until('codex', 'secret-fast') === $now + 3600 && $until('codex', '') === $now + 3600 && $until('codex', 'other') === null && $until('claude') === null, 'a limit of one model closes that model, by its name and as the default one, and nothing else');
+    EngineLimits::record('codex', null, null, ['delivered_at' => $now + 5, 'model' => 'other'], true, $now + 9);
+    $ok($until('codex', 'secret-fast') !== null, 'a run on another model does not open it');
+    EngineLimits::record('codex', [$w(300, 3, $now + 9000, $now + 6)], null, ['delivered_at' => $now + 5, 'model' => 'secret-fast'], true, $now + 9);
+    $ok($until('codex', 'secret-fast') === null, 'a run on this one does');
+    foreach (['nobody', 5, '', ['secret-fast'], 'secret-strong'] as $bad) {
+        $clear();
+        EngineLimits::record('codex', null, ['resetsAt' => $now + 3600, 'model' => $bad], ['model' => 'secret-fast']);
+        if ($until('codex', 'other') !== $now + 3600) {
+            throw new RuntimeException('FAILED: a model that is not of the connection ' . json_encode($bad));
+        }
+    }
+    $ok(true, 'a model that is not of the connection: the whole connection');
+
+    // ---------- lifted by an administrator ----------
+    $clear();
+    $ok(EngineLimits::lift('codex', 1) === false && $log('lifted') === [], 'nothing closed — nothing to lift, nothing in the journal');
+    EngineLimits::record('codex', null, ['resetsAt' => $now + 3600]);
+    $ok(EngineLimits::lift('codex', 1) && $until() === null && [(int)$log('lifted')[0]['user_id'], $log('lifted')[0]['engine']] === [1, 'codex'], 'lifted at once, who and when is in the journal');
+    $at = (int)$log('lifted')[0]['created_at'];
+    $spentBefore = $told(EngineLimits::KIND_SPENT);
+    EngineLimits::record('codex', null, ['resetsAt' => $now + 3600], ['delivered_at' => $at - 40], false, $at + 10);
+    $ok($until() === null && $told(EngineLimits::KIND_SPENT) === $spentBefore, 'a late refusal of a run begun before that does not close it again and is not told');
+    EngineLimits::record('codex', null, ['resetsAt' => $now + 3600], ['delivered_at' => $at + 5], false, $at + 10);
+    $ok($until() === $now + 3600 && $told(EngineLimits::KIND_SPENT) === $spentBefore + 1, 'the refusal of a run begun after it is a new one, told once');
 
     // ---------- an employee ----------
     $studioPays = $service(null, 1, 'Услуга студии');
@@ -224,10 +268,11 @@ try {
     $ok($rows() === [], 'and nothing of it is left for the next commit');
     $second = $send(['chatId' => $chat]);
     $waiting = $send();
+    $waiting2 = $send();
     $execute($second['id']);
     $finish($second['id'], ['failed' => true, 'text' => 'Лимит подключения этого движка исчерпан.', 'limits' => [$w(300, 100, $resets)], 'limitReached' => ['resetsAt' => $resets]]);
-    $ok(EngineLimits::spent('codex') === $resets && $run($second['id'])['status'] === 'failed' && $last($chat) === 'Лимит подключения этого движка исчерпан.', 'the refusal of a run: its text is in the chat, the connection is closed');
-    $ok($finish($second['id'], ['failed' => true, 'text' => 'x', 'limitReached' => ['resetsAt' => $resets + 60]]) === ['done' => true] && EngineLimits::spent('codex') === $resets && count($rows()) === 2, 'a repeated delivery of the same end changes nothing');
+    $ok($until() === $resets && $run($second['id'])['status'] === 'failed' && $last($chat) === EngineLimits::refusal($run($second['id'])) && str_contains($last($chat), 'Лимит подключения «Основной» исчерпан') && str_contains($last($chat), 'с другим движком: «Запасной»'), 'the refusal of a run: an administrator reads the reason, the time and what else works: ' . $last($chat));
+    $ok($finish($second['id'], ['failed' => true, 'text' => 'x', 'limitReached' => ['resetsAt' => $resets + 60]]) === ['done' => true] && $until() === $resets && count($rows()) === 2, 'a repeated delivery of the same end changes nothing');
     $messages = (int)(new Query())->from(ChatApi::MESSAGE)->count();
     $when = EngineLimits::when($resets);
     $ok($code(fn() => $send(['chatId' => $chat])) === 429 && str_contains($text, '«Основной» исчерпан') && str_contains($text, $when) && $code(fn() => $send()) === 429 && (int)(new Query())->from(ChatApi::MESSAGE)->count() === $messages, 'a new order is refused with the time and leaves nothing behind');
@@ -235,13 +280,14 @@ try {
     $balance = (int)UnitCrm::account($studioPays)['balance'];
     $execute($waiting['id']);
     $r = $run($waiting['id']);
-    $ok($r['status'] === 'failed' && $posts() === $sent && (int)$r['units'] === 0 && (int)UnitCrm::account($studioPays)['balance'] === $balance && str_contains($last($waiting['chatId']), $when), 'an order that waited is closed with the same words: the executor is not asked, no units are spent');
+    $execute($waiting2['id']);
+    $ok($run($waiting2['id'])['status'] === 'failed' && $r['status'] === 'failed' && $posts() === $sent && (int)$r['units'] === 0 && (int)$run($waiting2['id'])['units'] === 0 && (int)UnitCrm::account($studioPays)['balance'] === $balance && str_contains($last($waiting['chatId']), $when), 'both orders that waited are closed with the same words: the executor is not asked, no units are spent');
     $other = $send(['engine' => 'claude']);
     $execute($other['id']);
     $ok($posts() === $sent + 1, 'another connection works');
     $state = ChatApi::chat($chat);
     $limits = (array)$state['engineLimits'];
-    $ok(array_keys($limits) === ['codex'] && $limits['codex']['text'] === EngineLimits::text('codex', $resets, false) && abs($limits['codex']['left'] - ($resets - time())) <= 1 && $state['limitNotice'] === null && $state['units']['refusal'] === null, 'the window knows it in advance, apart from the balance of units');
+    $ok(array_keys($limits) === ['codex'] && $limits['codex']['text'] === EngineLimits::refusal($run($second['id'])) && abs($limits['codex']['left'] - ($resets - time())) <= 1 && $state['limitNotice'] === null && $state['units']['refusal'] === null, 'the window knows it in advance, apart from the balance of units');
     $ok(array_keys((array)ChatApi::blank()['engineLimits']) === ['codex'] && (array)ChatApi::chat($other['chatId'])['engineLimits'] === [], 'a new chat knows it by connection, a chat of another connection has nothing to say');
     $pending = ['id' => 'p1', 'messageId' => (int)$run($second['id'])['message_id'], 'tool' => 'cms_task_create', 'args' => [], 'target' => ['kind' => 'crm', 'origin' => 'http://localhost:8080', 'url' => 'http://localhost:8080']];
     $db->createCommand()->update(ChatApi::CHAT, ['pending' => json_encode($pending)], ['id' => $chat])->execute();
@@ -251,6 +297,28 @@ try {
     $third = $send(['chatId' => $chat]);
     $execute($third['id']);
     $ok($posts() === $sent + 2 && (array)ChatApi::chat($chat)['engineLimits'] === [], 'after the time the connection takes orders by itself');
+
+    // In the middle of the work: the draft is kept and said, the usage is counted.
+    $clear();
+    $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode(['workspace' => ['files' => 2]])], ['id' => $third['id']])->execute();
+    ChatApi::event($run($third['id']), 'started', 'Начинаю работу.');
+    $finish($third['id'], ['failed' => true, 'text' => 'x', 'usage' => ['input' => 90000, 'cached' => 0, 'output' => 5000, 'calls' => 3], 'limitReached' => ['resetsAt' => $resets, 'model' => 'secret-fast']]);
+    $ok((int)$run($third['id'])['units'] > 0 && str_contains($last($chat), 'Лимит модели «Vendor Fast» исчерпан') && str_contains($last($chat), 'сохранено в черновике'), 'refused in the middle: the usage is counted, the draft is kept');
+    $ok(array_keys((array)ChatApi::chat($chat)['engineLimits']) === ['codex|', 'codex|secret-fast'], 'the window gets the closed model only');
+
+    // An employee who is no administrator: no reason and no figures.
+    $clerk = $person('Клерк', true);
+    foreach ([AiAccess::PERMISSION, AiAccess::enginePermission('codex')] as $name) {
+        Yii::$app->authManager->getPermission($name) || Yii::$app->authManager->add(Yii::$app->authManager->createPermission($name));
+        Yii::$app->authManager->assign(Yii::$app->authManager->getPermission($name), $clerk);
+    }
+    Yii::$app->authManager->invalidateCache();
+    $as($clerk);
+    $clear();
+    $order = $send();
+    $execute($order['id']);
+    $finish($order['id'], ['failed' => true, 'text' => 'Лимит подключения этого движка исчерпан: 100 %.', 'limits' => [$w(300, 100, $resets)], 'limitReached' => ['resetsAt' => $resets]]);
+    $ok($last($order['chatId']) === 'Движок «Основной» временно не принимает поручения. Попробуйте снова ' . $when . '.' && $code(fn() => $send()) === 429 && $text === $last($order['chatId']), 'an employee: which engine and when, no reason, nothing he may not choose: ' . $text);
 
     // ---------- a client ----------
     [$anna, $boris] = [$person('Анна'), $person('Борис')];
@@ -264,12 +332,15 @@ try {
     $execute($order['id']);
     $finish($order['id'], ['failed' => true, 'text' => 'Codex: usage limit reached', 'limitReached' => ['resetsAt' => null]]);
     $said = $last($order['chatId']);
-    $ok(str_contains($said, 'Попробуйте снова после ') && str_contains($said, 'юниты тут ни при чём') && !ClientText::technical($said) && !preg_match('/подписк|Основной|codex/iu', $said), 'a client reads when to come back, without suppliers and subscriptions: ' . $said);
+    $ok(str_contains($said, 'временно не принимает поручения. Попробуйте снова после ') && !ClientText::technical($said) && !preg_match('/подписк|лимит|%|Основной|codex/iu', $said), 'a client reads only when to come back: ' . $said);
     $state = ChatApi::chat($order['chatId']);
     $limits = (array)$state['engineLimits'];
-    $ok(array_keys($limits) === ['fast', 'standard'] && !preg_match('/codex|claude|Основной|подписк/iu', json_encode($limits, JSON_UNESCAPED_UNICODE)), 'his window knows it by the names of his models');
+    $all = json_encode([$state, ChatApi::blank(), ChatApi::events($order['chatId'], 0)], JSON_UNESCAPED_UNICODE);
+    $ok(array_keys($limits) === ['fast', 'standard'] && !preg_match('/codex|claude|Основной|Запасной|подписк|usedPercent|лимит\\p{L}* подключ|limit reached|Vendor/iu', $all), 'no answer of the API to him has the engine, the reason or the figures');
     $ok($code(fn() => $send(['chatId' => $order['chatId'], 'engine' => null, 'model' => 'fast'])) === 429 && $text === $limits['fast']['text'] && $code(fn() => $send(['engine' => null, 'model' => 'strong'])) === 200, 'his next order is refused with the same words, a model of another connection works');
     $ok(EngineLimitsView::render() === '', 'the block is not for a client');
+    EngineLimits::record('claude', null, ['resetsAt' => null]);
+    $ok(str_starts_with($limitsNow = (string)((array)ChatApi::chat($order['chatId'])['engineLimits'])['fast']['text'], 'SkeekS AI временно не принимает поручения.'), 'nothing else is open to him: the whole service is said to be closed: ' . $limitsNow);
 
     // ---------- the section ----------
     $as($person('Клерк', true));
@@ -278,10 +349,29 @@ try {
     $clear();
     EngineLimits::record('codex', [$w(300, 87.5, $now + 3600), $w(10080, 100, null)], ['resetsAt' => $now + 3600]);
     $html = EngineLimitsView::render();
-    $ok(str_contains($html, 'Основной') && str_contains($html, 'Израсходовано 87,5 %') && str_contains($html, 'Когда обновится, неизвестно') && str_contains($html, 'Данных нет') && str_contains($html, 'Проверить сейчас') && str_contains($html, '_csrf'), 'an administrator sees each connection, «Данных нет» for one without a report and the button of a closed one');
+    $ok(str_contains($html, 'Основной') && str_contains($html, 'Израсходовано 87,5 %') && str_contains($html, 'Когда обновится, неизвестно') && str_contains($html, 'Данных нет') && str_contains($html, 'Снять запрет') && str_contains($html, '_csrf'), 'an administrator sees each connection, «Данных нет» for one without a report and the button of a closed one');
     $db->createCommand()->update(EngineLimits::TABLE, ['resets_at' => $now - 5], ['engine' => 'codex'])->execute();
     $html = EngineLimitsView::render();
-    $ok(str_contains($html, 'Обновился, свежих данных ещё нет') && !str_contains($html, '87,5') && !str_contains($html, 'Проверить сейчас'), 'a period that is over says so instead of its former per cent');
+    $ok(str_contains($html, 'Обновился, свежих данных ещё нет') && !str_contains($html, '87,5') && !str_contains($html, 'Снять запрет'), 'a period that is over says so instead of its former per cent');
+
+    $button = EngineLimitsView::liftAction();
+    $clear();
+    EngineLimits::record('codex', null, ['resetsAt' => $now + 3600]);
+    $request = Yii::$app->request;
+    $act = static fn(): int => $code(static fn() => ($button['callback'])((object)['controller' => new class { public function redirect($url) { return $url; } }]));
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $request->setBodyParams(['engine' => 'codex']);
+    $as($clerk);
+    $ok($act() === 403 && !($button['accessCallback'])() && $until() !== null, 'the button on the server: not for an employee');
+    $as($anna, $a);
+    $ok($act() === 403 && $until() !== null, 'nor for a client');
+    $as(1);
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $ok($act() === 405 && $until() !== null, 'nor by a link');
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $act();
+    $ok($until() === null && (int)$log('lifted')[0]['user_id'] === 1 && str_contains(EngineLimitsView::render(), 'Запрет снят сегодня'), 'an administrator lifts it, the block says who and when');
+    unset($_SERVER['REQUEST_METHOD']);
 
     // ---------- never in the way of an answer ----------
     $clear();

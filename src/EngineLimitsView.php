@@ -28,7 +28,7 @@ final class EngineLimitsView
         EngineLimitsAsset::register(Yii::$app->view);
         $rows = '';
         foreach ($engines as $engine) {
-            $rows .= Html::tag('section', Html::tag('div', Html::tag('strong', Html::encode($engine['title'])) . ($engine['spent'] === null ? '' : self::spent($engine)), ['class' => 'sx-ai-limits__head'])
+            $rows .= Html::tag('section', Html::tag('div', Html::tag('strong', Html::encode($engine['title'])) . self::spent($engine), ['class' => 'sx-ai-limits__head'])
                 . ($engine['windows'] ? Html::tag('ul', implode('', array_map([self::class, 'window'], $engine['windows']))) : Html::tag('p', 'Данных нет', ['class' => 'sx-text--muted'])),
                 ['class' => 'sx-ai-limits__engine', 'data-engine' => $engine['engine']]);
         }
@@ -42,12 +42,20 @@ final class EngineLimitsView
 
     private static function spent(array $engine): string
     {
-        return Html::tag('span', 'Лимит исчерпан', ['class' => 'sx-status sx-status--danger'])
-            . Html::tag('small', 'Новые поручения — ' . Html::encode(EngineLimits::when($engine['spent'])), ['class' => 'sx-text--muted'])
+        $lifted = $engine['lifted'] === null ? '' : Html::tag('small', ($engine['spent'] ? 'Прошлый запрет снят ' : 'Запрет снят ') . Html::encode(self::at($engine['lifted']['at']) . ', ' . (UnitCrm::userNames([$engine['lifted']['user']])[$engine['lifted']['user']] ?? '')), ['class' => 'sx-text--muted']);
+        if (!$engine['spent']) {
+            return $lifted;
+        }
+        $bans = '';
+        foreach ($engine['spent'] as $ban) {
+            $bans .= Html::tag('span', $ban['model'] === null ? 'Лимит исчерпан' : 'Лимит модели исчерпан', ['class' => 'sx-status sx-status--danger'])
+                . Html::tag('small', Html::encode(($ban['model'] === null ? 'Новые поручения' : '«' . $ban['model'] . '»') . ' — ' . EngineLimits::when($ban['until'])), ['class' => 'sx-text--muted']);
+        }
+        return $bans
             . Html::beginForm((string)BackendUrlHelper::createByParams([self::ROUTE . self::LIFT])->setBackendParamsByCurrentRequest()->url, 'post')
             . Html::hiddenInput('engine', $engine['engine'])
-            . Html::submitButton('Проверить сейчас', ['class' => 'btn btn-default btn-sm', 'title' => 'Снова принимать поручения, не дожидаясь этого времени. Если лимит ещё не обновился, следующее поручение получит отказ.'])
-            . Html::endForm();
+            . Html::submitButton('Снять запрет', ['class' => 'btn btn-default btn-sm', 'title' => 'Снова принимать поручения, не дожидаясь этого времени. Если лимит ещё не обновился, следующее поручение получит отказ.'])
+            . Html::endForm() . $lifted;
     }
 
     private static function window(array $window): string
@@ -70,12 +78,12 @@ final class EngineLimitsView
         return (UnitAccount::format('Y-m-d', $time) === UnitAccount::format('Y-m-d', time()) ? 'сегодня' : UnitGate::date($time)) . ' в ' . UnitAccount::format('H:i', $time);
     }
 
-    /** «Проверить сейчас»: the refusal is forgotten, the next order tries. */
+    /** «Снять запрет»: orders are taken again; who has done it stays in the journal. */
     public static function liftAction(): array
     {
         return [
             'class' => \skeeks\cms\backend\ViewBackendAction::class,
-            'name' => 'Проверить лимит',
+            'name' => 'Снять запрет',
             'isVisible' => false,
             'accessCallback' => static fn() => Projects::isAdmin(),
             'callback' => static function ($action) {
@@ -86,8 +94,7 @@ final class EngineLimitsView
                     throw new MethodNotAllowedHttpException();
                 }
                 $engine = (string)Yii::$app->request->post('engine');
-                if (in_array($engine, AiAccess::engineKeys(), true)) {
-                    EngineLimits::forget($engine);
+                if (in_array($engine, AiAccess::engineKeys(), true) && EngineLimits::lift($engine, (int)Yii::$app->user->id)) {
                     Yii::$app->session->setFlash('success', 'Подключение «' . EngineLimits::title($engine) . '» снова принимает поручения.');
                 }
                 return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);

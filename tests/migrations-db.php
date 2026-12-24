@@ -275,7 +275,7 @@ try {
     } catch (yii\db\IntegrityException $e) {
     }
     $checks++;
-    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_engine_limit}}', true) !== null) {
+    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_engine_limit}}', true) !== null || $test->getTableSchema('{{%cms_ai_engine_limit_log}}', true) !== null) {
         $fail("The down of limits:\n" . $GLOBALS['migrateOutput']);
     }
     // Spaces of clients (m261226_100000): the down is refused while a client has a chat, a project, a gift or a line of the journal —

@@ -102,7 +102,7 @@ final class ChatApi
             'models' => self::models($engines), 'model' => null, 'effort' => null, 'engineEfforts' => self::engineEfforts($engines),
             'engineTitles' => ModelCatalog::engineTitles($engines), 'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
-            'engineLimits' => self::engineLimits($engines) ?: null,
+            'engineLimits' => EngineLimits::forWindow($engines) ?: null,
             // The unit account of the project (UnitGate): balance, term and the refusal known in advance; null — accounting off.
             'units' => self::unitsState($scope['site_id'], null, $engine[0], $engine[1], $projectId),
             'approval' => Approval::view(null, $projectId), 'actions' => [],
@@ -122,15 +122,6 @@ final class ChatApi
     private static function modelHints(array $engines, ?array $target): array
     {
         return ['modelHints' => !Space::isClient() && $target !== null && ($target['closed'] ?? null) === null ? ClientModels::hints($engines) : []];
-    }
-
-    /** Connections whose limit is spent now (EngineLimits), by what the window chooses: an engine, for a client a model. */
-    private static function engineLimits(array $engines): array
-    {
-        if (Space::isClient()) {
-            return EngineLimits::forWindow(array_map(static fn(array $m): string => $m['engine'], ClientModels::all()), true);
-        }
-        return EngineLimits::forWindow(array_combine($engines, $engines), false);
     }
 
     /** What going on in the chat after a break costs with each model of its engine (ChatResume). */
@@ -247,7 +238,7 @@ final class ChatApi
             'engineTitles' => ModelCatalog::engineTitles([(string)$chat['engine'], ...$engines]),
             'setupNotice' => self::setupNotice(),
             'limitNotice' => UsageLimits::refusal($scope['site_id'], $scope['owner_id']),
-            'engineLimits' => self::engineLimits([(string)$chat['engine']]) ?: null,
+            'engineLimits' => EngineLimits::forWindow([(string)$chat['engine']]) ?: null,
             'units' => self::unitsState($scope['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? '')),
             'record' => $record,
             // How changes are confirmed (Approval), null — nothing to choose; what was done on the site, under the answers.
@@ -354,7 +345,7 @@ final class ChatApi
             // An engine the employee may not use is refused by the transaction with its own answer (403).
             if (in_array($engine, self::engines($scope['owner_id']), true)) {
                 // A spent limit of the connection next: only here — an order that slips past it is closed by its job (RunJobHandler).
-                EngineLimits::ensure($engine);
+                EngineLimits::ensure($engine, $model);
                 UnitGate::enabled() && UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
             }
         }
@@ -504,7 +495,7 @@ final class ChatApi
                 throw new ConflictHttpException('В этом чате уже выполняется поручение.');
             }
             // The action keeps waiting for its confirmation.
-            EngineLimits::ensure((string)$chat['engine']);
+            EngineLimits::ensure((string)$chat['engine'], (string)($chat['model'] ?? ''));
             $messageId = (int)($pending['messageId'] ?? 0);
             $message = (new Query())->from(self::MESSAGE)->where(['chat_id' => $chatId, 'role' => 'user'])
                 ->andWhere($messageId ? ['id' => $messageId] : [])->orderBy(['id' => SORT_DESC])->select('id')->scalar();

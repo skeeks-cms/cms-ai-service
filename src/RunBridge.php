@@ -441,8 +441,9 @@ final class RunBridge
                 $proposal = self::proposal($data['transferProposal'] ?? null);
                 // Limits of the connection (EngineLimits): kept after this transaction, never in its way.
                 EngineLimits::accept($run, $data);
-                if ($status === 'failed' && is_array($data['limitReached'] ?? null) && Space::of($run) !== null) {
-                    $text = EngineLimits::text((string)$run['engine'], EngineLimits::until($data['limitReached']), true);
+                if ($status === 'failed' && is_array($data['limitReached'] ?? null)) {
+                    // What was done before the refusal is in the draft, and its usage is counted as ever.
+                    $text = EngineLimits::refused($run, $data['limitReached']) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
                 }
                 // The answer is saved apart (a savepoint): when the CRM cannot save it, the refusal itself is kept and
                 // the executor hands the same answer over again instead of the run being done again.

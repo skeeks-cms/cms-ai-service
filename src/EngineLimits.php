@@ -18,21 +18,27 @@ use yii\web\TooManyRequestsHttpException;
  * The executor tells what the programs themselves recorded, with the end of a run (agentFinish):
  *
  *     limits: [{window: minutes, usedPercent: 0–100, resetsAt: unix|null, at: unix, engine?: another connection of this installation}]
- *     limitReached: {resetsAt: unix|null}   // the run was refused because the limit is spent
+ *     limitReached: {resetsAt: unix|null, model?: the limit is of this model of the connection only}   // the run was refused because the limit is spent
  *
  * Nothing of it is taken on trust (window()). The last state of a period is kept, an older report never replaces a newer one. A period whose
  * time has come is «обновился», not the former per cent. No report — no figures; nothing is guessed.
  *
- * Only a refusal closes the connection (spent()): 100 % in a report may still be served. While it is in force new orders are refused before
- * they are sent, as with the other limits, and orders waiting in the queue are closed with the same words, so nothing knocks at the executor in vain.
- * It ends by the time the provider named, HOLD seconds after a refusal without one, with the first run that worked after it, with a newer
- * report below 100 %, or by an administrator (forget()): a new account has a limit of its own.
+ * Only a refusal closes (ban()), never 100 % in a report: one model when the refusal is of that model, otherwise the whole connection; other
+ * connections go on. Asked on the server when an order is taken (ensure) and before the first hand-over of a waiting one (RunJobHandler).
+ * A run refused in the middle of its work keeps its draft and is counted as any other.
+ *
+ * It ends by the time the provider named (HOLD after the refusal when none can be believed); by a run that worked or a report newer than the
+ * refusal, while no period is full; by an administrator (lift). A late refusal of a run begun before the administrator lifted it is not a
+ * new one. The journal keeps refusals and who has lifted them.
+ *
+ * Why it is closed and the figures are for administrators only (text()).
  *
  *     'cmsAi' => ['engineLimits' => ['warnPercent' => 80]]   // 0 — no warning
  */
 final class EngineLimits
 {
     public const TABLE = '{{%cms_ai_engine_limit}}';
+    public const LOG = '{{%cms_ai_engine_limit_log}}';
     public const KIND_LOW = 'cms-ai.engine.low';
     public const KIND_SPENT = 'cms-ai.engine.spent';
     public const WARN_PERCENT = 80;
@@ -42,6 +48,8 @@ final class EngineLimits
     private const ONE_TROUBLE = 18000;
     private const REFUSAL = 0;
     private const YEAR = 527040;
+    /** The longest period of a subscription is a month: a later renewal is a mistake. */
+    private const LONGEST = 32 * 86400;
     private const MAX_WINDOWS = 12;
     /** A report about the past (a session journal) and clocks that differ. */
     private const OLDEST = 172800;
@@ -64,8 +72,8 @@ final class EngineLimits
         $db = Yii::$app->db;
         $keep = static function () use ($db, $run, $data) {
             try {
-                $db->transaction(static fn() => self::record((string)$run['engine'], $data['limits'] ?? null, $data['limitReached'] ?? null,
-                    empty($data['failed']) && empty($data['canceled']) && empty($data['expired']) ? (int)($run['delivered_at'] ?? 0) : null));
+                $db->transaction(static fn() => self::record((string)$run['engine'], $data['limits'] ?? null, $data['limitReached'] ?? null, $run,
+                    empty($data['failed']) && empty($data['canceled']) && empty($data['expired'])));
             } catch (\Throwable $e) {
                 Yii::error('SkeekS AI: limits of run ' . $run['id'] . ' were not kept: ' . $e->getMessage(), self::class);
             }
@@ -84,8 +92,8 @@ final class EngineLimits
         $db->on(Connection::EVENT_ROLLBACK_TRANSACTION, $after);
     }
 
-    /** $worked — when the run that has worked was handed over, null — it did not. */
-    public static function record(string $engine, $limits, $reached, ?int $worked = null, ?int $now = null): void
+    /** $run — id, delivered_at and model of the run that tells it; $worked — it has done its work. */
+    public static function record(string $engine, $limits, $reached, array $run = [], bool $worked = false, ?int $now = null): void
     {
         $now ??= time();
         $known = AiAccess::engineKeys();
@@ -106,7 +114,7 @@ final class EngineLimits
         foreach ($fresh as $of => $windows) {
             ksort($windows);
             foreach ($windows as $window) {
-                self::keep($of, $window, $now);
+                self::keep($of, $window, $now, is_array($reached));
             }
             // A period the provider does not count any more and whose time is over would stand here for ever.
             foreach (self::rows($of) as $row) {
@@ -118,34 +126,72 @@ final class EngineLimits
         if (!in_array($engine, $known, true)) {
             return;
         }
+        $db = Yii::$app->db;
+        $started = (int)($run['delivered_at'] ?? 0);
+        $own = ModelCatalog::resolve($engine, (string)($run['model'] ?? ''));
         if (is_array($reached)) {
-            self::keep($engine, ['period' => self::REFUSAL, 'used_percent' => 100, 'resets_at' => self::renewed($reached, $now), 'received_at' => $now], $now);
+            if (self::late($engine, $started)) {
+                return;
+            }
+            $model = self::modelOf($reached, $engine, $own);
+            $former = self::row($engine, $model);
+            $active = $former !== null && !self::over($former, $now);
+            $resets = self::renewed($reached, $now);
+            // A refusal that does not know the time does not take away the one known already.
+            $resets ??= $active && $former['resets_at'] !== null ? (int)$former['resets_at'] : null;
+            self::keep($engine, ['period' => self::REFUSAL, 'model' => $model, 'used_percent' => 100, 'resets_at' => $resets, 'received_at' => $now], $now);
+            $active || self::log($engine, $model, 'refused', $now, $run);
             return;
         }
-        foreach (self::rows($engine) as $row) {
-            if ((int)$row['period'] !== self::REFUSAL) {
+        $rows = self::rows($engine);
+        if (array_filter($rows, static fn(array $row): bool => (int)$row['period'] !== self::REFUSAL && (float)$row['used_percent'] >= 100 && !self::over($row, $now))) {
+            return;
+        }
+        foreach ($rows as $row) {
+            // What a run has done says something of its own model only, a report — of the connection.
+            if ((int)$row['period'] !== self::REFUSAL || !in_array($row['model'], ['', $own], true)) {
                 continue;
             }
             $after = (int)$row['received_at'];
-            $newer = array_filter($fresh[$engine] ?? [], static fn(array $w): bool => $w['received_at'] > $after);
-            if (($worked !== null && $worked > $after) || ($newer && !array_filter($newer, static fn(array $w): bool => $w['used_percent'] >= 100))) {
-                self::forget($engine);
+            $newer = $row['model'] === '' && array_filter($fresh[$engine] ?? [], static fn(array $w): bool => $w['received_at'] > $after);
+            // A run begun before the refusal proves less: it opens only what is closed by guess.
+            if ($newer || ($worked && ($started > $after || $row['resets_at'] === null))) {
+                $db->createCommand()->delete(self::TABLE, ['id' => $row['id']])->execute();
+                self::over($row, $now) || self::log($engine, $row['model'], 'opened', $now, $run);
             }
         }
+    }
+
+    /** The refusal of a run begun before an administrator lifted the last one: about the past. */
+    private static function late(string $engine, int $started): bool
+    {
+        $lifted = (new Query())->from(self::LOG)->where(['engine' => $engine, 'event' => 'lifted'])->max('created_at');
+        return $lifted !== null && $lifted !== false && $started <= (int)$lifted;
+    }
+
+    /** The model a refusal is about; '' — the whole connection: not said or not a model of it. */
+    private static function modelOf(array $reached, string $engine, string $own): string
+    {
+        $model = $reached['model'] ?? null;
+        return is_string($model) && $model !== '' && ($model === $own || in_array($model, array_column(ModelCatalog::forEngine($engine), 'id'), true)) ? $model : '';
+    }
+
+    private static function row(string $engine, string $model): ?array
+    {
+        return (new Query())->from(self::TABLE)->where(['engine' => $engine, 'period' => self::REFUSAL, 'model' => $model])->one() ?: null;
+    }
+
+    private static function log(string $engine, string $model, string $event, int $now, array $run = [], ?int $user = null): void
+    {
+        Yii::$app->db->createCommand()->insert(self::LOG, ['engine' => $engine, 'model' => $model, 'event' => $event, 'user_id' => $user,
+            'run_id' => isset($run['id']) ? (int)$run['id'] : null, 'created_at' => $now])->execute();
     }
 
     /** When a refused connection works again by the report; null — not said or not to be believed. */
     private static function renewed(array $reached, int $now): ?int
     {
         $resets = self::time($reached['resetsAt'] ?? null);
-        return $resets !== null && $resets > $now && $resets <= $now + self::YEAR * 60 ? $resets : null;
-    }
-
-    /** The same for people: HOLD seconds when it is not known. */
-    public static function until(array $reached, ?int $now = null): int
-    {
-        $now ??= time();
-        return self::renewed($reached, $now) ?? $now + self::HOLD;
+        return $resets !== null && $resets > $now && $resets <= $now + self::LONGEST ? $resets : null;
     }
 
     /** One window as it is kept, null — not to be believed. */
@@ -175,29 +221,27 @@ final class EngineLimits
         return is_int($value) && $value > 1000000000 && $value < 100000000000 ? $value : null;
     }
 
-    /** Keeps a state unless a newer one is there, and tells the administrators once in a period. */
-    private static function keep(string $engine, array $window, int $now): void
+    /** Keeps a state unless a newer one is there, and tells the administrators once in a period; $quiet — a refusal comes with it and is told instead. */
+    private static function keep(string $engine, array $window, int $now, bool $quiet = false): void
     {
         $db = Yii::$app->db;
-        $db->createCommand('INSERT IGNORE INTO ' . self::TABLE . ' (engine, period, used_percent, resets_at, received_at) VALUES (:e, :p, 0, NULL, 0)', [':e' => $engine, ':p' => $window['period']])->execute();
-        $row = $db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE engine = :e AND period = :p FOR UPDATE', [':e' => $engine, ':p' => $window['period']])->queryOne();
+        $window += ['model' => ''];
+        $key = [':e' => $engine, ':p' => $window['period'], ':m' => $window['model']];
+        $db->createCommand('INSERT IGNORE INTO ' . self::TABLE . ' (engine, period, model, used_percent, resets_at, received_at) VALUES (:e, :p, :m, 0, NULL, 0)', $key)->execute();
+        $row = $db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE engine = :e AND period = :p AND model = :m FOR UPDATE', $key)->queryOne();
         if ((int)$row['received_at'] > $window['received_at']) {
             return;
         }
         $marks = self::samePeriod($row, $window) ? ['warned_at' => $row['warned_at'], 'spent_at' => $row['spent_at']] : ['warned_at' => null, 'spent_at' => null];
-        $active = $window['resets_at'] === null || $window['resets_at'] > $now;
-        $spent = $window['used_percent'] >= 100;
         $tell = null;
-        if ($active && $spent && $marks['spent_at'] === null) {
-            // The full period and the refusal are one event for people.
-            $told = array_filter(self::rows($engine), static fn(array $r): bool => $r['spent_at'] !== null && (int)$r['id'] !== (int)$row['id'] && !self::over($r, $now));
-            $marks['spent_at'] = $now;
-            $tell = $told ? null : self::KIND_SPENT;
-        } elseif ($active && !$spent && self::warnPercent() > 0 && $window['used_percent'] >= self::warnPercent() && $marks['warned_at'] === null) {
+        if ($window['period'] === self::REFUSAL) {
+            $tell = $marks['spent_at'] === null ? self::KIND_SPENT : null;
+            $marks['spent_at'] ??= $now;
+        } elseif (($window['resets_at'] === null || $window['resets_at'] > $now) && self::warnPercent() > 0 && $window['used_percent'] >= self::warnPercent() && $marks['warned_at'] === null) {
             $marks['warned_at'] = $now;
-            $tell = self::KIND_LOW;
+            $tell = $quiet ? null : self::KIND_LOW;
         }
-        $db->createCommand()->update(self::TABLE, array_diff_key($window, ['period' => 1]) + $marks, ['id' => $row['id']])->execute();
+        $db->createCommand()->update(self::TABLE, array_diff_key($window, ['period' => 1, 'model' => 1]) + $marks, ['id' => $row['id']])->execute();
         $tell !== null && self::tell($tell, $engine, $window, $now);
     }
 
@@ -231,69 +275,142 @@ final class EngineLimits
 
     // ---------- a spent limit ----------
 
-    /** Until when the connection is closed by a refusal, null — it is not. */
-    public static function spent(string $engine, ?int $now = null): ?int
-    {
-        $row = (new Query())->from(self::TABLE)->where(['engine' => $engine, 'period' => self::REFUSAL])->one();
-        return $row && !self::over($row, $now ?? time()) ? ($row['resets_at'] !== null ? (int)$row['resets_at'] : (int)$row['received_at'] + self::HOLD) : null;
-    }
-
-    /** Refuses an order while the connection is closed; the text stays in the field of the window. */
-    public static function ensure(string $engine): void
-    {
-        if (($text = self::refusal($engine, Space::isClient())) !== null) {
-            throw new TooManyRequestsHttpException($text);
-        }
-    }
-
-    public static function refusal(string $engine, bool $client, ?int $now = null): ?string
+    /** What closes the connection for this model now: [until, model ('' — the whole connection)], null — nothing. */
+    public static function ban(string $engine, string $model = '', ?int $now = null): ?array
     {
         $now ??= time();
-        $until = self::spent($engine, $now);
-        return $until === null ? null : self::text($engine, $until, $client, $now);
-    }
-
-    /** A client reads of the assistant only: no supplier, no connection. */
-    public static function text(string $engine, int $until, bool $client, ?int $now = null): string
-    {
-        $when = self::when($until, $now ?? time());
-        return $client ? 'Помощник временно недоступен: его лимит на это время исчерпан, ваши юниты тут ни при чём. Попробуйте снова ' . $when . '.'
-            : 'Лимит подключения «' . self::title($engine) . '» исчерпан. Попробуйте снова ' . $when . (count(AiAccess::engineKeys()) > 1 ? ' или выберите в новом чате другой движок.' : '.');
-    }
-
-    /** For the window: [key => [text, left — seconds it is true for]]. $engines — [key of the window => engine]. */
-    public static function forWindow(array $engines, bool $client): array
-    {
-        $now = time();
-        $result = [];
-        foreach ($engines as $key => $engine) {
-            if (($until = self::spent($engine, $now)) !== null) {
-                $result[$key] = ['text' => self::text($engine, $until, $client, $now), 'left' => $until - $now];
+        $model = ModelCatalog::resolve($engine, $model);
+        $result = null;
+        foreach ((new Query())->from(self::TABLE)->where(['engine' => $engine, 'period' => self::REFUSAL, 'model' => array_unique(['', $model])])->orderBy('model')->all() as $row) {
+            if ($result === null && !self::over($row, $now)) {
+                $result = ['until' => $row['resets_at'] !== null ? (int)$row['resets_at'] : (int)$row['received_at'] + self::HOLD, 'model' => (string)$row['model']];
             }
         }
         return $result;
     }
 
-    /** The administrator knows better (another account, a paid extension): the refusal is forgotten, the next order tries. */
-    public static function forget(string $engine): void
+    /** Refuses an order of the person signed in while its connection or model is closed; the text stays in the field of the window. */
+    public static function ensure(string $engine, string $model): void
     {
-        Yii::$app->db->createCommand()->delete(self::TABLE, ['engine' => $engine, 'period' => self::REFUSAL])->execute();
+        $ban = self::ban($engine, $model);
+        if ($ban !== null) {
+            throw new TooManyRequestsHttpException(self::text($engine, $ban, (int)Yii::$app->user->id, Space::isClient()));
+        }
+    }
+
+    /** Why a run waiting in the queue is not handed over; null — it may be. */
+    public static function refusal(array $run): ?string
+    {
+        $ban = self::ban((string)$run['engine'], (string)$run['model']);
+        return $ban === null ? null : self::text((string)$run['engine'], $ban, (int)$run['created_by'], Space::of($run) !== null);
+    }
+
+    /** The words of a run the program refused: the executor names the reason, which is not for everybody. */
+    public static function refused(array $run, array $reached): string
+    {
+        $engine = (string)$run['engine'];
+        $client = Space::of($run) !== null;
+        if (self::late($engine, (int)($run['delivered_at'] ?? 0))) {
+            return 'Не получилось выполнить поручение. Отправьте его ещё раз.';
+        }
+        $now = time();
+        $model = self::modelOf($reached, $engine, ModelCatalog::resolve($engine, (string)($run['model'] ?? '')));
+        $former = self::ban($engine, $model, $now);
+        $until = self::renewed($reached, $now) ?? ($former !== null && $former['model'] === $model ? $former['until'] : $now + self::HOLD);
+        return self::text($engine, ['until' => $until, 'model' => $model], (int)$run['created_by'], $client, $now);
+    }
+
+    /**
+     * A client reads only that orders are not taken and when to come back; an employee — which engine or model and what he may take instead;
+     * an administrator — the reason as well.
+     */
+    private static function text(string $engine, array $ban, int $user, bool $client, ?int $now = null): string
+    {
+        $when = self::when($ban['until'], $now ?? time());
+        if ($client) {
+            $other = array_filter(ClientModels::all(), static fn(array $m): bool => self::ban($m['engine'], $m['model']) === null && ($m['engine'] !== $engine
+                || ($ban['model'] !== '' && ModelCatalog::resolve($engine, $m['model']) !== $ban['model'])));
+            return $other ? 'Выбранная модель временно не принимает поручения. Попробуйте снова ' . $when . ' или выберите в новом чате другую.'
+                : 'SkeekS AI временно не принимает поручения. Попробуйте снова ' . $when . '.';
+        }
+        $what = $ban['model'] !== '' ? 'Модель «' . ModelCatalog::title($ban['model']) . '»' : 'Движок «' . self::title($engine) . '»';
+        $why = !Projects::isAdmin($user) ? $what . ' временно не принимает поручения.'
+            : ($ban['model'] !== '' ? 'Лимит модели «' . ModelCatalog::title($ban['model']) . '» исчерпан.' : 'Лимит подключения «' . self::title($engine) . '» исчерпан.');
+        $others = array_map(static fn(string $e): string => '«' . self::title($e) . '»', array_filter(AiAccess::engines($user), static fn(string $e): bool => $e !== $engine && self::ban($e) === null));
+        return $why . ' Попробуйте снова ' . $when . ($ban['model'] !== '' && count(ModelCatalog::forEngine($engine)) > 1 ? ' или выберите другую модель'
+            : ($others ? ' или начните новый чат с другим движком: ' . implode(', ', $others) : '')) . '.';
+    }
+
+    /**
+     * For the window of the person signed in: [key => [text, left — seconds it is true for]]. The key: an engine, `engine|model` when only that
+     * model is closed; for a client — the code of a model.
+     */
+    public static function forWindow(array $engines): array
+    {
+        $now = time();
+        $user = (int)Yii::$app->user->id;
+        $client = Space::isClient();
+        $asked = [];
+        foreach ($client ? ClientModels::all() : [] as $code => $m) {
+            $asked[$code] = [$m['engine'], $m['model']];
+        }
+        foreach ($client ? [] : $engines as $engine) {
+            foreach (array_merge([''], array_column(ModelCatalog::forEngine($engine), 'id')) as $id) {
+                $asked[$engine . '|' . $id] = [$engine, $id];
+            }
+        }
+        $result = [];
+        foreach ($asked as $key => [$engine, $model]) {
+            if (($ban = self::ban($engine, $model, $now)) !== null) {
+                $result[$client || $ban['model'] !== '' ? $key : $engine] ??= ['text' => self::text($engine, $ban, $user, $client, $now), 'left' => $ban['until'] - $now];
+            }
+        }
+        return $result;
+    }
+
+    /** The administrator knows better (another account, a paid extension): the connection takes orders again. False — nothing was closed. */
+    public static function lift(string $engine, int $user): bool
+    {
+        return Yii::$app->db->transaction(static function () use ($engine, $user): bool {
+            $now = time();
+            $closed = array_filter(self::rows($engine), static fn(array $row): bool => (int)$row['period'] === self::REFUSAL && !self::over($row, $now));
+            foreach ($closed as $row) {
+                self::log($engine, $row['model'], 'lifted', $now, [], $user);
+            }
+            Yii::$app->db->createCommand()->delete(self::TABLE, ['engine' => $engine, 'period' => self::REFUSAL])->execute();
+            return (bool)$closed;
+        });
     }
 
     // ---------- for administrators ----------
 
     /**
-     * Connections of the installation: [engine, title, spent — until when, windows — [title, used (null — renewed, nothing newer yet), resetsAt, receivedAt]].
-     * No windows — nothing has been reported.
+     * Connections of the installation: [engine, title, spent — [[model (null — the whole connection), until]], lifted — [user, at] of the last time,
+     * windows — [title, used (null — renewed, nothing newer yet), resetsAt, receivedAt]]. No windows — nothing has been reported.
      */
     public static function overview(?int $now = null): array
     {
         $now ??= time();
         $rows = self::rows();
-        return array_map(static fn(string $engine): array => ['engine' => $engine, 'title' => self::title($engine), 'spent' => self::spent($engine, $now),
-            'windows' => array_values(array_map(static fn(array $row): array => ['title' => self::periodTitle((int)$row['period']), 'used' => self::over($row, $now) ? null : (float)$row['used_percent'],
-                'resetsAt' => $row['resets_at'] === null ? null : (int)$row['resets_at'], 'receivedAt' => (int)$row['received_at']],
-                array_filter($rows, static fn(array $row): bool => $row['engine'] === $engine && (int)$row['period'] !== self::REFUSAL)))], AiAccess::engineKeys());
+        $result = [];
+        foreach (AiAccess::engineKeys() as $engine) {
+            $item = ['engine' => $engine, 'title' => self::title($engine), 'spent' => [], 'windows' => []];
+            foreach ($rows as $row) {
+                if ($row['engine'] !== $engine) {
+                    continue;
+                }
+                if ((int)$row['period'] !== self::REFUSAL) {
+                    $item['windows'][] = ['title' => self::periodTitle((int)$row['period']), 'used' => self::over($row, $now) ? null : (float)$row['used_percent'],
+                        'resetsAt' => $row['resets_at'] === null ? null : (int)$row['resets_at'], 'receivedAt' => (int)$row['received_at']];
+                } elseif (!self::over($row, $now)) {
+                    $item['spent'][] = ['model' => $row['model'] === '' ? null : ModelCatalog::title($row['model']), 'until' => $row['resets_at'] !== null ? (int)$row['resets_at'] : (int)$row['received_at'] + self::HOLD];
+                }
+            }
+            $last = (new Query())->from(self::LOG)->where(['engine' => $engine, 'event' => 'lifted'])->orderBy(['id' => SORT_DESC])->one();
+            $item['lifted'] = $last ? ['user' => (int)$last['user_id'], 'at' => (int)$last['created_at']] : null;
+            $result[] = $item;
+        }
+        return $result;
     }
 
     public static function title(string $engine): string
@@ -339,12 +456,14 @@ final class EngineLimits
         }
         $period = $window['period'] === self::REFUSAL ? '' : ' (' . mb_strtolower(self::periodTitle($window['period'])) . ')';
         $renewed = $window['resets_at'] === null ? '' : ' Обновится ' . self::when($window['resets_at'], $now) . '.';
+        $model = (string)($window['model'] ?? '');
+        $of = $model !== '' ? 'модели «' . ModelCatalog::title($model) . '» (подключение «' . self::title($engine) . '»)' : 'подключения «' . self::title($engine) . '»';
         $name = $kind === self::KIND_SPENT
-            ? 'SkeekS AI: лимит подключения «' . self::title($engine) . '»' . $period . ' исчерпан.' . $renewed . ' Поручения на нём сейчас не выполняются.'
-            : 'SkeekS AI: лимит подключения «' . self::title($engine) . '»' . $period . ' израсходован на ' . str_replace('.', ',', (string)$window['used_percent']) . ' %.' . $renewed;
+            ? 'SkeekS AI: лимит ' . $of . ' исчерпан.' . ($renewed ?: ' Когда обновится, неизвестно.') . ' Новые поручения ' . ($model !== '' ? 'на ней' : 'на нём') . ' сейчас не принимаются.'
+            : 'SkeekS AI: лимит ' . $of . $period . ' израсходован на ' . str_replace('.', ',', (string)$window['used_percent']) . ' %.' . $renewed;
         try {
             $ids = self::administrators();
-            $ids && Yii::$app->notifications->notify($ids, $kind, ['name' => $name, 'eventKey' => $kind . ':' . $engine . ':' . $window['period'] . ':' . $now]);
+            $ids && Yii::$app->notifications->notify($ids, $kind, ['name' => $name, 'eventKey' => $kind . ':' . $engine . ':' . $window['period'] . ':' . ($model === '' ? '' : substr(sha1($model), 0, 8) . ':') . $now]);
         } catch (\Throwable $e) {
             // The figures are kept all the same.
             Yii::error($e, self::class);
