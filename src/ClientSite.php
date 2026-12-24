@@ -30,6 +30,34 @@ final class ClientSite
     public const ROUTE = '/ai-client';
     public const SCOPE = 'skeeks-ai.chat';
 
+    /**
+     * The words of the sign-in server's short consent screen for this site (skeeks/cms-oauth2-server, `ownApps`): the site is the
+     * owner's own, its client is made by the console command, so a person is not shown the screen for unknown applications.
+     * The server shows it only for the addresses of params cmsAi.client.site.redirectUris (the same as `cms-ai-client/site
+     * --redirect`), this resource and this scope; with no addresses in the params the ordinary screen stays.
+     *
+     * Every sentence is what the code does: the key opens ClientApiController only (token()); a client's run never gets the CRM
+     * (RunCredentials::allowed); the words about employees are the ones of the chat window (cms-ai-client, client.js);
+     * «Выйти» of the site withdraws the keys of the session (logout()).
+     */
+    public static function ownApp(array $params): array
+    {
+        return [
+            'title' => 'Войти в SkeekS AI',
+            'access' => [
+                'Сайт {site} получит доступ к вашим чатам, проектам и файлам SkeekS AI и сможет давать поручения помощнику от вашего имени.',
+                'К другим данным {server} у сайта доступа не будет.',
+            ],
+            'notes' => ['Сотрудники SkeekS могут видеть вашу переписку и файлы, чтобы помогать вам и улучшать сервис.'],
+            'revoke' => 'Закрыть доступ можно в любой момент: «Выйти» в меню сайта {site}.',
+            'redirectUris' => array_values(array_filter(array_map('strval', (array)($params['cmsAi']['client']['site']['redirectUris'] ?? [])))),
+            'resource' => self::RESOURCE,
+            'scopes' => [self::SCOPE],
+            // http://localhost of a development stand; a production site is https only.
+            'allowLocalHttp' => defined('SKEEKS_LOCAL_STAND') && SKEEKS_LOCAL_STAND === true,
+        ];
+    }
+
     public static function resourceUri(): string
     {
         return rtrim(Url::to([self::ROUTE], true), '/');

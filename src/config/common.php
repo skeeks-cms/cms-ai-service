@@ -85,6 +85,9 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
     $config['components']['oauth2Server'] = [
         'resources' => [ClientSite::RESOURCE => ['route' => [ClientSite::ROUTE], 'scopes' => [ClientSite::SCOPE]]],
         'scopeLabels' => [ClientSite::SCOPE => ['group' => 'SkeekS AI', 'title' => 'Чат SkeekS AI']],
+        // The site is the owner's own: its sign-in gets the short consent screen (ClientSite::ownApp). A sign-in server that
+        // does not know `ownApps` yet ignores nothing here by accident: the pair is released together (composer.json).
+        'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params)],
     ];
     $config['components']['notifications']['kinds'][Gifts::KIND_LIMIT] = ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
 }

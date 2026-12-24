@@ -21,7 +21,7 @@
         "skeeks/cms-backend": "^2.1 || dev-master",
         "skeeks/cms-mcp": "^1.0.14 || dev-master",
         "skeeks/cms-job": "^1.4 || dev-master",
-        "skeeks/cms-oauth2-server": "^1.0.1 || dev-master"
+        "skeeks/cms-oauth2-server": "^1.0.5 || dev-master"
     },
     "conflict": {
         "skeeks/cms-ai": "<1.4"

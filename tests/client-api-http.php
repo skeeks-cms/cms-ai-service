@@ -10,6 +10,9 @@
  *
  *   SKEEKS_AI_TEST=local SKEEKS_AI_TEST_URL=http://nginx SKEEKS_AI_DOOR=/door/users.json php tests/client-api-http.php
  *
+ * The web application declares the address the suite returns to as the site's own: params cmsAi.client.site.redirectUris =
+ * ['http://localhost:8085/login/callback'] — the short screen of consent is checked with it, the ordinary one with another address.
+ *
  * SKEEKS_AI_DOOR — a JSON file cmsAi.client.users of the web application is read from; without it the door has to be open for all and
  * its checks are left out.
  */
@@ -125,7 +128,26 @@ try {
     $ok($guest['status'] === 302 && !str_contains($guest['headers']['location'], '8085'), 'a guest is sent to sign in first');
     $annaJar = $browser($anna);
     $annaKeys = $signIn($annaJar, ClientSite::CLIENT_ID, $secret, $redirect, $resource);
-    $ok($annaKeys['screen']['status'] === 200 && str_contains($annaKeys['screen']['body'], 'Чат SkeekS AI') && !str_contains($annaKeys['screen']['body'], 'skeeks-ai.chat'), 'the screen of consent says in words what is asked');
+    // ---------- the screen of consent: the site is the owner's own (ClientSite::ownApp), anything else is not ----------
+    $shown = $annaKeys['screen']['body'];
+    $ok($annaKeys['screen']['status'] === 200 && str_contains($shown, 'Войти в SkeekS AI') && str_contains($shown, '>Продолжить<') && str_contains($shown, '>Отмена<')
+        && str_contains($shown, 'Сайт localhost:8085 получит доступ к вашим чатам, проектам и файлам SkeekS AI') && str_contains($shown, 'К другим данным localhost у сайта доступа не будет.')
+        && str_contains($shown, 'Сотрудники SkeekS могут видеть вашу переписку и файлы, чтобы помогать вам и улучшать сервис.') && str_contains($shown, 'Войти под другой учётной записью'),
+        'the site of the chat gets the short screen: who signs in, the site, what it gets, who else sees it (the web application has to declare the address: see the header)');
+    $ok(!str_contains($shown, 'не проверено') && !str_contains($shown, 'Куда уйдёт ключ') && !str_contains($shown, 'skeeks-ai.chat') && !str_contains($shown, '>Разрешить<') && ($annaKeys['screen']['headers']['x-frame-options'] ?? '') === 'DENY',
+        'no words for unknown applications on it; it still cannot be framed');
+    $strict = static fn(array $screen): bool => $screen['status'] === 200 && str_contains($screen['body'], 'оно не проверено') && str_contains($screen['body'], 'Куда уйдёт ключ доступа')
+        && str_contains($screen['body'], 'Чат SkeekS AI') && !str_contains($screen['body'], 'skeeks-ai.chat') && !str_contains($screen['body'], 'Войти в SkeekS AI') && !str_contains($screen['body'], '>Продолжить<');
+    $ask = static fn(string $jar, string $clientId, string $to) => $http('GET', '/cms/oauth/authorize?' . http_build_query(['response_type' => 'code', 'client_id' => $clientId, 'redirect_uri' => $to, 'resource' => $resource, 'code_challenge' => str_repeat('a', 43)]), [], null, $jar);
+    // The same client with an address that is its own but not declared by the installation.
+    $undeclared = 'http://localhost:8085/another/callback';
+    ClientSite::save([$redirect, $undeclared], false);
+    $ok($strict($ask($browser($vera), ClientSite::CLIENT_ID, $undeclared)), 'the same client returning to an address the installation did not declare gets the ordinary screen, in words');
+    ClientSite::save([$redirect], false);
+    // An application that registered itself with the same name and the same address.
+    $twin = $http('POST', '/cms/oauth/register', ['Content-Type: application/json'], json_encode(['client_name' => 'SkeekS AI', 'redirect_uris' => [$redirect], 'scope' => ClientSite::SCOPE]))['json'];
+    $registered[] = $twin['client_id'];
+    $ok($twin['client_id'] !== ClientSite::CLIENT_ID && $strict($ask($browser($vera), $twin['client_id'], $redirect)), 'an application that registered itself with the same name, address and right gets the ordinary screen');
     $ok($annaKeys['token']['status'] === 200 && $annaKeys['scope'] === ClientSite::SCOPE && $annaKeys['back']['state'] === 'st-1' && !empty($annaKeys['refresh_token']), 'the code is changed for a key with one right');
     $annaKey = $annaKeys['access_token'];
     $veraKeys = $signIn($browser($vera), ClientSite::CLIENT_ID, $secret, $redirect, $resource);
