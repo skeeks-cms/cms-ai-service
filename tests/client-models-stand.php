@@ -1,8 +1,8 @@
 <?php
 /**
  * Which model does an order of a client and what going on after a break costs (platform-plan crm/ai-client.md, «Короткое начало поручения»), on
- * the local stand in a transaction that is rolled back: a model that is not for a site, not for free units; a chat that already works with one;
- * direct orders; the advice to an employee; the origin of units by the journal; the estimate, its thresholds and its words.
+ * the local stand in a transaction that is rolled back: a model that is not for a site; a chat that already works with one;
+ * direct orders; the advice to an employee; the estimate, its thresholds and its words.
  *
  *   SKEEKS_AI_TEST=local php /shared-vendor/skeeks/cms-ai-service/tests/client-models-stand.php
  */
@@ -161,45 +161,16 @@ try {
 
     $as($anna, $a);
 
-    // ---------- free units ----------
-    $rule('strong', 'gift');
-    $ok($models(ChatApi::blank())['strong']['available'], 'units of a tariff: the rule of free units says nothing');
+    // ---------- free units: every model, the same word about the price ----------
     $phone($new, '+7 000 950-00-01');
     $params['client']['users'] = [$new];
     $as($new);
     Clients::open();
-    $blank = ChatApi::blank();
-    $deals = static fn(int $user): array => array_map('intval', (new Query())->from('{{%cms_deal}}')->where(['cms_user_id' => $user, 'cms_deal_type_id' => UnitCrm::dealTypeId()])->select('id')->column());
-    $ok(!$models($blank)['strong']['available'] && $models($blank)['strong']['note'] === 'с тарифом' && $code(fn() => $send(['model' => 'strong'])) === 409 && str_contains($text, 'после выбора тарифа') && $deals($new) === [], 'before the first message: closed, and a refused order makes no service');
-    $first = $send();
+    $ok(array_column(ChatApi::blank()['models'], 'available') === [true, true, true], 'nothing is closed to a person with only the gift');
+    $first = $send(['model' => 'strong']);
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'context' => json_encode(['lastInput' => 100000]), 'finished_at' => time() - 7200], ['id' => $first['id']])->execute();
+    $ok(ChatApi::chat($first['chatId'])['resume']['costs']['strong']['units'] === 400000 && $send(['chatId' => $first['chatId'], 'model' => 'strong'])['chatId'] === $first['chatId'], 'he is told what going on costs, and his order is taken');
     $settled();
-    $gift = (int)UnitCrm::account($deals($new)[0])['id'];
-    $ok(UnitAccount::origin($gift) === 'gift' && $code(fn() => $send(['model' => 'strong'])) === 409 && $code(fn() => $send(['model' => 'fast'])) === 200, 'only the gift in the journal: closed');
-    $settled();
-    $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => 0], ['id' => $gift])->execute();
-    $ok(UnitAccount::origin($gift) === 'gift', 'whatever is left of it');
-    $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => 500000], ['id' => $gift])->execute();
-    UnitAccount::adjust($gift, -1000, UnitAccount::formKey(), 'проверка', 1);
-    $ok(UnitAccount::origin($gift) === 'gift', 'a correction downwards adds nothing');
-    UnitAccount::topup($gift, 1000, UnitAccount::formKey(), ['userId' => 1]);
-    $ok(UnitAccount::origin($gift) === 'given' && $code(fn() => $send(['model' => 'strong'])) === 200, 'anything added since: open');
-    $settled();
-    $as(1);
-    $guest = $person('Впущенный');
-    $let = Gifts::letIn($guest, 500000, time() + 86400, $form = UnitAccount::formKey());
-    $ok(Gifts::letIn($guest, 500000, time() + 86400, $form) === ['deal' => $let['deal'], 'repeated' => true], 'let in by an employee; the same form again finds it');
-    $account = (int)UnitCrm::account($let['deal'])['id'];
-    $as($guest, $let['deal']);
-    $ok(UnitAccount::origin($account) === 'letin' && $models(ChatApi::blank())['strong']['available'], 'his units are told from a gift: the rule of the gift is not for him');
-    $db->createCommand()->update(UnitAccount::ENTRY, ['source' => $form], ['account_id' => $account])->execute();
-    $ok(UnitAccount::origin($account) === 'letin', 'also those of the former releases');
-    $rule('strong', 'letIn');
-    $ok(!$models(ChatApi::blank())['strong']['available'] && $code(fn() => $send(['model' => 'strong'])) === 409, 'a rule of its own closes it');
-    $as(1);
-    $plain = $service(null, $guest, 'Обычная');
-    $ok(UnitAccount::origin((int)UnitCrm::account($plain)['id']) === 'given' && UnitAccount::origin(UnitAccount::open((int)$plain)) === 'given', 'a service made the ordinary way');
-    $rule('strong', 'gift', true);
-    $rule('strong', 'letIn', true);
 
     // ---------- going on after a break ----------
     $as($anna, $a);
@@ -240,12 +211,7 @@ try {
     $params['units']['enabled'] = false;
     $ok(ChatApi::chat($own['chatId'])['resume'] === null, 'without the accounting of units there is nothing to count in');
     $params['units']['enabled'] = true;
-    foreach (['Для работы с сайтом нужна «Стандартная».', 'Эта модель доступна после выбора тарифа. Сейчас можно работать на «Стандартная».'] as $words) {
-        if (ClientText::technical($words)) {
-            throw new RuntimeException('FAILED: words that would be hidden from a client: ' . $words);
-        }
-    }
-    $ok(true, 'the reasons reach the client as they are');
+    $ok(!ClientText::technical('Для работы с сайтом нужна «Стандартная».'), 'the reason reaches the client as it is');
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n" . mb_substr($e->getTraceAsString(), 0, 900) . "\n");
     $exit = 1;

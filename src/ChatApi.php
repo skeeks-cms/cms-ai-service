@@ -114,7 +114,7 @@ final class ChatApi
     /** What a new chat runs on unless another is chosen, for the balance known in advance: [engine, model]. */
     private static function blankEngine(array $engines, bool $site): array
     {
-        return (Space::isClient() ? ClientModels::start(null, $site) : null) ?? [(string)($engines[0] ?? ''), ''];
+        return (Space::isClient() ? ClientModels::start($site) : null) ?? [(string)($engines[0] ?? ''), ''];
     }
 
     /** Models an employee is advised against while the site of the project is open to him (ClientModels::hints). */
@@ -315,8 +315,6 @@ final class ChatApi
             $chosen = ClientModels::resolve($model, empty($data['chatId']) ? null : self::find((int)$data['chatId']), isset($data['project']) ? (int)$data['project'] : null);
             [$data['engine'], $model, $effort] = [$chosen['engine'], $chosen['model'], $chosen['effort']];
             if (Space::current() === Space::PERSONAL) {
-                // Before the service is made: a refused order gives nothing.
-                ClientModels::ensure($chosen['code'], null);
                 Gifts::start();
                 $scope = self::scope();
             }

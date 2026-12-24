@@ -14,11 +14,9 @@ use yii\web\ConflictHttpException;
  *
  * A chat keeps its engine profile, as every chat; of the names those of the same engine can be chosen in it.
  *
- * What a model is not for is said in its row, everything is allowed by default:
+ * A model may be marked as not for a project whose site is open to the person (it does not cope with one); by default every model is for it:
  *
- *     'fast' => ['title' => 'Быстрая', …, 'site' => false],   // not in a project whose site is open: it does not cope with one
- *     'strong' => ['title' => 'Сильная', …, 'gift' => false,  // not for a service that has had nothing but the free units of a new person
- *         'letIn' => false],                                 // nor for one an employee let in («Впустить») with nothing added since
+ *     'fast' => ['title' => 'Быстрая', …, 'site' => false],
  *
  * Such a model stays in the list with the reason and is refused by the service (ensure()). A new chat takes a fitting one by itself. A
  * chat that already works with it is never moved to another in silence: the window offers the fitting one and says so, an order without a
@@ -26,7 +24,7 @@ use yii\web\ConflictHttpException;
  */
 final class ClientModels
 {
-    /** @return array<string,array{title:string,engine:string,model:string,effort:string,site:bool,gift:bool,letIn:bool}> */
+    /** @return array<string,array{title:string,engine:string,model:string,effort:string,site:bool}> */
     public static function all(): array
     {
         $result = [];
@@ -39,7 +37,7 @@ final class ClientModels
                 continue;
             }
             $result[$code] = ['title' => trim((string)$row['title']), 'engine' => (string)$row['engine'], 'model' => (string)$row['model'], 'effort' => (string)$row['effort'],
-                'site' => ($row['site'] ?? true) !== false, 'gift' => ($row['gift'] ?? true) !== false, 'letIn' => ($row['letIn'] ?? true) !== false];
+                'site' => ($row['site'] ?? true) !== false];
         }
         return $result;
     }
@@ -67,72 +65,45 @@ final class ClientModels
         return isset($same[$default]) ? $default : array_key_first($same);
     }
 
-    /**
-     * What the rules of the models depend on: `site` — the project's site is open to the person, `units` — where the units of the payer come
-     * from (UnitAccount::origin). Each is asked only when some model has a rule for it.
-     */
-    private static function facts(?array $chat, ?int $project, ?bool $site = null): array
+    /** Is the site of the chat's project (null — of $project) open to the person; asked only when some model is not for a site. */
+    private static function siteOpen(?array $chat, ?int $project): bool
     {
-        $all = self::all();
-        $ruled = static fn(string $rule): bool => in_array(false, array_column($all, $rule), true);
-        $facts = ['site' => false, 'units' => null];
         $project = $chat !== null ? (int)$chat['ai_project_id'] : $project;
-        if ($ruled('site')) {
-            $facts['site'] = $site ?? ($project && ($state = ProjectTargets::state($project, (int)\Yii::$app->user->id)) !== null && $state['closed'] === null);
-        }
-        if ($ruled('gift') || $ruled('letIn')) {
-            // The personal profile without a service gets the gift with its first message.
-            $account = Space::current() === Space::PERSONAL ? null : UnitGate::accountFor((int)($chat['site_id'] ?? 0), $chat);
-            $facts['units'] = Space::current() === Space::PERSONAL ? UnitAccount::GIFT : ($account === null ? null : UnitAccount::origin($account));
-        }
-        return $facts;
-    }
-
-    /** Why the model is not for this chat: `site`, `units`; null — it is. */
-    private static function closed(array $model, array $facts): ?string
-    {
-        if ($facts['site'] && !$model['site']) {
-            return 'site';
-        }
-        return ($facts['units'] === UnitAccount::GIFT && !$model['gift']) || ($facts['units'] === UnitAccount::LET_IN && !$model['letIn']) ? 'units' : null;
+        return $project && in_array(false, array_column(self::all(), 'site'), true)
+            && ($state = ProjectTargets::state($project, (int)\Yii::$app->user->id)) !== null && $state['closed'] === null;
     }
 
     /** The name the window has chosen: the chat's own or the default one, or, when that one is not for this chat, a fitting one; null — none. */
-    private static function offered(?array $chat, array $facts): ?string
+    private static function offered(?array $chat, bool $site): ?string
     {
         $all = self::all();
         $code = self::codeOf($chat);
-        if ($code === null || self::closed($all[$code], $facts) === null) {
+        if ($code === null || !$site || $all[$code]['site']) {
             return $code;
         }
-        $fit = array_filter($all, static fn(array $m): bool => ($chat === null || $m['engine'] === $chat['engine']) && self::closed($m, $facts) === null);
+        $fit = array_filter($all, static fn(array $m): bool => ($chat === null || $m['engine'] === $chat['engine']) && $m['site']);
         $default = (string)(Clients::params()['defaultModel'] ?? '');
         return isset($fit[$default]) ? $default : array_key_first($fit);
     }
 
-    /** The reason in full and in two words for the list. */
-    private static function reason(string $why, ?string $offered): array
+    /** Why a model is closed: in full, and in two words for the list. */
+    private static function reason(?string $offered): array
     {
-        $instead = $offered === null ? null : self::all()[$offered]['title'];
-        return $why === 'site'
-            ? ['reason' => $instead === null ? 'Для работы с сайтом эта модель не подходит.' : 'Для работы с сайтом нужна «' . $instead . '».', 'note' => 'не для сайта']
-            : ['reason' => 'Эта модель доступна после выбора тарифа.' . ($instead === null ? '' : ' Сейчас можно работать на «' . $instead . '».'), 'note' => 'с тарифом'];
+        return ['reason' => $offered === null ? 'Для работы с сайтом эта модель не подходит.' : 'Для работы с сайтом нужна «' . self::all()[$offered]['title'] . '».', 'note' => 'не для сайта'];
     }
 
     /** Refuses an order with a model that is not for this chat (null — a new one in $project). A repeat of an accepted order is not asked about. */
     public static function ensure(string $code, ?array $chat, ?int $project = null): void
     {
-        $facts = self::facts($chat, $project);
-        $why = self::closed(self::all()[$code], $facts);
-        if ($why !== null) {
-            throw new ConflictHttpException(self::reason($why, self::offered($chat, $facts))['reason']);
+        if (!self::all()[$code]['site'] && self::siteOpen($chat, $project)) {
+            throw new ConflictHttpException(self::reason(self::offered($chat, true))['reason']);
         }
     }
 
-    /** What a new chat in the project runs on: [engine, model], null — no model for it. */
-    public static function start(?int $project, ?bool $site = null): ?array
+    /** What a new chat runs on, $site — the site of its project is open: [engine, model], null — no model for it. */
+    public static function start(bool $site): ?array
     {
-        $code = self::offered(null, self::facts(null, $project, $site));
+        $code = self::offered(null, $site);
         return $code === null ? null : [self::all()[$code]['engine'], self::all()[$code]['model']];
     }
 
@@ -162,7 +133,7 @@ final class ClientModels
     /** What an order with this name runs on; the empty name — the chat's own, in a new chat (of $project) the default that is for it. */
     public static function resolve(string $code, ?array $chat, ?int $project = null): array
     {
-        $code = $code !== '' ? $code : (string)($chat === null ? self::offered(null, self::facts(null, $project)) : self::codeOf($chat));
+        $code = $code !== '' ? $code : (string)($chat === null ? self::offered(null, self::siteOpen(null, $project)) : self::codeOf($chat));
         $model = self::all()[$code] ?? null;
         if ($code === '') {
             throw new ConflictHttpException($chat === null ? 'SkeekS AI сейчас недоступен. Попробуйте позже.' : 'Модель этого чата больше не предлагается. Начните новый чат.');
@@ -177,13 +148,13 @@ final class ClientModels
     }
 
     /** The choice for the window: [code, title, available — in this chat], of a model that is not for it also `reason` and `note`. */
-    private static function choice(?array $chat, array $facts, ?string $offered): array
+    private static function choice(?array $chat, bool $site, ?string $offered): array
     {
         $result = [];
         foreach (self::all() as $code => $m) {
             $same = $chat === null || $m['engine'] === $chat['engine'];
-            $why = $same ? self::closed($m, $facts) : null;
-            $result[] = ['code' => $code, 'title' => $m['title'], 'available' => $same && $why === null] + ($why === null ? [] : self::reason($why, $offered));
+            $closed = $same && $site && !$m['site'];
+            $result[] = ['code' => $code, 'title' => $m['title'], 'available' => $same && !$closed] + ($closed ? self::reason($offered) : []);
         }
         return $result;
     }
@@ -195,15 +166,13 @@ final class ClientModels
     public static function state(array $state, ?array $chat): array
     {
         $target = $state['project']['target'] ?? null;
-        $facts = self::facts($chat, null, is_array($target) && ($target['closed'] ?? null) === null);
+        $site = is_array($target) && ($target['closed'] ?? null) === null;
         $own = self::codeOf($chat);
-        $offered = self::offered($chat, $facts);
-        $result = array_intersect_key($state, array_flip(self::STATE)) + ['models' => self::choice($chat, $facts, $offered), 'model' => $offered ?? $own, 'modelNotice' => null];
+        $offered = self::offered($chat, $site);
+        $result = array_intersect_key($state, array_flip(self::STATE)) + ['models' => self::choice($chat, $site, $offered), 'model' => $offered ?? $own, 'modelNotice' => null];
         if ($chat !== null && $own !== null && $own !== $offered) {
             // The chat has worked with another one: it is said, not changed in silence.
-            $why = self::closed(self::all()[$own], $facts);
-            $title = self::all()[$own]['title'];
-            $result['modelNotice'] = ($why === 'site' ? 'Для работы с сайтом «' . $title . '» не подходит.' : 'Модель «' . $title . '» доступна после выбора тарифа.')
+            $result['modelNotice'] = 'Для работы с сайтом «' . self::all()[$own]['title'] . '» не подходит.'
                 . ($offered === null ? ' Начните новый чат.' : ' Следующее поручение выполнит «' . self::all()[$offered]['title'] . '».');
         }
         if (is_array($result['project'] ?? null)) {
