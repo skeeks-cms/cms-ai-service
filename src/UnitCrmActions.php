@@ -236,7 +236,7 @@ final class UnitCrmActions
         return [];
     }
 
-    private static function dateField(string $hint): array
+    public static function dateField(string $hint, string $placeholder = 'По тарифу'): array
     {
         $widget = 'skeeks\cms\widgets\formInputs\datetime\DateTimeInputWidget';
         if (!class_exists($widget)) {
@@ -244,7 +244,7 @@ final class UnitCrmActions
         }
         return ['class' => WidgetField::class, 'widgetClass' => $widget, 'hint' => $hint,
             'widgetConfig' => ['type' => 'date', 'saveFormat' => 'php:Y-m-d', 'min' => 'today',
-                'quickOptions' => ['monthEnd' => 'В конце месяца'], 'placeholder' => 'По тарифу']];
+                'quickOptions' => ['monthEnd' => 'В конце месяца'], 'placeholder' => $placeholder]];
     }
 
     /** The words of a grant while the form is filled: the server counts them (UnitCrm::grantSummary), the form shows. */

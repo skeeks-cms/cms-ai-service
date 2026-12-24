@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service\console;
 
-use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\ClientModels;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
+use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\ai\service\UnitCrm;
 use skeeks\cms\deal\DealAccess;
 use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;
+use yii\db\Query;
 
 /** SkeekS AI for clients: the service type opened to them and what the door looks like now. */
 class ClientsController extends Controller
@@ -82,9 +83,21 @@ class ClientsController extends Controller
         $client = Clients::params();
         $type = UnitCrm::dealTypeId();
         $open = $type !== null && Yii::$app->get('dealAccess')->hasArea(Clients::AREA) && (Yii::$app->get('dealAccess')->typeOpenLevels($type)[Clients::AREA] ?? 0) >= Clients::LEVEL;
-        $this->stdout('Вход клиентов: ' . (!Clients::enabled() ? 'выключен' : (($client['everyone'] ?? false) === true ? 'открыт всем' : 'только перечисленным, учётных записей: ' . count((array)($client['users'] ?? [])) . ', пробному доступу и людям компаний с услугой')) . "\n"
-            . 'Пробный доступ: действует ' . ClientInvites::effective()->count() . ' из ' . ClientInvites::max() . "\n"
+        $this->stdout('Вход клиентов: ' . (!Clients::enabled() ? 'выключен' : (($client['everyone'] ?? false) === true ? 'открыт всем' : 'людям с доступом к услуге SkeekS AI и перечисленным в настройках, учётных записей: ' . count((array)($client['users'] ?? [])))) . "\n"
             . 'Область в типе услуги: ' . ($open ? 'открыта' : 'закрыта') . "\n" . 'Модели: ' . (implode(', ', array_column(ClientModels::all(), 'title')) ?: 'не заданы') . "\n");
+        // Numbers only: who comes in through each service, and how many people of the company were given no access to it.
+        $deals = $type === null ? [] : (new Query())->from(['d' => '{{%cms_deal}}'])->innerJoin(['a' => UnitAccount::ACCOUNT], 'a.cms_deal_id = d.id')->where(['d.cms_deal_type_id' => $type])
+            ->select(['d.id', 'd.cms_company_id', 'd.is_active', 'd.end_at'])->orderBy('d.id')->all();
+        $this->stdout('Услуги SkeekS AI: ' . count($deals) . "\n");
+        foreach ($deals as $deal) {
+            $people = Clients::people((int)$deal['id']);
+            $line = '  №' . $deal['id'] . ($deal['cms_company_id'] ? ' (компания)' : ' (личная)') . (!(int)$deal['is_active'] ? ', выключена' : ($deal['end_at'] && (int)$deal['end_at'] < time() ? ', закончилась' : '')) . ': с доступом ' . count($people);
+            if ($deal['cms_company_id']) {
+                $line .= ', контактов компании без доступа ' . (new Query())->from(['cu' => '{{%cms_company2user}}'])->innerJoin(['u' => '{{%cms_user}}'], 'u.id = cu.cms_user_id')
+                    ->where(['cu.cms_company_id' => $deal['cms_company_id'], 'u.is_active' => 1])->andWhere(['not in', 'u.id', $people])->count('DISTINCT u.id');
+            }
+            $this->stdout($line . "\n");
+        }
         return ExitCode::OK;
     }
 }

@@ -22,33 +22,31 @@ use yii\web\NotFoundHttpException;
  *
  *     'cmsAi' => ['client' => [
  *         'enabled' => true,                    // false — for clients there is nothing here (404)
- *         'users' => [15, 27],                  // who may come in while the door is closed to the rest, besides those of admits()
+ *         'users' => [15, 27],                  // who may come in while the door is closed to the rest, besides those with a service
  *         'everyone' => false,                  // true — anybody
  *         'models' => ['fast' => ['title' => 'Быстрая', 'engine' => 'codex', 'model' => '…', 'effort' => 'low'], …], // ClientModels
  *         'defaultModel' => 'standard',
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
- *         'trial' => ['max' => 20],             // how many people may have a trial access at once (ClientInvites)
  *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits
  *         'parallel' => 1,                      // runs of all clients at the executor at once, the rest of it is the studio's
  *         'queueSeconds' => 1800,               // how long a client's run waits for such a place
  *         'notify' => [],                       // employees told of the daily limit of gifts, none — the administrators
  *     ]]
  *
- * Whether a person may use a service — one condition (services()): openness is decided by the core's dealAccess alone, by the
- * area AREA of the service type and of the service; until the type opens it, nobody has a profile. The owner of a service without
- * a company has it by dealAccess too. In a company service the person must be its contact, and then `client_people` of the account
- * decides: `all` — every contact, no grant is asked for or written; `chosen` — those with a grant in dealAccess.
+ * Whether a person may use a service is decided by the core's dealAccess alone, by the area AREA: full access, a role or a grant with the
+ * area, on the service or on the whole company; the owner of a service without a company has it by the same rules. The type of the
+ * service opens the area, the service may close it. This package adds nothing to it (owner, 24.12.2026; crm/ai-client.md, section 12):
+ * access to a SkeekS AI service, also one that is over, lets the person in, the loss of it shuts him out. A person without a service
+ * comes in only by `users` and `everyone`; his first message makes a personal service (Gifts).
  *
- * Who has a service of a company open to him (working or not) works at its expense only: the door is open to him, and there is no
- * personal profile and no gift; a personal service he has already stays (owner, 24.12.2026; crm/ai-client.md, section 12).
+ * Who may use a service that is not his own — a company's — has no personal profile and no gift; a personal service he has already
+ * stays the second profile.
  */
 final class Clients
 {
     /** The access area of dealAccess and its only level. */
     public const AREA = 'skeeks_ai';
     public const LEVEL = DealAccess::LEVEL_ACT;
-    public const ALL = 'all';
-    public const CHOSEN = 'chosen';
     public const PERSONAL_KEY = 'personal';
     public const SITE = '{{%cms_ai_space_site}}';
 
@@ -72,9 +70,8 @@ final class Clients
     }
 
     /**
-     * Is the door open to this account: by the project's params, by a trial access that is not over, or by a service of a company open
-     * to him, also one that is over or switched off. One request to the database: it is asked on every operation. The condition of
-     * services is the plain one (services()), which never asks about the door.
+     * Is the door open to this account: named in the project's params, or a service open to him, working or not. One request to the
+     * database: it is asked on every operation. services() never asks about the door.
      */
     public static function admits(int $user): bool
     {
@@ -82,9 +79,7 @@ final class Clients
             return false;
         }
         $query = self::account($user);
-        if (!self::listed($user)) {
-            $query->andWhere(['or', ['exists', ClientInvites::effective($user)], ['exists', self::companyServices($user)]]);
-        }
+        self::listed($user) || $query->andWhere(['exists', self::services($user)]);
         return $query->exists();
     }
 
@@ -122,45 +117,40 @@ final class Clients
         }
     }
 
-    /**
-     * May the person use the service now; also without a signed-in user (the observer of runs). A service of a company opens the door
-     * itself, the personal one needs it open. $going — for a run the executor already has (its own requests say it themselves, Space::going): the end of
-     * a trial access does not cut it off, the loss of the service does.
-     */
-    public static function uses(int $deal, int $user, bool $going = false): bool
+    /** May the person use the service now; also without a signed-in user (the observer of runs). A service opens the door itself. */
+    public static function uses(int $deal, int $user): bool
     {
-        if ($user <= 0 || !self::enabled() || !($service = self::services($user)->andWhere(['d.id' => $deal])->one())) {
-            return false;
-        }
-        return $service['cms_company_id'] !== null || $going || Space::going($deal) ? self::account($user)->exists() : self::admits($user);
+        return $user > 0 && self::enabled() && self::account($user)->andWhere(['exists', self::services($user)->andWhere(['d.id' => $deal])])->exists();
     }
 
-    /** Has the person a service of a company open to him, working or not: then he has no personal profile of his own and no gift. */
+    /** Has the person a service of a company open to him, working or not: then he has no personal profile without a service and no gift. */
     public static function hasCompany(int $user): bool
     {
-        return self::companyServices($user)->exists();
+        return self::services($user)->andWhere(['not', self::owned($user)])->exists();
     }
 
-    private static function companyServices(int $user): Query
-    {
-        return self::services($user)->andWhere(['not', ['d.cms_company_id' => null]]);
-    }
-
-    /** Services open to the person — the only condition of it, for one service and for the list. */
+    /** SkeekS AI services with an account open to the person by dealAccess, for one service and for the list. */
     private static function services(int $user): Query
     {
         $query = (new Query())->from(['d' => self::DEAL])->innerJoin(['a' => UnitAccount::ACCOUNT], 'a.cms_deal_id = d.id')
-            ->select(['d.id', 'd.name', 'd.cms_company_id', 'd.is_active', 'd.end_at', 'account' => 'a.id', 'a.balance', 'a.granted']);
+            ->select(['d.id', 'd.name', 'd.cms_company_id', 'd.cms_user_id', 'd.is_active', 'd.end_at', 'account' => 'a.id', 'a.balance', 'a.granted']);
         $type = UnitCrm::dealTypeId();
         $access = Yii::$app->has('dealAccess') ? Yii::$app->get('dealAccess') : null;
         if ($user <= 0 || $type === null || !$access || !$access->hasArea(self::AREA)) {
             return $query->where('0=1');
         }
-        $contact = (new Query())->select(new \yii\db\Expression('1'))->from(['cu' => '{{%cms_company2user}}'])->where('cu.cms_company_id = d.cms_company_id')->andWhere(['cu.cms_user_id' => $user]);
-        return $query->where(['d.cms_deal_type_id' => $type])->andWhere($access->openCondition(self::AREA, self::LEVEL, 'd'))->andWhere(['or',
-            ['and', ['d.cms_company_id' => null], ['d.cms_user_id' => $user]],
-            ['and', ['exists', $contact], ['or', ['a.client_people' => self::ALL], $access->dealCondition($user, self::AREA, self::LEVEL, 'd')]],
-        ]);
+        return $query->where(['d.cms_deal_type_id' => $type])->andWhere($access->dealCondition($user, self::AREA, self::LEVEL, 'd'));
+    }
+
+    /** The person's own services. One of another person he was given access to counts as a company's: somebody else pays. */
+    private static function owned(int $user): array
+    {
+        return ['and', ['d.cms_company_id' => null], ['d.cms_user_id' => $user]];
+    }
+
+    private static function isOwn(array $service, int $user): bool
+    {
+        return $service['cms_company_id'] === null && (int)$service['cms_user_id'] === $user;
     }
 
     /**
@@ -178,16 +168,31 @@ final class Clients
     }
 
     /**
-     * How a person stands, for an employee: `company` — the name of a company whose service is open to him, `balance` — units of his
-     * personal service; null — there is none.
+     * How the person of a request stands, for an employee: [kind, deal, name]. `company` — works at the expense of a company; `personal`
+     * — has a service of his own, whatever its state; `contact` — his company has a SkeekS AI service he was given no access to; `none`.
      */
     public static function standing(int $user): array
     {
-        $rows = self::services($user)->all();
-        $personal = self::personalOf($rows);
-        $company = array_values(array_filter(array_column($rows, 'cms_company_id')))[0] ?? null;
-        return ['company' => $company === null ? null : (string)(new Query())->from('{{%cms_company}}')->where(['id' => $company])->select('name')->scalar(),
-            'balance' => $personal === null ? null : (int)array_column($rows, 'balance', 'id')[$personal]];
+        $company = self::services($user)->andWhere(['not', self::owned($user)])->orderBy(['d.is_active' => SORT_DESC, 'd.id' => SORT_ASC])->one();
+        if ($company) {
+            return ['kind' => 'company', 'deal' => (int)$company['id'], 'name' => self::payer($company)];
+        }
+        // Without the condition of access: a service closed to the client or not connected yet must not get a second one beside it.
+        $all = (new Query())->from(['d' => self::DEAL])->where(['d.cms_deal_type_id' => (int)UnitCrm::dealTypeId()]);
+        if ($own = (clone $all)->andWhere(self::owned($user))->select('d.id')->orderBy(['d.is_active' => SORT_DESC, 'd.id' => SORT_DESC])->scalar()) {
+            return ['kind' => 'personal', 'deal' => (int)$own, 'name' => null];
+        }
+        $contact = $all->innerJoin(['cu' => '{{%cms_company2user}}'], 'cu.cms_company_id = d.cms_company_id')->andWhere(['cu.cms_user_id' => $user])
+            ->select(['d.id', 'd.cms_company_id', 'd.cms_user_id', 'd.name'])->orderBy(['d.is_active' => SORT_DESC, 'd.id' => SORT_ASC])->one();
+        return $contact ? ['kind' => 'contact', 'deal' => (int)$contact['id'], 'name' => self::payer($contact)] : ['kind' => 'none', 'deal' => null, 'name' => null];
+    }
+
+    /** Who pays for a service that is not the person's own: the company, or the person who owns it. */
+    private static function payer(array $service): string
+    {
+        $name = $service['cms_company_id'] !== null ? (new Query())->from('{{%cms_company}}')->where(['id' => $service['cms_company_id']])->select('name')->scalar()
+            : (UnitCrm::userNames([(int)$service['cms_user_id']])[(int)$service['cms_user_id']] ?? null);
+        return (string)($name ?: $service['name']);
     }
 
     // ---------- profiles ----------
@@ -206,25 +211,24 @@ final class Clients
         self::door();
         $user = self::user();
         $rows = self::services($user)->all();
-        $personal = self::personalOf($rows);
+        $personal = self::personalOf($rows, $user);
         $chats = $rows ? array_map('intval', (new Query())->from(ChatApi::CHAT)->where(['owner_id' => $user, 'space_deal_id' => array_column($rows, 'id')])->select('space_deal_id')->distinct()->column()) : [];
-        $companies = array_filter(array_map('intval', array_column($rows, 'cms_company_id')));
-        $working = (bool)array_filter($rows, static fn(array $r): bool => $r['cms_company_id'] !== null && self::stopped((int)$r['id']) === null);
-        $names = $companies ? (new Query())->from('{{%cms_company}}')->where(['id' => $companies])->select(['name', 'id'])->indexBy('id')->column() : [];
+        $others = array_filter($rows, static fn(array $r): bool => !self::isOwn($r, $user));
+        $working = (bool)array_filter($others, static fn(array $r): bool => self::stopped((int)$r['id']) === null);
         $result = [];
         foreach ($rows as $row) {
             $id = (int)$row['id'];
             $reason = self::stopped($id);
-            if ($reason !== null && $id !== $personal && !in_array($id, $chats, true) && ($working || $row['cms_company_id'] === null)) {
+            if ($reason !== null && $id !== $personal && !in_array($id, $chats, true) && ($working || self::isOwn($row, $user))) {
                 continue;
             }
-            $company = $row['cms_company_id'] !== null ? (int)$row['cms_company_id'] : null;
+            $own = self::isOwn($row, $user);
             $end = $row['end_at'] ? (int)$row['end_at'] : null;
-            $result[] = ['key' => (string)$id, 'kind' => $company === null ? 'personal' : 'company', 'name' => $company === null ? 'Личный' : (string)($names[$company] ?? $row['name']),
+            $result[] = ['key' => (string)$id, 'kind' => $own ? 'personal' : 'company', 'name' => $own ? 'Личный' : self::payer($row),
                 'service' => (string)$row['name'], 'active' => $reason === null, 'reason' => $reason, 'balance' => (int)$row['balance'],
                 'termEnd' => $end, 'termEndText' => $end === null ? null : UnitGate::date($end)];
         }
-        if ($personal === null && !$companies) {
+        if ($personal === null && !$others) {
             $reason = Gifts::refusal($user);
             $result[] = ['key' => self::PERSONAL_KEY, 'kind' => 'personal', 'name' => 'Личный', 'service' => null, 'active' => $reason === null, 'reason' => $reason,
                 'balance' => 0, 'termEnd' => null, 'termEndText' => null, 'gift' => $reason === null ? Gifts::size() : null];
@@ -264,27 +268,24 @@ final class Clients
     /** The person's own service, null — none yet: a working one first, then the one that lasts longest. */
     public static function personal(int $user): ?int
     {
-        return self::personalOf(self::services($user)->all());
+        return self::personalOf(self::services($user)->all(), $user);
     }
 
-    private static function personalOf(array $rows): ?int
+    private static function personalOf(array $rows, int $user): ?int
     {
-        $own = array_values(array_filter($rows, static fn(array $r): bool => $r['cms_company_id'] === null));
+        $own = array_values(array_filter($rows, static fn(array $r): bool => self::isOwn($r, $user)));
         $rank = static fn(array $r): array => [self::stopped((int)$r['id']) === null ? 1 : 0, $r['end_at'] === null ? PHP_INT_MAX : (int)$r['end_at'], (int)$r['id']];
         usort($own, static fn(array $a, array $b): int => $rank($b) <=> $rank($a));
         return $own ? (int)$own[0]['id'] : null;
     }
 
-    /** People of the service who may use it now: for members of a project. @return int[] */
+    /** People of the service who may use it now: for members of a project, for counting. @return int[] */
     public static function people(int $deal): array
     {
-        $row = (new Query())->from(self::DEAL)->where(['id' => $deal])->select(['cms_company_id', 'cms_user_id'])->one();
-        if (!$row) {
-            return [];
-        }
-        $ids = $row['cms_company_id'] === null ? [$row['cms_user_id']]
-            : (new Query())->from('{{%cms_company2user}}')->where(['cms_company_id' => $row['cms_company_id']])->select('cms_user_id')->distinct()->column();
-        return array_values(array_filter(array_map('intval', $ids), static fn(int $user): bool => self::uses($deal, $user)));
+        $model = CmsDeal::findOne($deal);
+        $table = \skeeks\cms\models\CmsUser::tableName();
+        return $model && Yii::$app->get('dealAccess')->hasArea(self::AREA)
+            ? array_map('intval', Yii::$app->get('dealAccess')->usersQuery($model, self::AREA, self::LEVEL)->andWhere([$table . '.is_active' => 1])->select($table . '.id')->column()) : [];
     }
 
     /** The door alone, before a profile is chosen. */
@@ -307,25 +308,6 @@ final class Clients
     }
 
     // ---------- what the studio sets on a service ----------
-
-    /** «Все контакты компании» (ALL) or «Только выбранные» (CHOSEN: a grant of the area in dealAccess). */
-    public static function peopleOf(int $deal): string
-    {
-        return (string)((new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deal])->select('client_people')->scalar() ?: self::ALL);
-    }
-
-    public static function setPeople(int $deal, string $mode): void
-    {
-        $model = self::managed($deal);
-        if (!in_array($mode, [self::ALL, self::CHOSEN], true)) {
-            throw new BadRequestHttpException('Неизвестный круг пользователей.');
-        }
-        Yii::$app->db->transaction(static function () use ($model, $deal, $mode): void {
-            if (Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, ['client_people' => $mode], ['cms_deal_id' => $deal])->execute()) {
-                Yii::$app->get('dealAccess')->writeDealLog($model, 'SkeekS AI: пользуются ' . ($mode === self::ALL ? 'все контакты компании' : 'только выбранные люди') . '.');
-            }
-        });
-    }
 
     /** Sites opened to the service: [record, name — null when the site is not this client's any more]. */
     public static function sites(int $deal): array

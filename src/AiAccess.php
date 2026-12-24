@@ -220,7 +220,7 @@ final class AiAccess
     /**
      * RBAC items for authManager.config (read by rbac/init): the SkeekS AI permission and one
      * permission per configured engine profile, all given to administrators. Run rbac/init
-     * again after adding an engine to params or opening SkeekS AI to clients (ClientView::PERMISSION and ClientInvites::PERMISSION exist only then).
+     * again after adding an engine to params or opening SkeekS AI to clients (ClientView::PERMISSION exists only then).
      */
     public static function rbacConfig(array $params): array
     {
@@ -232,10 +232,6 @@ final class AiAccess
             $permissions[] = [
                 'name' => ClientView::PERMISSION,
                 'description' => 'SkeekS AI: смотреть переписку и файлы клиентов (только чтение, каждое открытие записывается)',
-            ];
-            $permissions[] = [
-                'name' => ClientInvites::PERMISSION,
-                'description' => 'SkeekS AI: давать и убирать пробный доступ',
             ];
         }
         foreach (self::engineKeys($params) as $engine) {

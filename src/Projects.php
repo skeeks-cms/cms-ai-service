@@ -143,23 +143,20 @@ final class Projects
         return $project;
     }
 
-    /**
-     * Why the chat's owner may not work in the chat's project now, or null; also without a signed-in user (the observer). $going — about
-     * a run the executor already has (Clients::uses).
-     */
-    public static function chatRefusal(array $chat, bool $going = false): ?string
+    /** Why the chat's owner may not work in the chat's project now, or null; also without a signed-in user (the observer). */
+    public static function chatRefusal(array $chat): ?string
     {
-        return self::refusal(self::row((int)$chat['ai_project_id']), $chat, $going);
+        return self::refusal(self::row((int)$chat['ai_project_id']), $chat);
     }
 
-    private static function refusal(?array $project, array $chat, bool $going = false): ?string
+    private static function refusal(?array $project, array $chat): ?string
     {
         $user = (int)$chat['owner_id'];
         $space = Space::of($chat);
         if ($project === null || Space::of($project) !== $space) {
             return 'Проект этого чата не найден.';
         }
-        if ($space !== null && !Clients::uses($space, $user, $going)) {
+        if ($space !== null && !Clients::uses($space, $user)) {
             return 'Доступ к этой услуге SkeekS AI закрыт.';
         }
         switch ($project['kind']) {

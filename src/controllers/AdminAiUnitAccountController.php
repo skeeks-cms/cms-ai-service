@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service\controllers;
 
+use skeeks\cms\ai\service\ClientCrmActions;
 use skeeks\cms\ai\service\models\AiUnitAccount;
 use skeeks\cms\ai\service\models\AiUnitAccountQuery;
 use skeeks\cms\ai\service\UnitAccount;
@@ -106,6 +107,8 @@ class AdminAiUnitAccountController extends BackendModelStandartController
                         'pk' => (int)$event->sender->formModels['service']->accountId])->enableEmptyLayout()->enableNoActions()->enableNoModelActions()->url;
                 },
             ],
+            // The window of a deal a request from the site has become (step К1-5).
+            'let-in' => ClientCrmActions::letInAction(),
             'journal' => [
                 'class' => ViewBackendAction::class,
                 'name' => 'Журнал юнитов',

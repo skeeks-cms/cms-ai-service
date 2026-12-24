@@ -14,9 +14,7 @@ declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
-use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\Gifts;
-use skeeks\cms\ai\service\models\AiClientInvite;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\Space;
 use skeeks\cms\ai\service\UnitAccount;
@@ -39,14 +37,14 @@ $queue = new class {
 };
 Yii::$app->set('jobs', $queue);
 
-if (($argv[1] ?? '') === 'invite') {
-    [, , $user, $max, $startAt] = $argv;
-    $params['client']['trial'] = ['max' => (int)$max];
-    $invite = new AiClientInvite(['user_id' => (int)$user]);
+if (($argv[1] ?? '') === 'letin') {
+    [, , $user, $source, , $startAt] = $argv;
+    Yii::$app->user->setIdentity(skeeks\cms\models\CmsUser::findOne(1));
     time_sleep_until((float)$startAt);
     try {
-        // Without the check of the form: what counts is asked again under the lock.
-        echo json_encode(['saved' => $invite->save(false), 'errors' => $invite->getFirstErrors()], JSON_UNESCAPED_UNICODE);
+        echo json_encode(Gifts::letIn((int)$user, 200000, time() + 10 * 86400, $source));
+    } catch (yii\base\UserException $e) {
+        echo json_encode(['refused' => 409, 'text' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
     } catch (Throwable $e) {
         echo json_encode(['error' => get_class($e) . ': ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
     }
@@ -55,8 +53,6 @@ if (($argv[1] ?? '') === 'invite') {
 if (($argv[1] ?? '') === 'child') {
     [, , $user, $key, $perDay, $startAt] = $argv;
     $params['client']['gift'] = ['perDay' => (int)$perDay];
-    // Somebody let in for a trial comes in by that alone.
-    $params['client']['everyone'] = !ClientInvites::effective((int)$user)->exists();
     Yii::$app->user->setIdentity(skeeks\cms\models\CmsUser::findOne((int)$user));
     Clients::open('personal');
     time_sleep_until((float)$startAt);
@@ -232,12 +228,12 @@ if (!$exit) {
         }
         $openType();
         /** Children at one moment: [[user, key], …], gifts of a day. @return array answers */
-        $together = static function (array $calls, int $perDay): array {
+        $together = static function (array $calls, int $perDay, array $modes = []): array {
             $at = microtime(true) + 3;
-            $children = array_map(static function (array $c) use ($at, $perDay): array {
-                $process = proc_open([PHP_BINARY, __FILE__, 'child', (string)$c[0], $c[1], (string)$perDay, (string)$at], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+            $children = array_map(static function (array $c, int $i) use ($at, $perDay, $modes): array {
+                $process = proc_open([PHP_BINARY, __FILE__, $modes[$i] ?? 'child', (string)$c[0], $c[1], (string)$perDay, (string)$at], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
                 return [$process, $pipes[1]];
-            }, $calls);
+            }, $calls, array_keys($calls));
             return array_map(static function (array $c): array {
                 $out = (string)stream_get_contents($c[1]);
                 proc_close($c[0]);
@@ -253,28 +249,20 @@ if (!$exit) {
         $answers = $together([[$one, $key()], [$one, $key()], [$one, $key()], [$one, $key()]], 20);
         $ok(count(array_filter($answers, static fn($x) => isset($x['run']))) === 1 && count(array_filter($answers, static fn($x) => ($x['refused'] ?? 0) === 429)) === 3 && count($services($one)) === 1 && $grants([$one]) === 1,
             'four first messages of one person: one service, one gift, one run, three are asked to wait ' . $show($answers));
-        // Let in for a trial: two employees at one moment, two people for the last place, then two first messages.
-        $trial = static function (array $users, int $max): array {
-            $at = microtime(true) + 3;
-            $children = array_map(static function (int $user) use ($max, $at): array {
-                $process = proc_open([PHP_BINARY, __FILE__, 'invite', (string)$user, (string)$max, (string)$at], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-                return [$process, $pipes[1]];
-            }, $users);
-            return array_map(static fn(array $c): array => json_decode((string)stream_get_contents($c[1]), true) ?? ['error' => 'no answer'], $children);
-        };
-        [$guest, $spare] = [$person('Пробный'), $person('Пробный')];
-        array_push($people, $guest, $spare);
-        $phone($guest, '+7 000 700-00-09');
-        $busy = (int)ClientInvites::effective()->count();
-        $answers = $trial([$guest, $guest, $guest], $busy + 5);
-        $ok(count(array_filter(array_column($answers, 'saved'))) === 1 && (int)(new Query())->from(ClientInvites::TABLE)->where(['user_id' => $guest])->count() === 1, 'one person let in three times at one moment: one access ' . $show($answers));
-        $db->createCommand()->delete(ClientInvites::TABLE, ['user_id' => $guest])->execute();
-        $answers = $trial([$guest, $spare], $busy + 1);
-        $ok(count(array_filter(array_column($answers, 'saved'))) === 1 && (int)ClientInvites::effective()->count() === $busy + 1, 'two people for the last place: one gets it ' . $show($answers));
-        $db->createCommand()->delete(ClientInvites::TABLE, ['user_id' => $people])->execute();
-        $trial([$guest], $busy + 1);
-        $answers = $together([[$guest, $key()], [$guest, $key()]], 20);
-        $ok(count(array_column($answers, 'run')) === 1 && count($services($guest)) === 1 && $grants([$guest]) === 1, 'two first messages of a person on trial: one service, one gift ' . $show($answers));
+        // «Впустить» from a deal: the same form twice, two employees, an employee and the person himself.
+        $guests = [$person('Впущен'), $person('Впущен'), $person('Впущен')];
+        array_push($people, ...$guests);
+        foreach ($guests as $i => $user) {
+            $phone($user, '+7 000 700-02-0' . $i);
+        }
+        $form = UnitAccount::formKey();
+        $answers = $together([[$guests[0], $form], [$guests[0], $form], [$guests[0], $form]], 20, ['letin', 'letin', 'letin']);
+        $ok(count(array_unique(array_column($answers, 'deal'))) === 1 && count(array_column($answers, 'deal')) === 3 && count($services($guests[0])) === 1 && $grants([$guests[0]]) === 1, 'the same form three times at one moment: one service, one grant ' . $show($answers));
+        $answers = $together([[$guests[1], UnitAccount::formKey()], [$guests[1], UnitAccount::formKey()]], 20, ['letin', 'letin']);
+        $ok(count(array_column($answers, 'deal')) === 1 && str_contains((string)(array_column($answers, 'text')[0] ?? ''), 'уже есть личная услуга') && count($services($guests[1])) === 1, 'two employees: one lets in, the other is told ' . $show($answers));
+        $answers = $together([[$guests[2], UnitAccount::formKey()], [$guests[2], $key()]], 20, ['letin', 'child']);
+        $ok(count($services($guests[2])) === 1 && $grants([$guests[2]]) === 1 && isset($answers[1]['run']), 'an employee and the first message of the person: one service, one grant, the message is taken ' . $show($answers));
+        $ok((int)(new Query())->from(Gifts::TABLE)->where(['user_id' => $guests])->count() === 3, 'their phones are remembered as with a gift');
         $two = $people[] = $person('Повтор');
         $phone($two, '+7 000 700-00-02');
         $same = $key();
@@ -291,8 +279,8 @@ if (!$exit) {
         foreach ($rest as $i => $user) {
             $phone($user, '+7 000 700-01-0' . $i);
         }
-        $answers = $together(array_map(static fn(int $u): array => [$u, $key()], $rest), 5);
-        $ok(count(array_column($answers, 'run')) === 1 && $grants($rest) === 1, 'four given today, the limit is five: one of three gets the last ' . $show($answers));
+        $answers = $together(array_map(static fn(int $u): array => [$u, $key()], $rest), 7);
+        $ok(count(array_column($answers, 'run')) === 1 && $grants($rest) === 1, 'six given today, the limit is seven: one of three gets the last ' . $show($answers));
         $ok(UnitAccount::reconcile() === [] || !array_intersect(array_column(UnitAccount::reconcile(), 'id'), array_map(static fn($u) => (int)(UnitCrm::account((int)($services($u)[0]['id'] ?? 0))['id'] ?? 0), $people)), 'the journals add up');
     } catch (Throwable $e) {
         fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n");
@@ -302,7 +290,7 @@ if (!$exit) {
         $deals = $people ? (new Query())->from('{{%cms_deal}}')->where(['cms_user_id' => $people])->select('id')->column() : [];
         $accounts = $deals ? (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deals])->select('id')->column() : [];
         foreach ([[ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]],
-            [Gifts::TABLE, ['user_id' => $people]], [ClientInvites::TABLE, ['user_id' => $people]], ['{{%cms_web_notify}}', ['kind' => Gifts::KIND_LIMIT]], ['{{%cms_deal}}', ['id' => $deals]], ['{{%cms_user_phone}}', ['cms_user_id' => $people]], ['{{%cms_user}}', ['id' => $people]]] as [$table, $where]) {
+            [Gifts::TABLE, ['user_id' => $people]], ['{{%cms_web_notify}}', ['kind' => Gifts::KIND_LIMIT]], ['{{%cms_deal}}', ['id' => $deals]], ['{{%cms_user_phone}}', ['cms_user_id' => $people]], ['{{%cms_user}}', ['id' => $people]]] as [$table, $where]) {
             reset($where) && $db->createCommand()->delete($table, $where)->execute();
         }
         $made = UnitCrm::dealTypeId();

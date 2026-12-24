@@ -7,6 +7,7 @@ namespace skeeks\cms\ai\service;
 use skeeks\cms\ai\service\assets\ClientViewAsset;
 use skeeks\cms\assets\admin\CrmContactsAsset;
 use skeeks\cms\backend\actions\BackendModelAction;
+use skeeks\cms\backend\actions\BackendModelCreateAction;
 use skeeks\cms\backend\actions\BackendModelUpdateAction;
 use skeeks\cms\backend\helpers\BackendUrlHelper;
 use skeeks\cms\backend\widgets\assets\ControllerActionsWidgetAsset;
@@ -16,17 +17,19 @@ use skeeks\cms\models\CmsLead;
 use skeeks\cms\widgets\admin\CrmContactBlockWidget;
 use skeeks\yii2\form\fields\HtmlBlock;
 use skeeks\yii2\form\fields\SelectField;
+use skeeks\yii2\form\fields\TextField;
 use Yii;
 use yii\base\Event;
 use yii\helpers\Html;
 use yii\helpers\Json;
 use yii\web\BadRequestHttpException;
 use yii\web\HttpException;
+use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
 /**
- * A client's SkeekS AI in the card of his service (platform-plan crm/ai-client.md, section 4; step К1-2): the circle of people and the
- * opened sites — rows of the block «SkeekS AI» with small windows — and the tab «Переписка клиента». All of it exists only where the
+ * A client's SkeekS AI in the card of his service (platform-plan crm/ai-client.md, section 4; step К1-2): who uses it (the core's
+ * block of access decides) and the opened sites — rows of the block «SkeekS AI» with small windows — and the tab «Переписка клиента». All of it exists only where the
  * project has clients on (Clients::params enabled), for a service with an account.
  *
  * As the windows of the unit account these are hidden actions of the services section (UnitCrmBootstrap). Settings are of who manages
@@ -35,16 +38,15 @@ use yii\web\Response;
  */
 final class ClientCrmActions
 {
-    public const PEOPLE = 'ai-client-people';
     public const OPEN_SITE = 'ai-client-site-open';
     public const CLOSE_SITE = 'ai-client-site-close';
+    public const LET_IN = '/cmsAiService/admin-ai-unit-account/let-in';
     public const VIEW = 'ai-client-view';
     public const FILE = 'ai-client-file';
     /** A file shown on the page, not only given to save. */
     private const SHOWN = 2097152;
 
     private const WINDOWS = [
-        ClientForm::PEOPLE => [self::PEOPLE, 'Кто пользуется SkeekS AI', 'Круг пользователей сохранён'],
         ClientForm::OPEN_SITE => [self::OPEN_SITE, 'Открыть сайт услуге', 'Сайт открыт'],
         ClientForm::CLOSE_SITE => [self::CLOSE_SITE, 'Закрыть сайт для услуги', 'Сайт закрыт'],
     ];
@@ -59,9 +61,7 @@ final class ClientCrmActions
                 'fields' => static fn($action) => self::fields($action->formModels['client']),
                 'on initFormModels' => static function (Event $event) use ($scenario) {
                     $form = new ClientForm(['scenario' => $scenario, 'deal' => UnitCrmActions::dealOf($event->sender)]);
-                    if ($scenario === ClientForm::PEOPLE) {
-                        $form->people = Clients::peopleOf((int)$form->deal->id);
-                    } elseif ($scenario === ClientForm::CLOSE_SITE) {
+                    if ($scenario === ClientForm::CLOSE_SITE) {
                         $form->site = is_string($site = Yii::$app->request->get('site')) ? $site : '';
                     }
                     $event->sender->formModels = ['client' => $form];
@@ -102,12 +102,10 @@ final class ClientCrmActions
             $who = 'Владелец услуги';
             $note = 'Личная услуга';
         } else {
-            $all = Clients::peopleOf($id) === Clients::ALL;
-            $who = $all ? 'Все контакты компании' : 'Только выбранные';
-            $note = $all ? 'Каждый контакт компании входит в свой чат за счёт этой услуги. В таблице доступа этой услуги их нет: отдельные права им не нужны'
-                : 'Кому выдана область «SkeekS AI» в блоке доступа этой услуги';
+            $who = 'Люди с доступом к услуге';
+            $note = 'Полный доступ или область «SkeekS AI» — в блоке «Доступ и уведомления» этой карточки';
         }
-        $html = UnitCrmActions::row('users', 'Кто пользуется', $who, $note, $deal->cms_company_id ? CrmContactBlockWidget::iconButton('edit', 'Изменить круг пользователей', ['onclick' => self::window($deal, self::PEOPLE)]) : '');
+        $html = UnitCrmActions::row('users', 'Кто пользуется', $who, $note);
         foreach (Clients::sites($id) as $site) {
             $html .= UnitCrmActions::row('globe', 'Сайт клиента', $site['name'] ?? $site['record'], $site['name'] === null ? 'Недоступен клиенту: сайт удалён или принадлежит другому клиенту' : 'Помощник клиента работает с этим сайтом',
                 CrmContactBlockWidget::iconButton('close', 'Закрыть сайт для услуги', ['onclick' => self::window($deal, self::CLOSE_SITE, ['site' => $site['record']])]));
@@ -120,24 +118,75 @@ final class ClientCrmActions
     }
 
     /**
-     * The block «SkeekS AI» of a deal a request from the site has become: the signed-in person of the request, whether he is let in, and
-     * the window of the section «Пробный доступ» for him. Only for an employee with that right; other deals have no block.
+     * The block «Доступ к SkeekS AI» of a deal a request from the site has become: the signed-in person of the request, how he stands
+     * (Clients::standing) and, when he has nothing yet, the window that makes him a personal service. For an employee who works with services;
+     * other deals have no block.
      */
     public static function leadBlock(CmsLead $lead): string
     {
-        if (!ClientInvites::allowed() || !($person = ClientInvites::personOf($lead))) {
+        if (!self::exists() || !UnitCrm::ready() || !Yii::$app->user->can(UnitCrm::SERVICES_PERMISSION) || !($person = ClientLetInForm::person($lead))) {
             return '';
         }
-        $view = Yii::$app->view;
-        CrmContactsAsset::register($view);
-        ControllerActionsWidgetAsset::register($view);
-        [$text, $tone] = ClientInvites::state((int)$person->id);
+        CrmContactsAsset::register(Yii::$app->view);
+        ControllerActionsWidgetAsset::register(Yii::$app->view);
+        $standing = Clients::standing((int)$person->id);
+        $deal = $standing['deal'] === null ? null : CmsDeal::findOne($standing['deal']);
+        $end = $deal && $deal->end_at ? (int)$deal->end_at : null;
+        $text = match ($standing['kind']) {
+            'company' => 'Работает за счёт услуги №' . $standing['deal'] . ': ' . $standing['name'],
+            'personal' => 'Есть личная услуга №' . $standing['deal'] . (!$deal->is_active ? ', она выключена' : ($end === null ? '' : ($end < time() ? ', закончилась ' : ', действует до ') . UnitAccount::format('d.m.Y', $end))),
+            'contact' => $standing['name'] . ': есть услуга SkeekS AI №' . $standing['deal'] . ', но этому человеку доступ к ней не выдан. Дайте доступ в карточке услуги, блок «Доступ и уведомления»',
+            default => Clients::listed((int)$person->id) ? 'Впущен настройками CRM, услуги пока нет' : 'Не впущен',
+        };
         $rows = Html::tag('div', UnitCrmActions::row('user', 'Кто оставил заявку', (string)$person->shortDisplayName, $text), ['class' => 'sx-contact-list']);
-        if ($tone === '') {
-            $url = (string)BackendUrlHelper::createByParams([ClientInvites::ROUTE . '/create', 'lead' => (int)$lead->id])->enableEmptyLayout()->enableNoActions()->url;
+        if ($deal) {
+            if (UnitCrm::canManage($deal)) {
+                $rows .= self::link('external-link', 'Открыть услугу №' . (int)$deal->id, (string)BackendUrlHelper::createByParams([UnitCrm::DEAL_ROUTE . '/view', 'pk' => (int)$deal->id])->url);
+            }
+        } elseif (ClientLetInForm::sees($person)) {
+            $url = (string)BackendUrlHelper::createByParams([self::LET_IN, 'lead' => (int)$lead->id])->enableEmptyLayout()->enableNoActions()->url;
             $rows .= self::link('plus', 'Впустить в SkeekS AI', '#', ['onclick' => 'new sx.classes.backend.widgets.Action(' . Json::encode(['isOpenNewWindow' => true, 'url' => $url, 'size' => 'small']) . ').go(); return false;']);
         }
         return self::surface('Доступ к SkeekS AI', $rows);
+    }
+
+    /** The window «Впустить в SkeekS AI»: an action of the section of unit accounts (AdminAiUnitAccountController), not shown in its navigation. */
+    public static function letInAction(): array
+    {
+        return [
+            'class' => BackendModelCreateAction::class, 'name' => 'Впустить в SkeekS AI', 'isVisible' => false, 'size' => 'small', 'buttons' => ['save'],
+            'successMessage' => 'Человек впущен: создана личная услуга SkeekS AI',
+            'accessCallback' => static fn() => self::exists(),
+            'fields' => static fn($action) => self::letInFields($action->formModels['letin']),
+            'on initFormModels' => static function (Event $event): void {
+                $id = Yii::$app->request->get('lead');
+                $form = is_string($id) && preg_match('/^[1-9][0-9]{0,9}$/D', $id) ? ClientLetInForm::forLead((int)$id) : null;
+                if (!$form) {
+                    throw new NotFoundHttpException('Заявка SkeekS AI не найдена.');
+                }
+                $event->sender->formModels = ['letin' => $form];
+            },
+            // Only a submit validates: the validation of the form makes the service (ClientLetInForm::afterValidate).
+            'on beforeValidate' => static function (Event $event): void {
+                $event->sender->formModels['letin']->commit = true;
+            },
+            'on beforeSave' => static function (Event $event): void {
+                $event->sender->isSaveFormModels = false;
+            },
+        ];
+    }
+
+    private static function letInFields(ClientLetInForm $form): array
+    {
+        $refusal = $form->commit ? null : Gifts::letInRefusal((int)$form->person->id);
+        $lines = Html::tag('p', Html::tag('strong', Html::encode((string)$form->person->shortDisplayName)))
+            . Html::tag('p', Html::encode($refusal ?? 'Будет создана личная услуга «SkeekS AI» с юнитами. Человек сможет войти сразу.'))
+            . ($refusal !== null || Gifts::phoneConfirmed((int)$form->person->id) ? '' : Html::tag('p', 'Телефон не подтверждён. Впустить можно: эти юниты заменяют ему подарок новому пользователю.'));
+        return [
+            ['class' => HtmlBlock::class, 'content' => Html::activeHiddenInput($form, 'form_key') . Html::tag('div', $lines, ['class' => 'col-12'])],
+            'letin.units' => ['class' => TextField::class, 'hint' => '500 000 = 500 тыс. юнитов.'],
+            'letin.end_date' => UnitCrmActions::dateField('Последний день. Потом чаты останутся для чтения.', ''),
+        ];
     }
 
     private static function link(string $icon, string $label, string $url, array $options = []): string
@@ -155,9 +204,6 @@ final class ClientCrmActions
     {
         $note = static fn(string $text): array => ['class' => HtmlBlock::class, 'content' => Html::tag('div', Html::tag('p', Html::encode($text)), ['class' => 'col-12'])];
         switch ($form->scenario) {
-            case ClientForm::PEOPLE:
-                return ['client.people' => ['class' => SelectField::class, 'items' => [Clients::ALL => 'Все контакты компании', Clients::CHOSEN => 'Только выбранные'], 'allowNull' => false],
-                    $note('«Только выбранные» — те, кому в этой услуге выдана область «SkeekS AI». Остальные сразу потеряют вход, их чаты останутся за услугой.')];
             case ClientForm::OPEN_SITE:
                 $sites = self::sitesFor((int)$form->deal->id);
                 return ['client.site' => ['class' => SelectField::class, 'items' => $sites, 'hint' => $sites ? null : 'Свободных сайтов этого клиента нет. Если с сайтом работает проект студии, сначала снимите сайт с проекта.'],

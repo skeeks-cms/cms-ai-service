@@ -11,8 +11,8 @@
 declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
-use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\ClientView;
+use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\rbac\CmsManager;
@@ -80,7 +80,7 @@ try {
     [, $body] = $get($keeper, "view?pk=$a");
     $ok(str_contains($body, 'Кто пользуется') && !str_contains($body, 'ai-client-view'), 'the manager of the service without the right: the settings, no conversation');
     $ok($get($keeper, "ai-client-view?pk=$a")[0] === 403 && $get($keeper, "ai-client-view?pk=$a&chat=$ca")[0] === 403 && $get($keeper, "ai-client-file?pk=$a&chat=$ca&path=a.txt")[0] === 403 && $lines() === 0, 'and no way to it by the address');
-    foreach (['ai-client-people', 'ai-client-site-open', 'ai-client-site-close', 'ai-client-view'] as $page) {
+    foreach (['ai-client-site-open', 'ai-client-site-close', 'ai-client-view'] as $page) {
         $ok(in_array($get($other, "$page?pk=$a")[0], [403, 404], true), "an employee without this service: $page is closed");
     }
     $ok(!in_array($get($anna, "ai-client-view?pk=$a&chat=$ca")[0], [200], true), 'the client himself has no way into the administration');
@@ -93,53 +93,62 @@ try {
     [$status, $body] = $get(1, "ai-client-view?pk=$a&chat=$ca&path=" . urlencode('site/index.html'));
     $ok($status === 200 && preg_match('/<iframe[^>]*sandbox=""/', $body) === 1 && $lines() === 3, 'on the page of the CRM — in a frame with an empty sandbox; every file is written');
 
-    // ---------- «Пробный доступ» (step К1-5) ----------
-    $section = '/cmsAiService/admin-ai-client-invite/';
+    // ---------- «Кто пользуется» and «Впустить» from the deal of a request (step К1-5) ----------
+    $ok($get(1, "ai-client-people?pk=$a")[0] === 404 && str_contains($get(1, "view?pk=$a")[1], '«Доступ и уведомления» этой карточки'), 'who uses the service is told by the block of access of the core, there is no window of our own');
     $token = static fn(string $page): string => preg_match('/name="csrf-token" content="([^"]+)"/', $page, $m) ? html_entity_decode($m[1]) : '';
-    $users[] = $guest = $person('Пробный');
+    $users[] = $guest = $person('Гость');
     $users[] = $stranger = $person('Посторонний');
-    $list = static fn(): array => (new Query())->from(ClientInvites::TABLE)->where(['user_id' => $users])->orderBy('id')->all();
-    [$status, $page] = $get(1, $section . 'create');
-    $csrf = $token($page);
-    $ok($status === 200 && $csrf !== '' && str_contains($page, 'AiClientInvite[until_at]') && $get(1, $section . 'index')[0] === 200, 'an administrator: the list and the window');
-    [, $own] = $get($keeper, 'view?pk=' . $a);
-    $as = ['_csrf' => $token($own), 'AiClientInvite' => ['user_id' => $guest, 'until_at' => '', 'note' => '']];
-    $closed = [$get($keeper, $section . 'index')[0], $get($keeper, $section . 'create')[0], $get($keeper, $section . 'create', $as)[0], $get($anna, $section . 'create', $as)[0]];
-    $ok(!array_diff($closed, [403, 302, 404]) && $list() === [] && !str_contains($own, 'admin-ai-client-invite'), 'an employee without the right and a client: no section in the menu, no way in by a direct request ' . json_encode($closed));
-    $answer = json_decode($get(1, $section . 'create', ['_csrf' => $csrf, 'AiClientInvite' => ['user_id' => $guest, 'until_at' => (string)strtotime('+3 days'), 'note' => '<b>заметка</b>', 'created_by' => $anna, 'removed_at' => 1]])[1], true);
-    $ok(($answer['success'] ?? false) === true && count($list()) === 1 && (int)$list()[0]['created_by'] === 1 && $list()[0]['removed_at'] === null && (int)$list()[0]['until_at'] > time() + 2 * 86400, 'the administrator lets a person in');
-    [, $page] = $get(1, $section . 'index');
-    $ok(str_contains($page, 'Пробный') && str_contains($page, 'Телефон не подтверждён') && str_contains($page, 'Ещё не начинал') && str_contains($page, '&lt;b&gt;заметка') && !str_contains($page, '<b>заметка'), 'the list tells about him; the note is text');
-    $answer = json_decode($get(1, $section . 'create', ['_csrf' => $csrf, 'AiClientInvite' => ['user_id' => $guest]])[1], true);
-    $ok(($answer['success'] ?? null) === false && str_contains(json_encode($answer, JSON_UNESCAPED_UNICODE), 'уже впущен') && count($list()) === 1, 'the second time — an understandable refusal');
-    $id = (int)$list()[0]['id'];
-    $ok(!in_array($get($keeper, $section . "update?pk=$id", ['_csrf' => $token($own), 'AiClientInvite' => ['note' => 'x']])[0], [200], true) && !in_array($get($keeper, $section . "delete?pk=$id", ['_csrf' => $token($own)])[0], [200], true) && $list()[0]['note'] !== 'x' && $list()[0]['removed_at'] === null, 'nor can he change or take it back');
-    $answer = json_decode($get(1, $section . "update?pk=$id", ['_csrf' => $csrf, 'AiClientInvite' => ['user_id' => $stranger, 'until_at' => '', 'note' => 'дальше']])[1], true);
-    $ok(($answer['success'] ?? false) === true && $list()[0]['note'] === 'дальше' && $list()[0]['until_at'] === null && (int)$list()[0]['user_id'] === $guest, 'the term and the note are changed, the person is not');
-    $get(1, $section . "delete?pk=$id", ['_csrf' => $csrf]);
-    $ok((int)$list()[0]['removed_by'] === 1 && $list()[0]['current'] === null && !str_contains($get(1, $section . 'index')[1], 'дальше'), 'taken back: out of the list');
-    $ok(!in_array($get(1, $section . "update?pk=$id", ['_csrf' => $csrf, 'AiClientInvite' => ['note' => 'x']])[0], [200], true) || $list()[0]['note'] === 'дальше', 'the history is not changed');
-
-    // The window from the deal a request has become.
-    $made = static function (string $ref, string $type = 'api') use ($db, &$leads, $anna): int {
-        $db->createCommand()->insert('{{%cms_lead}}', ['name' => 'SkeekS AI, доступ', 'description' => 'Заявка от человека №' . $anna, 'source_type' => $type, 'source_name' => 'SkeekS AI', 'source_ref' => $ref, 'cms_user_id' => $anna, 'created_at' => time(), 'updated_at' => time()]
-            + array_intersect_key((array)(new Query())->from('{{%cms_lead}}')->orderBy(['id' => SORT_DESC])->limit(1)->one(), ['cms_site_id' => 1, 'cms_lead_pipeline_id' => 1, 'cms_lead_stage_id' => 1, 'status' => 1, 'pipeline_id' => 1, 'stage_id' => 1]))->execute();
+    $phone($guest, '+7 926 910-00-01');
+    $own = static fn(int $user): array => array_map('intval', (new Query())->from('{{%cms_deal}}')->where(['cms_user_id' => $user, 'cms_company_id' => null])->select('id')->column());
+    $made = static function (string $ref, int $user, string $type = 'api') use ($db, &$leads): int {
+        $db->createCommand()->insert('{{%cms_lead}}', ['name' => 'SkeekS AI, доступ', 'description' => 'Заявка от человека №1', 'source_type' => $type, 'source_name' => 'SkeekS AI', 'source_ref' => $ref, 'cms_user_id' => $user, 'created_at' => time(), 'updated_at' => time()]
+            + array_intersect_key((array)(new Query())->from('{{%cms_lead}}')->orderBy(['id' => SORT_DESC])->limit(1)->one(), ['cms_site_id' => 1, 'cms_lead_pipeline_id' => 1, 'cms_lead_stage_id' => 1, 'status' => 1]))->execute();
         return $leads[] = (int)$db->lastInsertID;
     };
-    $lead = $made("skeeks-ai:$stranger:" . str_repeat('c', 16));
-    $other = $made('form-1', 'form');
+    $window = '/cmsAiService/admin-ai-unit-account/let-in';
+    $lead = $made("skeeks-ai:$guest:" . str_repeat('c', 16), $guest);
+    $other = $made('form-1', $guest, 'form');
     [$status, $page] = $get(1, "/cms/admin-cms-lead/view?pk=$lead");
-    $ok($status === 200 && str_contains($page, 'Впустить в SkeekS AI') && str_contains($page, 'Не впущен') && !str_contains($get(1, "/cms/admin-cms-lead/view?pk=$other")[1], 'Впустить в SkeekS AI'), 'the deal of a request has the action, another deal has not');
-    [$status, $page] = $get(1, $section . "create?lead=$lead");
-    $ok($status === 200 && str_contains($page, 'Посторонний') && !str_contains($page, 'AiClientInvite[user_id]'), 'the window shows the person of the request and offers no other');
-    $ok($get(1, $section . "create?lead=$other")[0] === 404 && $get(1, $section . 'create?lead=999999999')[0] === 404 && $get(1, $section . 'create?lead=1x')[0] === 404, 'a deal from elsewhere — not found');
-    $auth->assign($auth->getPermission(ClientInvites::PERMISSION), $other2 = $users[2]);
-    $auth->invalidateCache();
-    $ok(!str_contains($get($other2, $section . "create?lead=$lead")[1], 'Посторонний'), 'the right alone does not open a deal the employee does not see');
-    $answer = json_decode($get(1, $section . "create?lead=$lead", ['_csrf' => $csrf, 'AiClientInvite' => ['user_id' => $guest, 'until_at' => '', 'note' => '']])[1], true);
-    $ok(($answer['success'] ?? false) === true && (int)$list()[1]['user_id'] === $stranger, 'who is let in comes from the record of the request, whatever number is sent');
+    $ok($status === 200 && str_contains($page, 'Впустить в SkeekS AI') && str_contains($page, 'Не впущен') && !str_contains($get(1, "/cms/admin-cms-lead/view?pk=$other")[1], 'Доступ к SkeekS AI'), 'the deal of a request has the action, another deal has not');
+    [$status, $page] = $get(1, "$window?lead=$lead");
+    $csrf = $token($page);
+    preg_match('/name="AiLetIn\[form_key\]" value="([^"]+)"/', $page, $key);
+    $ok($status === 200 && str_contains($page, 'Гость') && str_contains($page, 'value="500000"') && !str_contains($page, 'AiLetIn[person]') && !str_contains($page, 'не подтверждён') && isset($key[1]), 'the window: the person of the request, units and the day of a gift, nobody to choose');
+    $ok($get(1, "$window?lead=$other")[0] === 404 && $get(1, "$window?lead=999999999")[0] === 404 && $get(1, "$window?lead=1x")[0] === 404 && $get(1, $window)[0] === 404, 'a deal from elsewhere or none — not found');
+    $form = ['form_key' => $key[1], 'units' => '100 000', 'end_date' => date('Y-m-d', time() + 5 * 86400)];
+    [, $cardOfKeeper] = $get($keeper, 'view?pk=' . $a);
+    $closed = [$get($keeper, "$window?lead=$lead", ['_csrf' => $token($cardOfKeeper), 'AiLetIn' => $form])[0], $get($anna, "$window?lead=$lead", ['_csrf' => 'x', 'AiLetIn' => $form])[0]];
+    $ok($closed === [404, 403] && $own($guest) === [], 'an employee who sees neither the deal nor the person, and a client: refused, nothing is made ' . json_encode($closed));
+    $post = ['_csrf' => $csrf, 'AiLetIn' => $form + ['person' => $stranger, 'user_id' => $stranger, 'cms_user_id' => $stranger]];
+    $answer = json_decode($get(1, "$window?lead=$lead", $post)[1], true);
+    $ok(($answer['success'] ?? false) === true && count($own($guest)) === 1 && $own($stranger) === [], 'made for the person of the request, whatever number is sent');
+    $deals = array_merge($deals, $own($guest));
+    $again = json_decode($get(1, "$window?lead=$lead", $post)[1], true);
+    $second = json_decode($get(1, "$window?lead=$lead", ['_csrf' => $csrf, 'AiLetIn' => ['form_key' => 'form:' . bin2hex(random_bytes(16))] + $form])[1], true);
+    $ok(($again['success'] ?? false) === true && ($second['success'] ?? null) === false && str_contains(json_encode($second, JSON_UNESCAPED_UNICODE), 'уже есть личная услуга') && count($own($guest)) === 1, 'the same form again changes nothing, another one is refused with words');
     [, $page] = $get(1, "/cms/admin-cms-lead/view?pk=$lead");
-    $ok(str_contains($page, 'Впущен без срока') && !str_contains($page, 'Впустить в SkeekS AI'), 'let in already: the deal says so and offers nothing');
+    $ok(str_contains($page, 'Есть личная услуга №' . $own($guest)[0]) && !str_contains($page, 'Впустить в SkeekS AI') && str_contains($page, 'Открыть услугу №'), 'the deal says so and offers the service instead of the action');
+    // An ordinary employee: the deal is his, the person is his client.
+    $users[] = $mine = $person('Клиент ведущего');
+    $db->createCommand()->insert('{{%cms_user2manager}}', ['client_id' => $mine, 'worker_id' => $keeper])->execute();
+    $lead = $made("skeeks-ai:$mine:" . str_repeat('e', 16), $mine);
+    $db->createCommand()->update('{{%cms_lead}}', ['executor_id' => $keeper], ['id' => $lead])->execute();
+    $auth->assign($auth->getPermission('cms/admin-lead'), $keeper);
+    $auth->invalidateCache();
+    [, $page] = $get($keeper, "$window?lead=$lead");
+    preg_match('/name="AiLetIn\[form_key\]" value="([^"]+)"/', $page, $key);
+    [$status, $body] = $get($keeper, "$window?lead=$lead", ['_csrf' => $token($page), 'AiLetIn' => ['form_key' => $key[1] ?? ''] + $form]);
+    $ok((json_decode($body, true)['success'] ?? false) === true && count($own($mine)) === 1, 'an employee who works with services lets in his own client, without a right of its own ' . $status . ' ' . mb_substr(strip_tags($body), 0, 200));
+    $deals = array_merge($deals, $own($mine));
+    // A contact of a company whose service he was given no access to.
+    $companies[] = $third = $company('Карточка В', [$stranger], false);
+    $deals[] = $c = $service($third, null, 'SkeekS AI В');
+    $lead = $made("skeeks-ai:$stranger:" . str_repeat('d', 16), $stranger);
+    [, $page] = $get(1, "/cms/admin-cms-lead/view?pk=$lead");
+    $answer = json_decode($get(1, "$window?lead=$lead", ['_csrf' => $csrf, 'AiLetIn' => ['form_key' => 'form:' . bin2hex(random_bytes(16))] + $form])[1], true);
+    $ok(str_contains($page, 'доступ к ней не выдан') && !str_contains($page, 'Впустить в SkeekS AI') && ($answer['success'] ?? null) === false && $own($stranger) === [], 'a contact without access: told to give it in the service, no personal one by a direct request either');
+    $allow($stranger, $c);
+    $ok(str_contains($get(1, "/cms/admin-cms-lead/view?pk=$lead")[1], 'Работает за счёт услуги №' . $c), 'access given: the deal says whose service he works in');
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n");
     $exit = 1;
@@ -149,8 +158,8 @@ try {
     $users && $db->createCommand()->delete($auth->assignmentTable, ['cms_user_id' => $users])->execute();
     $auth->invalidateCache();
     $db->createCommand('SET FOREIGN_KEY_CHECKS=0')->execute();
-    foreach ([[ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [ClientView::TABLE, ['cms_deal_id' => $deals]], [ClientInvites::TABLE, ['user_id' => $users]], ['{{%cms_lead}}', ['id' => $leads]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]], ['{{%cms_deal}}', ['id' => $deals]],
-        ['{{%cms_company2user}}', ['cms_company_id' => $companies]], ['{{%cms_company2manager}}', ['cms_company_id' => $companies]], ['{{%cms_company}}', ['id' => $companies]], ['{{%cms_user}}', ['id' => $users]]] as [$table, $where]) {
+    foreach ([[ChatApi::CHAT, ['space_deal_id' => $deals]], [Projects::TABLE, ['space_deal_id' => $deals]], [ClientView::TABLE, ['cms_deal_id' => $deals]], ['{{%cms_client_access}}', ['cms_user_id' => $users]], [Gifts::TABLE, ['user_id' => $users]], ['{{%cms_user_phone}}', ['cms_user_id' => $users]], ['{{%cms_lead}}', ['id' => $leads]], [UnitAccount::ENTRY, ['account_id' => $accounts]], [UnitAccount::ACCOUNT, ['id' => $accounts]], ['{{%cms_deal}}', ['id' => $deals]],
+        ['{{%cms_company2user}}', ['cms_company_id' => $companies]], ['{{%cms_company2manager}}', ['cms_company_id' => $companies]], ['{{%cms_company}}', ['id' => $companies]], ['{{%cms_user2manager}}', ['client_id' => $users]], ['{{%cms_user}}', ['id' => $users]]] as [$table, $where]) {
         reset($where) && $db->createCommand()->delete($table, $where)->execute();
     }
     $db->createCommand('SET FOREIGN_KEY_CHECKS=1')->execute();

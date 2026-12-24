@@ -16,13 +16,11 @@ use skeeks\cms\ai\service\Approval;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ChatList;
 use skeeks\cms\ai\service\ChatMove;
-use skeeks\cms\ai\service\ClientInvites;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\ClientView;
 use skeeks\cms\ai\service\ClientRequests;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ExecutorClient;
-use skeeks\cms\ai\service\models\AiClientInvite;
 use skeeks\cms\ai\service\ProjectLinks;
 use skeeks\cms\ai\service\ProjectRulesStore;
 use skeeks\cms\ai\service\Projects;
@@ -193,8 +191,7 @@ try {
     $params['client']['users'] = [$anna, $boris, $vera, 1];
     $ok(array_column(Clients::profiles(), 'key') === ['personal'] && $code(fn() => Clients::open((string)$a)) === 404, 'listed, but the service type is not open to clients: no profile of a company');
     $openType();
-    $ok(Yii::$app->dealAccess->level($anna, $a, Clients::AREA) === 0 && Yii::$app->dealAccess->level($anna, $a, 'tasks') === 0 && !(new Query())->from('{{%cms_client_access}}')->where(['cms_user_id' => $anna])->exists(),
-        'all contacts use the service, yet nobody is given a right in dealAccess');
+    $ok(Yii::$app->dealAccess->level($anna, $a, Clients::AREA) === Clients::LEVEL && Yii::$app->dealAccess->level($anna, $a, 'tasks') === 0, 'a grant of the area on the company opens the area of its service and nothing else');
     $as($clerk);
     $params['client']['users'][] = $clerk;
     $ok(array_column(Clients::profiles(), 'kind') === ['personal'], 'an employee who is no contact has no profile of the company');
@@ -371,7 +368,7 @@ try {
     ClientSiteTarget::$clients = [1 => $first, 2 => $second, 3 => $first];
     $as($anna, $a);
     $ok(ProjectTargets::choice() === [] && ProjectTargets::search() === [] && $code(fn() => ProjectTargets::set($pa, 'quick_site:1')) === 404, 'a site of the client the studio has not opened — not found');
-    $ok($code(fn() => Clients::openSite($a, 'quick_site:1')) === 404 && $code(fn() => Clients::setPeople($a, Clients::CHOSEN)) === 404 && $code(fn() => Clients::sites($a)) === 404, 'a client opens nothing to himself');
+    $ok($code(fn() => Clients::openSite($a, 'quick_site:1')) === 404 && $code(fn() => Clients::sites($a)) === 404, 'a client opens nothing to himself');
     $as($clerk);
     $ok($code(fn() => Clients::openSite($a, 'quick_site:1')) === 404, 'an employee without the right to the service — neither');
     $as(1);
@@ -434,14 +431,14 @@ try {
         $db->createCommand()->update('{{%cms_deal}}', $was, ['id' => $a])->execute();
     }
 
-    // ---------- the circle of people ----------
-    $as(1);
-    Clients::setPeople($a, Clients::CHOSEN);
+    // ---------- access is given and taken by dealAccess ----------
+    foreach (CmsClientAccess::find()->andWhere(['cms_company_id' => $first])->all() as $given) {
+        $given->delete();
+    }
     $as($anna);
-    $ok($code(fn() => Clients::open((string)$a)) === 404, 'only the chosen ones: a contact without a grant has no profile');
-    $grant = new CmsClientAccess(['cms_user_id' => $anna, 'cms_deal_id' => $a]);
-    $grant->setLevels([Clients::AREA => Clients::LEVEL]);
-    $ok($grant->save() && Clients::open((string)$a) === (string)$a && Yii::$app->dealAccess->level($anna, $a, 'tasks') === 0, 'a grant of the area gives it, and nothing else of the service');
+    $ok($code(fn() => Clients::open((string)$a)) === 404, 'a contact of the company without a given access has no profile');
+    $allow($anna, $a);
+    $ok(Clients::open((string)$a) === (string)$a && Yii::$app->dealAccess->level($anna, $a, 'tasks') === 0, 'a grant of the area gives it, and nothing else of the service');
     $as($boris);
     $ok($code(fn() => Clients::open((string)$a)) === 404, 'the others still have none');
     $as($anna, $a);
@@ -449,8 +446,6 @@ try {
     Yii::$app->dealAccess->saveDealOpenLevels(skeeks\cms\models\CmsDeal::findOne($a), [Clients::AREA => 0]);
     $ok($code(fn() => ChatApi::chat($ca)) === 404, 'the service closed in its card is closed to everybody, a grant or not');
     $db->createCommand()->delete('{{%cms_deal_area}}', ['cms_deal_id' => $a])->execute();
-    $as(1);
-    Clients::setPeople($a, Clients::ALL);
 
     // ---------- taken out of the company ----------
     $as($anna, $a);
@@ -467,39 +462,9 @@ try {
     $as($vera);
     $ok(Clients::open((string)$b) === (string)$b, 'taken off the list of the door: the service of his company lets him in');
 
-    // ---------- the end of a trial access in the middle of a run ----------
-    $guest = $person('Пробный');
-    $phone($guest, '+7 000 777-00-01');
-    $as(1);
-    $invite = new AiClientInvite(['user_id' => $guest, 'until_at' => time() + 86400]);
-    $ok($invite->save(), 'let in for a trial');
-    $as($guest);
-    $ok(Clients::open() === 'personal', 'the person comes in');
-    $handed = $send();
-    $own = (int)Space::current();
-    $execute($handed['id']);
-    $ok($run($handed['id'])['lease'] !== null && $bridge('agentStart', $handed['id']) !== [], 'his run is at the executor');
-    $db->createCommand()->update(ClientInvites::TABLE, ['until_at' => time() - 1], ['id' => $invite->id])->execute();
-    $as($guest);
-    $ok($code(fn() => Clients::open((string)$own)) === 403 && $code(fn() => Clients::open()) === 403, 'the term is over: the door is closed at the next request');
-    Space::enter($own);
-    $ok($code(fn() => $send(['chatId' => $handed['chatId']])) === 403 && $code(fn() => ChatApi::chat($handed['chatId'])) === 403, 'no orders and no reading, also in a profile opened before');
-    $execute($handed['id']);
-    $ok(in_array($run($handed['id'])['status'], ChatApi::ACTIVE, true) && $bridge('agentHeartbeat', $handed['id']) !== [], 'the run the executor has goes on: the observer and the bridge serve it');
-    $bridge('agentFinish', $handed['id'], ['text' => 'Готово, срок вышел']);
-    $ok($run($handed['id'])['status'] === 'succeeded' && (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $handed['chatId'], 'text' => 'Готово, срок вышел'])->exists(), 'and ends with its answer in the chat');
-    $ok($code(fn() => $bridge('agentHeartbeat', $handed['id'])) === 403, 'after that its key opens nothing');
-    $db->createCommand()->update(ClientInvites::TABLE, ['until_at' => time() + 86400], ['id' => $invite->id])->execute();
-    $as($guest, $own);
-    $ok(count(ChatApi::chat($handed['chatId'])['history']) === 2, 'the term is prolonged: his chats are where they were');
-    $queued = $send(['chatId' => $handed['chatId']]);
-    $as(1);
-    $invite->delete();
-    $execute($queued['id']);
-    $ok($run($queued['id'])['status'] === 'failed' && (int)$run($queued['id'])['deliveries'] === 0, 'taken back: a run still waiting in the queue is not handed over');
     $params['client']['everyone'] = true;
-    $as($guest);
-    $ok(Clients::open() === (string)$own, '«for all» is a setting of its own');
+    $params['client']['users'] = [];
+    $ok(Clients::open((string)$b) === (string)$b, 'and with an empty list and the door open to all as well');
 
     // ---------- the look of the studio ----------
     $lines = static fn(): int => (int)(new Query())->from(ClientView::TABLE)->count();

@@ -79,7 +79,7 @@ if (!empty($params['cmsAi']['units'])) {
 if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
     $config['components']['dealAccess']['areas'][Clients::AREA] = [
         'name' => 'SkeekS AI', 'levels' => [Clients::LEVEL => 'Пользоваться'], 'priority' => 700,
-        'hint' => 'Чат с помощником за счёт юнитов услуги. Если услугой пользуются все контакты компании, отдельно выдавать не нужно',
+        'hint' => 'Входить в чат с помощником и давать поручения за счёт юнитов услуги',
     ];
     // The key of the site with the chat: a resource of its own with one scope (ClientSite, step К1-2).
     $config['components']['oauth2Server'] = [

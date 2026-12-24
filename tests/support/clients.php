@@ -70,7 +70,17 @@ $person = static function (string $name, bool $worker = false) use ($db, &$n): i
 $phone = static function (int $user, string $value, bool $approved = true) use ($db): void {
     $db->createCommand()->insert('{{%cms_user_phone}}', ['cms_user_id' => $user, 'cms_site_id' => Yii::$app->skeeks->site->id, 'value' => $value, 'is_approved' => (int)$approved, 'created_at' => time(), 'updated_at' => time()])->execute();
 };
-$company = static function (string $name, array $contacts) use ($db): int {
+/** Access of a person to a service or, with a company instead, to all its services: the area of SkeekS AI, [area => level] or 'full'. */
+$allow = static function (int $user, ?int $deal, ?int $company = null, $what = null): skeeks\cms\models\CmsClientAccess {
+    $grant = new skeeks\cms\models\CmsClientAccess(['cms_user_id' => $user, 'cms_deal_id' => $deal, 'cms_company_id' => $company, 'is_full' => $what === 'full' ? 1 : 0]);
+    $what === 'full' || $grant->setLevels($what ?? [Clients::AREA => Clients::LEVEL]);
+    if (!$grant->save()) {
+        throw new RuntimeException(implode(' ', $grant->getFirstErrors()));
+    }
+    return $grant;
+};
+/** A company whose contacts may use its SkeekS AI services; $access false — they are only contacts. */
+$company = static function (string $name, array $contacts, bool $access = true) use ($db, $allow): int {
     $db->createCommand()->insert('{{%cms_company}}', ['name' => $name, 'created_by' => 1, 'created_at' => time()])->execute();
     $id = (int)$db->lastInsertID;
     foreach ($contacts as $user) {
@@ -78,6 +88,7 @@ $company = static function (string $name, array $contacts) use ($db): int {
         if (!$link->save()) {
             throw new RuntimeException(implode(' ', $link->getFirstErrors()));
         }
+        $access && $allow($user, null, $id);
     }
     return $id;
 };

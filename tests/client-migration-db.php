@@ -108,28 +108,6 @@ try {
         $ok($limit > 5 && $limit < 60, $method . ' stopped before each of ' . ($limit - 1) . ' statements and finished by the next one');
         $method === 'safeUp' || $run('safeUp');
     }
-    // ---------- trial access (m261227_100000) ----------
-    $class = 'm261227_100000_ai_client_invites';
-    require_once Yii::getAlias('@skeeks/cms/ai/service/migrations') . '/' . $class . '.php';
-    $run = static fn(string $method, int $limit = 0): ?string => $harness->run($db, $class, $method, $limit);
-    $table = 'cms_ai_client_invite';
-    $db->createCommand("DROP TABLE IF EXISTS `$table`")->execute();
-    $without = $schema();
-    $ok($run('safeUp') === null && ($with = $schema()) !== $without && $run('safeUp') === null && $schema() === $with, 'the list of trial access: up, again — nothing more');
-    $db->createCommand()->insert($table, ['user_id' => 1, 'created_at' => 1])->execute();
-    $twice = false;
-    try {
-        $db->createCommand()->insert($table, ['user_id' => 1, 'created_at' => 2])->execute();
-    } catch (yii\db\IntegrityException $e) {
-        $twice = true;
-    }
-    $db->createCommand()->update($table, ['current' => null], ['user_id' => 1])->execute();
-    $db->createCommand()->insert($table, ['user_id' => 1, 'created_at' => 3])->execute();
-    $db->createCommand()->update($table, ['current' => null], ['user_id' => 1])->execute();
-    $ok($twice && (int)(new Query())->from($table)->where(['user_id' => 1])->count('*', $db) === 2, 'one access of a person at a time, any number of former ones');
-    $ok($run('safeDown') !== null && $schema() === $with, 'the down is refused while the list has rows');
-    $db->createCommand()->delete($table)->execute();
-    $ok($run('safeDown') === null && $schema() === $without && $run('safeDown') === null, 'empty: taken away');
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n");
     $exit = 1;
