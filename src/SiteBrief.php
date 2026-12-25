@@ -59,7 +59,7 @@ final class SiteBrief
     private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
     /** The order of the card, the first ones are always there when they are needed. */
     private const CARD = ['about.what', 'about.name', 'content.date', 'contact.address', 'contact.hours', 'contact.phone', 'contact.email', 'contact.messenger', 'goal.action', 'content.experience', 'content.works', 'content.services',
-        'content.goods', 'content.program', 'photos', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
+        'content.goods', 'content.program', 'photos', 'look.mood', 'look.avoid', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
 
     // ---------- the scheme ----------
 
@@ -111,7 +111,12 @@ final class SiteBrief
                 return is_array($value) && $value && !array_filter($value, static fn($v) => !is_string($v) || !isset($more[$v])) ? array_values(array_unique($value)) : throw $wrong('список из: ' . implode(', ', array_keys($more)) . '.');
             case 'list':
                 $value = is_string($value) ? [$value] : $value;
-                return is_array($value) && $value && count($value) <= 20 ? array_values(array_map(static fn($v) => $text($v, $more), $value)) : throw $wrong('список до 20 строк.');
+                $value = is_array($value) && $value && count($value) <= 20 ? array_values(array_map(static fn($v) => $text($v, $more), $value)) : throw $wrong('список до 20 строк.');
+                if ($field === 'pages.list') {
+                    // The card is read by a person: names of pages, not their addresses.
+                    $value = array_map(static fn(string $v) => $v === '/' ? 'Главная' : ($v[0] === '/' ? throw $wrong('названия страниц, а не адреса: «Контакты», а не /contacts.') : $v), $value);
+                }
+                return $value;
         }
         if (!is_array($value) || !$value || count($value) > self::ITEMS || !array_is_list($value)) {
             throw $wrong('список от 1 до ' . self::ITEMS . ' строк.');
@@ -303,8 +308,21 @@ final class SiteBrief
             'one' => $more[$value] ?? $value,
             'many' => implode(', ', array_map(static fn($v) => $more[$v] ?? $v, $value)),
             'list' => implode(', ', $value),
-            'items' => implode('; ', array_map(static fn(array $i) => $i['title'] . (isset($i['price']) ? ' — ' . $i['price'] : '') . (isset($i['year']) ? ', ' . $i['year'] : ''), $value)),
+            'items' => implode("\n", array_map(static fn(array $i) => self::line($field, $i), $value)),
             default => $value,
+        };
+    }
+
+    /** One entry as a person looks for it: a programme by the time, experience by the years and the place, works by the year and the part in them, the rest by the price. */
+    private static function line(string $field, array $i): string
+    {
+        $join = static fn(string $with, array $parts): string => implode($with, array_filter($parts, static fn($v) => ($v ?? '') !== ''));
+        return match ($field) {
+            'content.program' => $join(' — ', [$i['time'] ?? null, $join(', ', [$i['title'], $i['place'] ?? null])]),
+            'content.experience', 'content.education' => $join(' — ', [$i['year'] ?? null, $join(', ', [$i['title'], $i['role'] ?? null, $i['place'] ?? null])]),
+            'content.works' => $join(', ', [$i['title'], $i['role'] ?? null, $i['year'] ?? null]),
+            'content.reviews' => $join(' — ', [$i['title'], mb_strimwidth($i['text'] ?? '', 0, 120, '…')]),
+            default => $join(' — ', [$i['title'], $i['price'] ?? null]),
         };
     }
 
@@ -361,6 +379,7 @@ final class SiteBrief
         return ['kind' => $brief['kind'], 'words' => $brief['words'], 'fields' => array_map(static fn(array $f) => ['value' => $f['v'], 'from' => $f['from']] + (isset($f['note']) ? ['check' => $f['note']] : []), self::current($brief)),
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
+            'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
             'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
     }
 
@@ -424,7 +443,7 @@ final class SiteBrief
     {
         $taste = self::taste($brief);
         $fit = SiteLook::fit($taste);
-        $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
+        $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'fonts', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
         if (!$brief['look'] || $bad) {
             // What still agrees stays: a word about the colour does not change the first screen.
             $fixed = $brief['look'] ? array_diff_key($brief['look'], array_flip($bad)) : [];

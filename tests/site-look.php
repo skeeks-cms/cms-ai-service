@@ -91,6 +91,8 @@ $ok(SiteLook::words($look)['palette']['dark'], 'asked for a dark one — a dark 
 $fit = SiteLook::fit(['kind' => 'resume', 'photos' => false]);
 $ok(!array_intersect($fit['hero'], ['split', 'cover', 'band', 'trio']) && count($fit['hero']) >= 5 && !in_array('zoom', $fit['motion'], true), 'no photos — first screens and motions that need none, ' . count($fit['hero']) . ' of them');
 $ok(!in_array('letter', SiteLook::fit(['kind' => 'shop', 'photos' => false])['hero'], true), 'a shop does not open with a letter');
+$night = SiteLook::fit(['kind' => 'event', 'moods' => ['warm']])['palette'];
+$ok(!in_array('night', $night, true) && !in_array('steel', $night, true) && count($night) >= 4, 'asked for warmth — no night blue: ' . implode(', ', $night));
 $fixed = SiteLook::pick(['kind' => 'venue', 'photos' => true, 'fixed' => ['hero' => 'cover']], [['hero' => 'cover'] + $look], 'y');
 $ok($fixed['hero'] === 'cover', 'a first screen named by the person stays, however often it was');
 $again = SiteLook::pick(['kind' => 'venue', 'photos' => true], [], 'z', [$look]);

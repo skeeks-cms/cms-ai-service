@@ -150,7 +150,10 @@ final class SiteLook
         $tone = $for['tone'] ?? '';
         $palettes = array_filter(self::PALETTE, static fn(array $p) => $tone === '' || $p['dark'] === ($tone === 'dark'));
         $hue = array_filter($palettes, static fn(array $p) => ($for['hue'] ?? '') === $p['hue']);
-        $fit['palette'] = array_keys($hue ?: $palettes);
+        $palettes = $hue ?: $palettes;
+        // «Тепло» is not a night blue: a mood named by the person or seen in his words rules the colour while there is enough to choose from.
+        $mood = array_filter($palettes, static fn(array $p) => array_intersect($p['moods'], $for['moods'] ?? []));
+        $fit['palette'] = array_keys(count($mood) >= 4 ? $mood : $palettes);
         if (empty($for['photos'])) {
             $fit['motion'] = array_values(array_diff($fit['motion'], ['zoom', 'mask']));
         }

@@ -248,6 +248,28 @@ try {
     $ok($b['brief']['look']['hero']['shape'] === 'none' && $b['brief']['look']['fonts'] === $new['fonts'], 'no photos after all: only what needs them is chosen anew');
     $bridge('agentFinish', $id, ['text' => 'x']);
 
+    // ---------- what the card says ----------
+    [$p, $chat, $id] = $begin('Юбилей');
+    $b = $tell($id, ['kind' => 'event', 'set' => array_merge($said(['about.what' => 'юбилей', 'content.date' => '20 июня', 'contact.address' => 'Липовая, 7', 'contact.phone' => '84951112233', 'look.mood' => ['warm'], 'look.avoid' => 'пафос',
+        'content.program' => [['title' => 'Сбор', 'time' => '15:30'], ['title' => 'Ужин', 'time' => '17:00', 'place' => 'терраса']]]), [['field' => 'pages.list', 'value' => ['/', 'Программа'], 'from' => 'chosen']])]);
+    $card = $rows($chat);
+    $ok($card['Программа']['value'] === "15:30 — Сбор\n17:00 — Ужин, терраса" && $card['Страницы']['value'] === 'Главная, Программа' && $card['Настроение']['value'] === 'тёплое' && $card['Чего не хочется']['value'] === 'пафос', 'a programme by the time, pages by their names, the wishes about the look are on the card');
+    $b = $tell($id, ['set' => [['field' => 'pages.list', 'value' => ['/', '/contacts'], 'from' => 'chosen']]]);
+    $ok(str_contains($b['told'][0], 'а не адреса') && $rows($chat)['Страницы']['value'] === 'Главная, Программа', 'an address is no name of a page');
+    $b = $tell($id, ['build' => true]);
+    $ok($b['brief']['act'] === 'come' && in_array('расписан', $b['brief']['common'], true), 'the executor knows the main action and what every event has');
+    $warm = static fn(array $look): bool => in_array($look['palette']['say'], array_map(static fn($c) => SiteLook::title('palette', $c), SiteLook::fit(['moods' => ['warm']])['palette']), true);
+    $ok($warm($b['brief']['look']), '«тепло» rules the colour: ' . $b['brief']['look']['palette']['say']);
+    $b = $tell($id, ['set' => $said(['look.mood' => ['strict']])]);
+    $strict = array_map(static fn($c) => SiteLook::title('palette', $c), SiteLook::fit(['moods' => ['strict']])['palette']);
+    $ok(in_array($b['brief']['look']['palette']['say'], $strict, true), 'a mood said later changes what no longer agrees with it');
+    $bridge('agentFinish', $id, ['text' => 'x']);
+    [$p, $chat, $id] = $begin('Резюме');
+    $tell($id, ['kind' => 'resume', 'set' => $said(['about.what' => 'архитектор', 'content.experience' => [['title' => 'Архитектор', 'place' => 'Бюро «Линия»', 'year' => '2018–2024']], 'content.works' => [['title' => 'Дом у озера', 'year' => '2019', 'role' => 'проект целиком']]])]);
+    $card = $rows($chat);
+    $ok($card['Опыт']['value'] === '2018–2024 — Архитектор, Бюро «Линия»' && $card['Работы']['value'] === 'Дом у озера, проект целиком, 2019', 'experience by the years and the place, works by the part in them');
+    $bridge('agentFinish', $id, ['text' => 'x']);
+
     // ---------- the former way ----------
     [$p, $chat, $id] = $begin('Старый исполнитель');
     $s = $bridge('agentStart', $id);
