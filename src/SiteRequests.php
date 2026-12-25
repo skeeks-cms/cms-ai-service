@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace skeeks\cms\ai\service;
 
 use skeeks\cms\models\CmsLead;
+use skeeks\cms\models\CmsLeadEmail;
 use skeeks\cms\models\CmsLeadPhone;
 use skeeks\cms\services\CmsLeadService;
 use Yii;
@@ -54,8 +55,12 @@ final class SiteRequests
      * $data: `key` — the site's key of this request, a repeat makes nothing; `visitor` — a hash of the visitor's address made by the site,
      * the address itself is not sent; `text` — the site he wants; `name`, `phone`; `consent` — [accepted: true, document, version];
      * `page` — the address of the page, `utm` — its marks; both optional.
+     *
+     * $brief — of a talk with the assistant (SiteTalk): `rows` of the card, `missing`, `data` by the scheme of SiteBrief, `text` — words of the
+     * person when there is something the brief has not, `consent` to the talk. Then a mail is enough instead of a phone, and the limits of an
+     * address and the same words are the talk's own.
      */
-    public static function create(array $data): void
+    public static function create(array $data, ?array $brief = null): void
     {
         $key = $data['key'] ?? null;
         $visitor = $data['visitor'] ?? null;
@@ -63,8 +68,8 @@ final class SiteRequests
             throw new BadRequestHttpException('Некорректная заявка.');
         }
         $consent = ClientRequests::consent($data['consent'] ?? null);
-        $text = self::words($data['text'] ?? '', self::TEXT, 'Описание сайта слишком длинное: оставьте до ' . self::TEXT . ' знаков.', true);
-        if (mb_strlen($text) < 3) {
+        $text = $brief !== null ? $brief['text'] : self::words($data['text'] ?? '', self::TEXT, 'Описание сайта слишком длинное: оставьте до ' . self::TEXT . ' знаков.', true);
+        if ($brief === null && mb_strlen($text) < 3) {
             throw new BadRequestHttpException('Напишите хотя бы пару слов о сайте.');
         }
         $name = self::words($data['name'] ?? '', 100, 'Слишком длинное имя.');
@@ -72,18 +77,17 @@ final class SiteRequests
             throw new BadRequestHttpException('Напишите, как к вам обращаться.');
         }
         $phone = new CmsLeadPhone(['value' => self::words($data['phone'] ?? '', 40, 'Проверьте номер телефона.')]);
-        if ($phone->value === '' || !$phone->validate(['value'])) {
+        $email = new CmsLeadEmail(['value' => $brief !== null ? self::words($data['email'] ?? '', 120, 'Проверьте адрес почты.') : '']);
+        if ($brief !== null && $phone->value === '' && $email->value === '') {
+            throw new BadRequestHttpException('Оставьте телефон или почту, чтобы мы могли ответить.');
+        }
+        if (($phone->value === '' && $email->value === '') || ($phone->value !== '' && !$phone->validate(['value']))) {
             throw new BadRequestHttpException('Проверьте номер телефона.');
         }
-        $page = self::words($data['page'] ?? '', 1000, 'Некорректная заявка.');
-        $page = preg_match('~^https?://[^\s<>"\'\\\\]+$~D', $page) ? $page : '';
-        $utm = [];
-        foreach (self::UTM as $mark) {
-            $value = is_array($data['utm'] ?? null) ? ($data['utm'][$mark] ?? null) : null;
-            if (is_string($value) && mb_check_encoding($value, 'UTF-8') && trim($value) !== '') {
-                $utm[$mark] = mb_substr((string)preg_replace('/\p{C}+/u', ' ', trim($value)), 0, 255);
-            }
+        if ($email->value !== '' && !$email->validate(['value'])) {
+            throw new BadRequestHttpException('Проверьте адрес почты.');
         }
+        [$page, $utm] = self::origin($data);
 
         $db = Yii::$app->db;
         if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 10)', [':n' => self::LOCK])->queryScalar()) {
@@ -95,9 +99,10 @@ final class SiteRequests
             if (self::sent()->andWhere(['like', 'l.source_ref', '%:' . strtr($key, ['_' => '\_']), false])->exists()) {
                 return;
             }
-            $samePhone = self::sent()->innerJoin(['p' => CmsLeadPhone::tableName()], 'p.cms_lead_id = l.id')->andWhere(['p.value' => $phone->value])->andWhere(['>=', 'l.created_at', $today]);
+            $by = $phone->value !== '' ? $phone : $email;
+            $samePhone = self::sent()->innerJoin(['p' => $by::tableName()], 'p.cms_lead_id = l.id')->andWhere(['p.value' => $by->value])->andWhere(['>=', 'l.created_at', $today]);
             // The page opened anew has another key, but the same words with the same phone are the same request.
-            foreach ((clone $samePhone)->select('l.source_data')->column() as $source) {
+            foreach ($brief !== null ? [] : (clone $samePhone)->select('l.source_data')->column() as $source) {
                 if ((json_decode((string)$source, true)['text'] ?? null) === $text) {
                     return;
                 }
@@ -105,7 +110,7 @@ final class SiteRequests
             $config = (array)(Clients::params()['siteRequests'] ?? []);
             $limit = static fn(string $name, int $default): int => is_numeric($config[$name] ?? null) ? max(0, (int)$config[$name]) : $default;
             if ((int)(clone $samePhone)->count() >= $limit('perPhone', self::PER_PHONE)
-                || (int)self::sent($visitor . ':')->andWhere(['>=', 'l.created_at', $today])->count() >= $limit('perVisitor', self::PER_VISITOR)) {
+                || ($brief === null && (int)self::sent($visitor . ':')->andWhere(['>=', 'l.created_at', $today])->count() >= $limit('perVisitor', self::PER_VISITOR))) {
                 throw new TooManyRequestsHttpException('Ваши заявки уже у нас, мы ответим. Новую можно отправить завтра.');
             }
             if ((int)self::sent()->andWhere(['>=', 'l.created_at', $today])->count() >= $limit('perDay', self::PER_DAY)) {
@@ -115,14 +120,38 @@ final class SiteRequests
             (new CmsLeadService())->createFromSource([
                 'source_type' => CmsLead::SOURCE_API, 'source_name' => 'SkeekS Сайт', 'source_ref' => self::REF . $visitor . ':' . $key, 'source_url' => $page !== '' ? $page : null,
                 'name' => 'SkeekS Сайт: ' . $name,
-                'description' => "Человек описал сайт:\n" . $text . "\n\nСогласие на обработку данных: " . UnitAccount::format('d.m.Y H:i', $consent['at']) . ', версия «' . $consent['version'] . '», документ ' . $consent['document'],
-                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'consent' => $consent, 'utm' => $utm],
+                'description' => ($brief !== null ? self::brief($brief) : "Человек описал сайт:\n" . $text) . "\n\nСогласие на обработку данных: " . UnitAccount::format('d.m.Y H:i', $consent['at']) . ', версия «' . $consent['version'] . '», документ ' . $consent['document'],
+                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'consent' => $consent, 'utm' => $utm] + ($brief !== null ? ['email' => $email->value, 'talk_consent' => $brief['consent'], 'brief' => $brief['data']] : []),
                 'executor_id' => ClientRequests::executor($config['executor'] ?? null),
-                'phones' => [['value' => $phone->value, 'name' => $name]],
+                'phones' => $phone->value !== '' ? [['value' => $phone->value, 'name' => $name]] : [],
+                'emails' => $email->value !== '' ? [['value' => $email->value, 'name' => $name]] : [],
             ]);
         } finally {
             $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::LOCK])->queryScalar();
         }
+    }
+
+    /** The address of the page and its marks, whatever has come. @return array{0:string,1:array<string,string>} */
+    public static function origin(array $data): array
+    {
+        $page = self::words($data['page'] ?? '', 1000, 'Некорректная заявка.');
+        $page = preg_match('~^https?://[^\s<>"\'\\\\]+$~D', $page) ? $page : '';
+        $utm = [];
+        foreach (self::UTM as $mark) {
+            $value = is_array($data['utm'] ?? null) ? ($data['utm'][$mark] ?? null) : null;
+            if (is_string($value) && mb_check_encoding($value, 'UTF-8') && trim($value) !== '') {
+                $utm[$mark] = mb_substr((string)preg_replace('/\p{C}+/u', ' ', trim($value)), 0, 255);
+            }
+        }
+        return [$page, $utm];
+    }
+
+    /** The brief of a talk for an employee: the lines of the card, then what is not there and the words of the person. */
+    private static function brief(array $brief): string
+    {
+        $lines = array_map(static fn(array $row): string => $row['title'] . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
+        return ($brief['missing'] ? 'Разговор с ИИ-помощником не закончен. Не хватает: ' . implode('; ', $brief['missing']) . '.' : 'Бриф сайта, собран в разговоре с ИИ-помощником.')
+            . ($lines ? "\n\n" . implode("\n", $lines) : '') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '');
     }
 
     /** ClientRequests::text() with words of its own for a refusal. */

@@ -6,6 +6,7 @@ namespace skeeks\cms\ai\service\controllers;
 
 use skeeks\cms\ai\service\ClientCrmActions;
 use skeeks\cms\ai\service\EngineLimitsView;
+use skeeks\cms\ai\service\SiteTalkView;
 use skeeks\cms\ai\service\models\AiUnitAccount;
 use skeeks\cms\ai\service\models\AiUnitAccountQuery;
 use skeeks\cms\ai\service\UnitAccount;
@@ -117,11 +118,12 @@ class AdminAiUnitAccountController extends BackendModelStandartController
                 'callback' => static fn($action) => AdminAiUnitEntryController::renderTab($action),
             ],
             EngineLimitsView::LIFT => EngineLimitsView::liftAction(),
+            SiteTalkView::SWITCH => SiteTalkView::switchAction(),
             'index' => [
                 'name' => 'Список',
                 // Limits of the connections, for administrators.
                 'on beforeRender' => static function (Event $event) {
-                    $event->content = EngineLimitsView::render() . $event->content;
+                    $event->content = EngineLimitsView::render() . SiteTalkView::render() . $event->content;
                 },
                 'emptyState' => [
                     'title' => 'Услуг SkeekS AI пока нет',

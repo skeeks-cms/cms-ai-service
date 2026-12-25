@@ -74,6 +74,24 @@ final class SiteBrief
         return !isset(self::FIELDS[$field]) ? null : ($field === 'shop.needs' ? [2 => SiteKinds::beyond()] : []) + self::FIELDS[$field] + [2 => null];
     }
 
+    /** Every field in words: its name and what may be written there, for a model without the tool (SiteTalkRules). @return array<string, string> */
+    public static function describe(): array
+    {
+        $result = [];
+        foreach (self::fields() as $field) {
+            [$title, $type, $more] = self::field($field);
+            $list = is_array($more) ? implode(', ', array_map(static fn($k, $v) => $k . ' (' . $v . ')', array_keys($more), $more)) : '';
+            $result[$field] = $title . match ($type) {
+                'one' => ': одно из ' . $list,
+                'many' => ': список из ' . $list,
+                'list' => ': список строк',
+                'items' => ': список {title, ещё можно ' . implode(', ', array_slice(array_keys(self::ITEM), 1)) . '}',
+                default => ', до ' . $more . ' знаков',
+            };
+        }
+        return $result;
+    }
+
     /** @return string[] */
     public static function fields(): array
     {

@@ -1,0 +1,9 @@
+/* «Разговоры на SkeekS Сайт»: for administrators, above the list of services. Colours — semantic tokens, both themes. */
+.sx-site-talk { margin-bottom: 16px; }
+.sx-site-talk__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 12px; }
+.sx-site-talk__head form { margin: 0; }
+.sx-site-talk__days { overflow-x: auto; }
+.sx-site-talk__table { width: 100%; min-width: 720px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sx-site-talk__table th, .sx-site-talk__table td { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--sx-color-border); text-align: left; vertical-align: top; }
+.sx-site-talk__table th { font-weight: 500; }
+.sx-site-talk__table thead th { color: var(--sx-color-text-muted); font-size: 12px; }

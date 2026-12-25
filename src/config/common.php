@@ -12,6 +12,8 @@ use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
+use skeeks\cms\ai\service\SiteTalk;
+use skeeks\cms\ai\service\SiteTalkJobHandler;
 use skeeks\cms\ai\service\CrmLinkKind;
 use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\Gifts;
@@ -90,6 +92,18 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
         // does not know `ownApps` yet ignores nothing here by accident: the pair is released together (composer.json).
         'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params)],
     ];
+    // Talks with guests of skeeks-site.ru live for a day (SiteTalk). Off or on, what is over is removed.
+    $config['components']['jobRegistry']['types'][SiteTalk::JOB_TYPE] = [
+        'type' => SiteTalk::JOB_TYPE, 'handler' => SiteTalkJobHandler::class, 'queue' => 'maintenance',
+        'title' => 'SkeekS Сайт: удаление разговоров старше суток', 'maxAttempts' => 1, 'idempotent' => true,
+        'timeout' => 120, 'leaseSeconds' => 150, 'overlapPolicy' => 'skip',
+        'permission' => \skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS,
+        'resourceKey' => static function () { return SiteTalk::JOB_TYPE; },
+        'dedupKey' => static function () { return SiteTalk::JOB_TYPE; },
+    ];
+    if (class_exists(\skeeks\cms\agent\CmsAgentComponent::class)) {
+        $config['components']['cmsAgent']['jobs'][SiteTalk::JOB_TYPE] = ['jobType' => SiteTalk::JOB_TYPE, 'name' => 'SkeekS Сайт: удаление разговоров старше суток', 'interval' => 600];
+    }
     $config['components']['notifications']['kinds'][Gifts::KIND_LIMIT] = ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
 }
 

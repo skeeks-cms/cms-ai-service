@@ -1,0 +1,689 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use Yii;
+use yii\db\Expression;
+use yii\db\Query;
+use yii\web\BadRequestHttpException;
+use yii\web\ConflictHttpException;
+use yii\web\HttpException;
+use yii\web\NotFoundHttpException;
+use yii\web\ServiceUnavailableHttpException;
+
+/**
+ * A talk of a guest of skeeks-site.ru with the assistant before the sign-in (docs/site-talk.md; platform-plan hosting/skeeks-site-talk.md). The
+ * site speaks for the guest and signs with its secret, as in SiteRequests. The words are asked of the executor's light call (POST /talk), the
+ * brief, what is needed and readiness are SiteBrief's and SiteKinds', the deal is SiteRequests'. No person's units are spent.
+ *
+ *   state {key?}                                   is it on; the talk of the key as the page shows it
+ *   say   {key, id, text, terms?, consent?, …}     a message; the first one, with a consent, begins the talk
+ *   save  {key, field, value}                      a line corrected by the person, without the model
+ *   send  {key, name, phone|email, consent, text?} the deal, once
+ *   drop  {key}                                    the words are erased now
+ *
+ * The talk is encrypted with the key, the database has only its hash: neither the CRM nor a backup of its base can read it. An alien key, an
+ * old one and one that never was are the same 404. Words of a guest are never written to a journal: every failure here is a code.
+ * Whatever is not possible — a limit, the money, the engine, the switch — is `form: {reason}`: the page gives way to the ordinary form.
+ *
+ *     'cmsAi' => ['client' => ['siteTalk' => ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100,
+ *         'dayCost' => 1.0, 'price' => ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2]]]]     // dollars; the price — of a million tokens
+ */
+final class SiteTalk
+{
+    public const TABLE = '{{%cms_ai_site_talk}}';
+    public const DAY = '{{%cms_ai_site_talk_day}}';
+    public const SWITCH = '{{%cms_ai_site_talk_switch}}';
+    public const JOB_TYPE = 'cms-ai.site-talk';
+    public const KEEP = 86400;
+    private const DEFAULTS = ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100, 'dayCost' => 1.0];
+    private const PRICE = ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2];
+    /** Words of one talk altogether: they all have to fit into the deal. */
+    private const TOTAL = 12000;
+    private const LOCK = 'cms-ai-site-talk';
+    private const BUSY = 60;
+    private const PAUSE = 300;
+    private const OUTPUT = 1500;
+    /** The executor waits for a place 5 s and for the model 12 s. */
+    private const WAIT = 18;
+
+    // ---------- the switch and the limits ----------
+
+    public static function installed(): bool
+    {
+        static $is = null;
+        return $is ??= Yii::$app->db->getTableSchema(self::SWITCH) !== null;
+    }
+
+    public static function switched(): array
+    {
+        return (self::installed() ? (new Query())->from(self::SWITCH)->where(['id' => 1])->one() : null) ?: ['is_on' => 0, 'updated_by' => null, 'updated_at' => null, 'failures' => 0, 'pause_until' => null, 'pause_reason' => null];
+    }
+
+    public static function turn(bool $on, int $user): void
+    {
+        Yii::$app->db->createCommand()->update(self::SWITCH, ['is_on' => (int)$on, 'updated_by' => $user, 'updated_at' => time(), 'failures' => 0, 'pause_until' => null, 'pause_reason' => null], ['id' => 1])->execute();
+    }
+
+    public static function setting(string $name)
+    {
+        $value = Clients::params()['siteTalk'][$name] ?? null;
+        return is_numeric($value) ? max(0, $value + 0) : self::DEFAULTS[$name];
+    }
+
+    /** Why there is no talk at all now: off, engine; null — there is. */
+    private static function closed(): ?string
+    {
+        $switch = self::switched();
+        return !(int)$switch['is_on'] || !AiAccess::configured() ? 'off' : ((int)$switch['pause_until'] > time() ? 'engine' : null);
+    }
+
+    // ---------- the way in ----------
+
+    /** The only entrance: the site has been told by its secret already. */
+    public static function run(array $data): array
+    {
+        if (!self::installed()) {
+            return ['on' => false, 'form' => ['reason' => 'off']];
+        }
+        try {
+            return match ($data['op'] ?? null) {
+                'state' => self::state($data),
+                'say' => self::say($data),
+                'save' => self::save($data),
+                'send' => self::send($data),
+                'drop' => self::drop($data),
+                default => throw new BadRequestHttpException('Нет такого действия.'),
+            };
+        } catch (HttpException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            // The message of a database error holds the values: only what has failed and where.
+            Yii::error('SkeekS Сайт: разговор, ' . get_class($e) . ' ' . $e->getCode() . ' ' . basename($e->getFile()) . ':' . $e->getLine(), self::class);
+            throw new ServiceUnavailableHttpException('Не получилось. Повторите через минуту.');
+        }
+    }
+
+    private static function state(array $data): array
+    {
+        $closed = self::closed();
+        $row = isset($data['key']) ? self::find(self::key($data), true) : null;
+        $view = $row === null ? null : self::view($row, self::open($row, $data['key']));
+        if ($view && $view['state'] === 'talk' && $closed !== null) {
+            $view['form'] = ['reason' => $closed];
+        }
+        return ['on' => $closed === null, 'talk' => $view];
+    }
+
+    private static function say(array $data): array
+    {
+        $key = self::key($data);
+        $id = $data['id'] ?? null;
+        if (!is_string($id) || !preg_match('/^[A-Za-z0-9_-]{16,40}$/D', $id)) {
+            throw new BadRequestHttpException('Обновите страницу и повторите.');
+        }
+        $length = (int)self::setting('length');
+        $text = self::words($data['text'] ?? null, $length, 'Слишком длинно: до ' . $length . ' знаков в сообщении. Разделите на два.', true);
+        if ($text === '') {
+            throw new BadRequestHttpException('Напишите пару слов о сайте.');
+        }
+        $terms = mb_substr(self::words($data['terms'] ?? '', 600, 'Некорректный запрос.'), 0, 600);
+        $row = self::find($key, true);
+        if ($row === null) {
+            if (!isset($data['consent'])) {
+                throw new NotFoundHttpException('Разговор не найден.');
+            }
+            $reason = self::begin($key, $data);
+            if ($reason !== null) {
+                return ['form' => ['reason' => $reason], 'talk' => null];
+            }
+            $row = self::find($key);
+        }
+        if ($row['state'] !== 'talk') {
+            return ['talk' => self::view($row, self::open($row, $key))];
+        }
+        $talk = self::open($row, $key);
+        // The same message once more: its answer was lost on the way.
+        foreach ($talk['messages'] as $i => $message) {
+            if (($message['id'] ?? null) === $id && $i < count($talk['messages']) - 1) {
+                return ['talk' => self::view($row, $talk)];
+            }
+        }
+        $row = self::hold($row, $key);
+        try {
+            $talk = self::open($row, $key);
+            $last = $talk['messages'] ? end($talk['messages']) : null;
+            $again = ($last['id'] ?? null) === $id;
+            if (!$again) {
+                $said = array_sum(array_map(static fn(array $m): int => $m['role'] === 'user' ? mb_strlen(SiteContacts::show($m['text'], $talk['marks'])) : 0, $talk['messages']));
+                if ((int)$row['said'] >= (int)self::setting('messages') || $said + mb_strlen($text) > self::TOTAL) {
+                    self::count(['form_limit' => 1]);
+                    // The words are not taken in: the page keeps them in the field of the form.
+                    return ['talk' => ['form' => ['reason' => 'length']] + self::view($row, $talk)];
+                }
+                $talk['messages'][] = ['role' => 'user', 'id' => $id, 'text' => SiteContacts::hide($text, $talk['marks'])];
+                $row['said'] = (int)$row['said'] + 1;
+                self::count(['messages' => 1]);
+            }
+            $form = self::closed();
+            if ($form === null) {
+                try {
+                    self::answer($talk, $terms);
+                } catch (TalkDown $e) {
+                    $form = $e->reason;
+                }
+            }
+            if ($form === 'busy') {
+                // Nothing is broken: the page says so and sends the same message again. It is kept, unanswered.
+                self::keep($row, $key, $talk);
+                throw new ServiceUnavailableHttpException('Сейчас много разговоров. Повторите через несколько секунд.');
+            }
+            $form === null || self::count(['form_' . (in_array($form, ['off', 'cost', 'answer'], true) ? $form : 'engine') => 1]);
+            $ready = SiteBrief::ready($talk['brief']);
+            if ($ready && !(int)$row['ready']) {
+                self::count(['ready' => 1]);
+                $row['ready'] = 1;
+            }
+            self::keep($row, $key, $talk);
+            return ['talk' => ($form === null ? [] : ['form' => ['reason' => $form]]) + self::view($row, $talk)];
+        } finally {
+            self::release($row);
+        }
+    }
+
+    private static function save(array $data): array
+    {
+        $key = self::key($data);
+        $row = self::hold(self::find($key), $key);
+        try {
+            $talk = self::open($row, $key);
+            $field = is_string($data['field'] ?? null) ? $data['field'] : '';
+            $value = $data['value'] ?? null;
+            if (!is_string($value) || !($field === 'kind' || in_array($field, SiteTalkRules::FIELDS, true))) {
+                throw new BadRequestHttpException('Эту строку здесь не поправить: напишите о ней в разговоре.');
+            }
+            $value = self::words($value, 2000, 'Слишком длинно.', true);
+            if ($field === 'kind') {
+                $change = ['kind' => $value];
+            } else {
+                $value = $value === '' ? null : (isset(SiteContacts::TYPES[$field]) ? SiteContacts::line($field, $value, $talk['marks']) : SiteContacts::hide($value, $talk['marks']));
+                $change = ['set' => [['field' => $field, 'value' => $value, 'from' => 'said']]];
+            }
+            [$brief, $told] = SiteBrief::merge($talk['brief'], $change);
+            if ($told) {
+                throw new BadRequestHttpException('Проверьте строку «' . ($field === 'kind' ? 'Сайт' : SiteBrief::title($field)) . '»: так не записать.');
+            }
+            $talk['brief'] = $brief;
+            $talk['again'] = array_values(array_diff($talk['again'], [$field]));
+            self::keep($row, $key, $talk);
+            return ['talk' => self::view($row, $talk)];
+        } finally {
+            self::release($row);
+        }
+    }
+
+    /** The deal. It works with the talk switched off as well: what has been written is never lost. */
+    private static function send(array $data): array
+    {
+        $key = self::key($data);
+        $row = self::find($key);
+        if ($row['state'] === 'sent') {
+            return ['accepted' => true];
+        }
+        $row = self::hold($row, $key);
+        try {
+            $talk = self::open($row, $key);
+            $missing = array_column(SiteBrief::missing($talk['brief'])['blocking'], 'why');
+            $said = implode("\n\n", array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
+            // What the person has put in the form is his last word; by itself the talk goes only when the brief is not ready.
+            $own = self::words($data['text'] ?? '', self::TOTAL + 2000, 'Слишком длинное описание.', true);
+            $rows = array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['value'] !== null && $r['by'] === 'said'));
+            $request = array_intersect_key($data, array_flip(['name', 'phone', 'email', 'consent'])) + ['key' => 'talk_' . substr(hash('sha256', 'deal|' . $key), 0, 48), 'visitor' => $row['visitor'], 'page' => $talk['page'], 'utm' => $talk['utm']];
+            $brief = ['rows' => $rows, 'missing' => $missing, 'text' => $own !== '' ? $own : ($missing ? SiteContacts::show($said, $talk['marks']) : ''), 'data' => SiteContacts::showAll($talk['brief'], $talk['marks']), 'consent' => $talk['consent']];
+            for ($try = 1; ; $try++) {
+                try {
+                    // In a transaction of its own the ingestion does not write the failed statement, that is the words, to the journal.
+                    Yii::$app->db->transaction(static function () use ($request, $brief, $row): void {
+                        SiteRequests::create($request, $brief);
+                        Yii::$app->db->createCommand()->update(self::TABLE, ['state' => 'sent', 'data' => null], ['id' => $row['id']])->execute();
+                    });
+                    break;
+                } catch (\yii\db\Exception $e) {
+                    if ($try >= 3 || !\skeeks\cms\services\CmsLeadService::isLockConflict($e)) {
+                        throw $e;
+                    }
+                    usleep(random_int(20000, 80000) * $try);
+                }
+            }
+            self::count(['sent' => 1]);
+            return ['accepted' => true];
+        } finally {
+            self::release($row);
+        }
+    }
+
+    private static function drop(array $data): array
+    {
+        $key = self::key($data);
+        $row = self::find($key);
+        // The row stays without a word till its day is over: the limits count it.
+        Yii::$app->db->createCommand()->update(self::TABLE, ['state' => 'dropped', 'data' => null, 'busy' => null, 'busy_until' => null], ['id' => $row['id'], 'state' => 'talk'])->execute();
+        return ['dropped' => true];
+    }
+
+    // ---------- the row ----------
+
+    private static function key(array $data): string
+    {
+        $key = $data['key'] ?? null;
+        return is_string($key) && preg_match('/^[A-Za-z0-9_-]{43}$/D', $key) ? $key : throw new NotFoundHttpException('Разговор не найден.');
+    }
+
+    private static function find(string $key, bool $maybe = false): ?array
+    {
+        $row = (new Query())->from(self::TABLE)->where(['key_hash' => hash('sha256', $key)])->andWhere(['>', 'created_at', time() - self::KEEP])->andWhere(['<>', 'state', 'dropped'])->one();
+        return $row ?: ($maybe ? null : throw new NotFoundHttpException('Разговор не найден.'));
+    }
+
+    private static function open(array $row, string $key): array
+    {
+        $blank = ['messages' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
+        if ((string)$row['data'] === '') {
+            return $blank;
+        }
+        $text = Yii::$app->security->decryptByKey((string)base64_decode((string)$row['data']), $key, 'cms-ai-site-talk');
+        $data = is_string($text) ? json_decode($text, true) : null;
+        return is_array($data) ? $data + $blank : throw new NotFoundHttpException('Разговор не найден.');
+    }
+
+    private static function seal(array $talk, string $key): string
+    {
+        return base64_encode(Yii::$app->security->encryptByKey(SiteTalkRules::json($talk), $key, 'cms-ai-site-talk'));
+    }
+
+    /** One thing at a time: of two at once the second is refused. The mark is taken back by its own word, never somebody else's. */
+    private static function hold(array $row, string $key): array
+    {
+        $mark = Yii::$app->security->generateRandomString(32);
+        $taken = Yii::$app->db->createCommand()->update(self::TABLE, ['busy' => $mark, 'busy_until' => time() + self::BUSY], ['and', ['id' => $row['id'], 'state' => 'talk'], ['or', ['busy' => null], ['<', 'busy_until', time()]]])->execute();
+        if (!$taken) {
+            throw new ConflictHttpException('Помощник ещё отвечает на прошлое сообщение. Подождите пару секунд.');
+        }
+        return ['busy' => $mark] + self::find($key);
+    }
+
+    private static function keep(array $row, string $key, array $talk): void
+    {
+        $kept = Yii::$app->db->createCommand()->update(self::TABLE, ['data' => self::seal($talk, $key), 'said' => (int)$row['said'], 'ready' => (int)$row['ready']], ['id' => $row['id'], 'busy' => $row['busy'], 'state' => 'talk'])->execute();
+        if (!$kept && !(new Query())->from(self::TABLE)->where(['id' => $row['id'], 'busy' => $row['busy'], 'state' => 'talk'])->exists()) {
+            throw new NotFoundHttpException('Разговор не найден.');
+        }
+    }
+
+    private static function release(array $row): void
+    {
+        Yii::$app->db->createCommand()->update(self::TABLE, ['busy' => null, 'busy_until' => null], ['id' => $row['id'], 'busy' => $row['busy']])->execute();
+    }
+
+    /** A new talk, or why there is none: limit — of the browser or the address, day — of all, cost, off, engine. */
+    private static function begin(string $key, array $data): ?string
+    {
+        $visitor = $data['visitor'] ?? null;
+        $browser = $data['browser'] ?? null;
+        if (!is_string($visitor) || !preg_match('/^[0-9a-f]{16,64}$/D', $visitor) || !is_string($browser) || !preg_match('/^[0-9a-f]{16,64}$/D', $browser)) {
+            throw new BadRequestHttpException('Обновите страницу и повторите.');
+        }
+        try {
+            $consent = ClientRequests::consent($data['consent']);
+        } catch (BadRequestHttpException $e) {
+            throw new BadRequestHttpException('Для разговора нужно согласие на обработку данных.');
+        }
+        [$page, $utm] = SiteRequests::origin($data);
+        if (($closed = self::closed()) !== null) {
+            self::count(['form_' . $closed => 1]);
+            return $closed;
+        }
+        $db = Yii::$app->db;
+        if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 5)', [':n' => self::LOCK])->queryScalar()) {
+            throw new ServiceUnavailableHttpException('Сейчас много разговоров. Повторите через несколько секунд.');
+        }
+        try {
+            $now = time();
+            self::sweep();
+            if (self::find($key, true) !== null) {
+                return null;
+            }
+            $since = static fn(int $seconds, array $where = []): int => (int)(new Query())->from(self::TABLE)->where($where)->andWhere(['>', 'created_at', $now - $seconds])->count();
+            if ($since(self::KEEP, ['browser' => $browser]) >= self::setting('perBrowser') || $since(self::KEEP, ['visitor' => $visitor]) >= self::setting('perVisitor')) {
+                self::count(['refused' => 1]);
+                return 'limit';
+            }
+            if ($since(self::KEEP) >= self::setting('perDay') || $since(3600) >= self::setting('perHour')) {
+                self::count(['form_limit' => 1]);
+                Yii::warning('SkeekS Сайт: предел новых разговоров.', self::class);
+                return 'day';
+            }
+            if (self::spent() >= self::budget()) {
+                self::count(['form_cost' => 1]);
+                return 'cost';
+            }
+            $talk = ['messages' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'consent' => $consent, 'page' => $page, 'utm' => $utm];
+            // The key of a talk erased today may come again from an old page: it is not to be used.
+            $db->createCommand()->insert(self::TABLE, ['key_hash' => hash('sha256', $key), 'visitor' => $visitor, 'browser' => $browser, 'data' => self::seal($talk, $key), 'created_at' => $now])->execute();
+            self::count(['started' => 1]);
+            return null;
+        } catch (\yii\db\IntegrityException $e) {
+            throw new NotFoundHttpException('Разговор не найден.');
+        } finally {
+            $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::LOCK])->queryScalar();
+        }
+    }
+
+    /** Talks of more than a day ago. @return int removed */
+    public static function sweep(): int
+    {
+        return self::installed() ? Yii::$app->db->createCommand()->delete(self::TABLE, ['<=', 'created_at', time() - self::KEEP])->execute() : 0;
+    }
+
+    // ---------- the answer ----------
+
+    /** Asks the model, checks, asks once more if it is no good; the talk is changed only by what the program has taken. */
+    private static function answer(array &$talk, string $terms): void
+    {
+        $consent = (string)($talk['consent']['document'] ?? '');
+        $system = SiteTalkRules::system($terms, $consent);
+        $heard = array_values(array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
+        $messages = [];
+        foreach ($talk['messages'] as $i => $m) {
+            $messages[] = $m['role'] === 'user' ? ['role' => 'user', 'text' => SiteTalkRules::json(['message' => $m['text']] + ($i === count($talk['messages']) - 1 ? SiteTalkRules::state($talk['brief'], $talk['asks']) : []))]
+                : ['role' => 'assistant', 'text' => SiteTalkRules::json($m['raw'] ?? ['reply' => $m['text']])];
+        }
+        $before = $talk['brief'];
+        unset($talk['kept']);
+        $first = null;
+        for ($try = 1; ; $try++) {
+            [$answer, $unheard, $spoke] = self::ask($system, $messages, $heard);
+            $turn = $answer === null ? ['hard' => 'Ответ не был одним объектом JSON по схеме.'] : self::take($talk, $answer, $unheard, $spoke, (string)end($heard));
+            $first ??= $turn;
+            if (empty($turn['hard']) && empty($turn['soft'])) {
+                break;
+            }
+            if ($try === 2) {
+                break;
+            }
+            if ($answer !== null) {
+                $messages[] = ['role' => 'assistant', 'text' => SiteTalkRules::json($answer)];
+            }
+            $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => ($turn['hard'] ?? implode(' ', $turn['soft'])) . ' Дай весь ответ заново.'])];
+        }
+        if (!empty($turn['hard'])) {
+            $talk['brief'] = $before;
+            throw new TalkDown('answer');
+        }
+        $lost = $turn['lost'];
+        $asked = $turn['ask'];
+        $reply = trim((string)$answer['reply']);
+        $options = array_values(array_filter(array_slice(is_array($answer['options'] ?? null) ? $answer['options'] : [], 0, 4), static fn($o): bool => is_string($o) && trim($o) !== '' && mb_strlen($o) <= 80 && !preg_match('/\[/', $o)));
+        if (!empty($turn['soft'])) {
+            // The words and the brief must not part: what the person reads now is the program's own, about what is really there.
+            [$reply, $asked] = self::own($talk, $lost);
+            $options = [];
+        }
+        // Asked who he is: the way to the document is there whatever the model has written.
+        if (SiteTalkRules::asksWho((string)end($heard)) && !str_contains($reply, $consent)) {
+            $reply = SiteTalkRules::about($consent) . ' ' . $reply;
+        }
+        $talk['again'] = array_values(array_unique(array_merge(array_keys($lost), array_intersect(array_keys($first['lost'] ?? []), $asked))));
+        [$talk['brief']] = SiteBrief::merge($talk['brief'], ['ask' => array_values(array_diff($asked, $talk['brief']['kind'] === null ? [] : SiteBrief::rules($talk['brief'])['skip']))]);
+        foreach ($asked as $field) {
+            $talk['asks'][$field] = ($talk['asks'][$field] ?? 0) + 1;
+        }
+        $set = array_diff_key(is_array($answer['set'] ?? null) ? $answer['set'] : [], $lost);
+        $talk['messages'][] = ['role' => 'assistant', 'text' => $reply, 'raw' => ['kind' => $talk['brief']['kind'], 'set' => (object)$set, 'reply' => $reply], 'options' => $options, 'ask' => $asked];
+    }
+
+    /**
+     * What of one answer is taken into the brief. hard — it cannot be shown at all; soft — words for the model of what is wrong; lost — fields
+     * that were not taken: [field => why]; ask — what the reply asks of.
+     */
+    private static function take(array &$talk, array $answer, array $unheard, bool $spoke, string $last): array
+    {
+        $reply = $answer['reply'] ?? null;
+        if (!is_string($reply) || trim($reply) === '' || mb_strlen($reply) > 1500 || !mb_check_encoding($reply, 'UTF-8')) {
+            return ['hard' => 'В reply нужен текст человеку, до 1500 знаков.', 'lost' => []];
+        }
+        if (SiteContacts::unknown($reply, $talk['marks'])) {
+            return ['hard' => 'В reply метка, которой не было в словах человека.', 'lost' => []];
+        }
+        if (SiteTalkRules::leaked($reply)) {
+            return ['hard' => 'Правила и служебные слова человеку не говори.', 'lost' => []];
+        }
+        $brief = $talk['brief'];
+        $was = $brief;
+        $kind = $answer['kind'] ?? null;
+        if (is_string($kind) && in_array($kind, SiteKinds::codes(), true) && ($kind !== $brief['kind'] || $kind === SiteKinds::OTHER)) {
+            [$brief] = SiteBrief::merge($brief, ['kind' => $kind, 'words' => is_string($answer['words'] ?? null) && !SiteContacts::unknown($answer['words'], $talk['marks']) ? $answer['words'] : '']);
+        }
+        $lost = [];
+        foreach ($unheard as $field => $figures) {
+            in_array($field, SiteTalkRules::FIELDS, true) && $lost[$field] = 'этого нет в словах человека' . ($figures ? ' (' . implode(', ', $figures) . ')' : '');
+        }
+        foreach (is_array($answer['set'] ?? null) ? $answer['set'] : [] as $field => $value) {
+            // A field there is not is left out in silence: nothing is lost by it.
+            if (!in_array($field, SiteTalkRules::FIELDS, true)) {
+                continue;
+            }
+            if (isset(SiteContacts::TYPES[$field]) ? !SiteContacts::fits($field, $value, $talk['marks']) : SiteContacts::unknown($value, $talk['marks'])) {
+                $lost[$field] = 'нужна метка, которая есть в словах человека';
+                continue;
+            }
+            [$brief, $told] = SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => $value, 'from' => 'said']]]);
+            $told && $lost[$field] = $told[0];
+        }
+        // Asked again and answered, and it is still not read: his own words are written down, to be looked at. The third time is never asked.
+        foreach (array_intersect(array_keys($lost), $talk['again']) as $field) {
+            $own = isset(SiteContacts::TYPES[$field]) ? null : self::verbatim($field, $last, $spoke);
+            if ($own !== null) {
+                [$next, $told] = SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => $own, 'from' => 'said', 'note' => 'записано вашими словами, проверьте']]]);
+                if (!$told) {
+                    $brief = $next;
+                    unset($lost[$field]);
+                }
+            } elseif (($talk['asks'][$field] ?? 0) >= 2) {
+                unset($lost[$field]);
+            }
+        }
+        foreach (is_array($answer['none'] ?? null) ? $answer['none'] : [] as $field) {
+            if (in_array($field, SiteTalkRules::FIELDS, true) && !isset($brief['fields'][$field])) {
+                [$brief] = SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => null, 'from' => 'said']]]);
+            }
+        }
+        if (($answer['decide'] ?? null) === true) {
+            $brief['decide'] = true;
+        }
+        $talk['brief'] = $brief;
+        $ask = array_slice(array_values(array_intersect(SiteTalkRules::FIELDS, array_filter(is_array($answer['ask'] ?? null) ? $answer['ask'] : [], 'is_string'))), 0, 2);
+        $about = $brief['fields'];
+        $subject = implode(' ', array_map(static fn(string $f): string => is_string($about[$f]['v'] ?? null) ? $about[$f]['v'] : '', ['about.what', 'about.name', 'about.different']));
+        $soft = array_filter([SiteTalkRules::betrayed($reply, $subject)]);
+        foreach ($lost as $field => $why) {
+            $soft[] = $field . ' не записано: ' . $why . '. Человек этого не говорил — убери из set и из reply. Сказал неясно — не пиши, что записано, а переспроси только об этом и назови поле в ask.';
+        }
+        $missing = SiteBrief::missing($brief)['blocking'];
+        if ($missing && (!empty($answer['done']) || preg_match('/(всё|все|собран\p{L}*|достаточно)[^.!?]{0,30}(собран|достаточно|готово|провер)/ui', $reply))) {
+            $soft[] = 'Ещё не собрано: ' . implode('; ', array_column($missing, 'why')) . '. Не говори, что всё готово.';
+        }
+        if (substr_count($reply, '?') > 2) {
+            $soft[] = 'Не больше двух вопросов.';
+        }
+        if (preg_match('/(?<!\p{L})(запис[аы]|отмети|отмече|сохрани|внес)/ui', $reply) && $brief['fields'] === $was['fields'] && $brief['kind'] === $was['kind'] && $brief['decide'] === $was['decide'] && empty($talk['kept'])) {
+            $soft[] = 'В reply сказано, что записано, а в set ничего нового нет. Запиши сказанное или убери эти слова.';
+        }
+        $talk['kept'] = $brief['fields'] !== $was['fields'] || $brief['kind'] !== $was['kind'];
+        return ['soft' => $soft, 'lost' => $lost, 'ask' => $ask];
+    }
+
+    /** The last message as the value of the field; null — there is nothing of the field in it. */
+    private static function verbatim(string $field, string $last, bool $spoke)
+    {
+        $last = trim($last);
+        if ($last === '' || (!$spoke && in_array($field, ['contact.hours', 'content.date', 'content.program', 'content.goods', 'content.services'], true))) {
+            return null;
+        }
+        return str_starts_with($field, 'content.') && $field !== 'content.date' ? [['title' => mb_substr($last, 0, 200)] + (mb_strlen($last) > 200 ? ['text' => mb_substr($last, 0, 1500)] : [])] : mb_substr($last, 0, 200);
+    }
+
+    /** The program's own words after two answers it could not take. @return array{0:string,1:string[]} the reply, the fields it asks of */
+    private static function own(array $talk, array $lost): array
+    {
+        $rules = $talk['brief']['kind'] === null ? [] : SiteBrief::rules($talk['brief'])['skip'];
+        $fields = array_slice(array_values(array_filter(array_keys($lost), static fn(string $f): bool => !in_array($f, $rules, true) && ($talk['asks'][$f] ?? 0) < 2)), 0, 2);
+        if ($fields) {
+            return ['Уточните, пожалуйста: ' . implode('; ', array_map(static fn(string $f): string => SiteBrief::title($f) . (isset(SiteTalkRules::EXAMPLES[$f]) ? ', например «' . SiteTalkRules::EXAMPLES[$f] . '»' : ''), $fields)) . '.', $fields];
+        }
+        $missing = array_values(array_filter(SiteBrief::missing($talk['brief'])['blocking'], static fn(array $m): bool => $m['fields'] === ['kind'] || max(array_map(static fn(string $f): int => $talk['asks'][$f] ?? 0, $m['fields'])) < 2));
+        if ($missing) {
+            return [$missing[0]['fields'] === ['kind'] ? 'Расскажите, пожалуйста, для чего нужен сайт: о вас, о компании, о заведении, магазин или событие?' : 'Чтобы собрать сайт, не хватает: ' . $missing[0]['why'] . '. Напишите, пожалуйста.', $missing[0]['fields'] === ['kind'] ? [] : [$missing[0]['fields'][0]]];
+        }
+        return ['Проверьте, что получилось. Строку можно поправить прямо в списке, а потом отправить.', []];
+    }
+
+    /** One call to the executor. @return array{0:?array,1:array,2:bool} the answer, or null for one that is no good; the unheard fields; is there a number in the last words */
+    private static function ask(string $system, array $messages, array $heard): array
+    {
+        $body = ['version' => 1, 'system' => $system, 'messages' => $messages, 'heard' => $heard];
+        // Two letters of Russian are about a token; the most it may cost is set aside before the call and put right after it.
+        $most = self::cost(['input' => (int)(mb_strlen(SiteTalkRules::json($body)) / 2), 'cached' => 0, 'output' => self::OUTPUT]);
+        if (!self::reserve($most)) {
+            throw new TalkDown('cost');
+        }
+        [$status, $answer] = ExecutorClient::json('POST', '/talk', $body, [], self::WAIT);
+        $reason = $status === 200 ? null : ($answer['reason'] ?? ($status === 0 ? 'engine' : 'old'));
+        $usage = is_array($answer['usage'] ?? null) ? array_map('intval', $answer['usage'] + ['input' => 0, 'cached' => 0, 'output' => 0]) : null;
+        // Nobody knows what a call without an answer has cost: the reserve stays. A call that has not been made costs nothing.
+        $real = $usage ? self::cost($usage) : (in_array($reason, ['busy', 'draining', 'key', 'balance', 'limit', 'old', 'request'], true) ? 0 : $most);
+        self::count(['spent' => $real - $most] + ($usage ? ['tokens_input' => $usage['input'], 'tokens_cached' => $usage['cached'], 'tokens_output' => $usage['output']] : []));
+        if ($reason === 'answer') {
+            return [null, [], false];
+        }
+        if ($reason === 'busy' || $reason === 'draining') {
+            throw new TalkDown('busy');
+        }
+        if ($reason !== null || !is_array($answer['answer'] ?? null)) {
+            self::failed((string)($reason ?? 'answer'));
+            throw new TalkDown('engine');
+        }
+        (int)self::switched()['failures'] > 0 && Yii::$app->db->createCommand()->update(self::SWITCH, ['failures' => 0], ['id' => 1])->execute();
+        return [$answer['answer'], is_array($answer['unheard'] ?? null) ? $answer['unheard'] : [], !empty($answer['spoke'])];
+    }
+
+    /** No money, no key, an executor without the talk — at once, anything else the third time in a row: for five minutes the form is opened without waiting. */
+    private static function failed(string $reason): void
+    {
+        $reason = preg_match('/^[a-z-]{1,20}$/D', $reason) ? $reason : 'engine';
+        Yii::error('SkeekS Сайт: помощник не отвечает, причина «' . $reason . '».', self::class);
+        Yii::$app->db->createCommand()->update(self::SWITCH, ['failures' => new Expression('[[failures]] + 1'), 'pause_reason' => $reason,
+            'pause_until' => in_array($reason, ['balance', 'key', 'old'], true) ? time() + self::PAUSE : new Expression('CASE WHEN [[failures]] >= 3 THEN :t ELSE [[pause_until]] END', [':t' => time() + self::PAUSE])], ['id' => 1])->execute();
+    }
+
+    // ---------- the money and the numbers ----------
+
+    /** Millionths of a dollar, up. */
+    private static function cost(array $usage): int
+    {
+        $price = (array)(Clients::params()['siteTalk']['price'] ?? []) + self::PRICE;
+        return (int)ceil($usage['input'] * $price['input'] + $usage['cached'] * $price['cached'] + $usage['output'] * $price['output']);
+    }
+
+    private static function budget(): int
+    {
+        return (int)round(self::setting('dayCost') * 1000000);
+    }
+
+    private static function today(): string
+    {
+        return UnitAccount::format('Y-m-d', time());
+    }
+
+    private static function spent(): int
+    {
+        return (int)(new Query())->from(self::DAY)->where(['day' => self::today()])->select('spent')->scalar();
+    }
+
+    /** By one statement: two calls at once do not both take the last of the day. */
+    private static function reserve(int $cost): bool
+    {
+        self::count([]);
+        return (bool)Yii::$app->db->createCommand('UPDATE ' . self::DAY . ' SET [[spent]] = [[spent]] + :c WHERE [[day]] = :d AND [[spent]] + :c2 <= :b', [':c' => $cost, ':c2' => $cost, ':d' => self::today(), ':b' => self::budget()])->execute();
+    }
+
+    private static function count(array $numbers): void
+    {
+        $columns = array_map(static fn(int $n): Expression => new Expression('0'), $numbers);
+        Yii::$app->db->createCommand()->upsert(self::DAY, ['day' => self::today()] + $columns, false)->execute();
+        if ($numbers) {
+            $set = [];
+            foreach ($numbers as $name => $n) {
+                $set[$name] = new Expression('[[' . $name . ']] + (' . (int)$n . ')');
+            }
+            Yii::$app->db->createCommand()->update(self::DAY, $set, ['day' => self::today()])->execute();
+        }
+    }
+
+    /** Days with something in them, the last first. */
+    public static function days(int $count = 14): array
+    {
+        return self::installed() ? (new Query())->from(self::DAY)->where(['>', 'day', UnitAccount::format('Y-m-d', time() - $count * 86400)])->orderBy(['day' => SORT_DESC])->all() : [];
+    }
+
+    // ---------- the page ----------
+
+    /** The card of the brief and what the card of a project leaves out (what is of its own, facts, for whom): here the person has no other place to see it. */
+    private static function rows(array $talk): array
+    {
+        $rows = SiteBrief::card($talk['brief']);
+        $there = array_column($rows, 'field');
+        foreach ($talk['brief']['kind'] === null ? [] : SiteBrief::current($talk['brief']) as $field => $f) {
+            if ($f['v'] !== null && !in_array($field, $there, true) && $field !== 'goal.words') {
+                $rows[] = ['field' => $field, 'title' => mb_convert_case(mb_substr(SiteBrief::title($field), 0, 1), MB_CASE_UPPER) . mb_substr(SiteBrief::title($field), 1), 'value' => SiteBrief::show($field, $f['v']), 'by' => $f['from'],
+                    'edit' => str_starts_with($field, 'about.') ? 'text' : null] + (isset($f['note']) ? ['note' => $f['note']] : []);
+            }
+        }
+        return SiteContacts::showAll($rows, $talk['marks']);
+    }
+
+    private static function view(array $row, array $talk): array
+    {
+        if ($row['state'] !== 'talk') {
+            return ['state' => $row['state']];
+        }
+        $brief = $talk['brief'];
+        $missing = SiteBrief::missing($brief)['blocking'];
+        $last = $talk['messages'] ? end($talk['messages']) : null;
+        // A question the person has just been asked is still open: the list must not come instead of his answer.
+        $asked = static fn(string $field): int => ($talk['asks'][$field] ?? 0) - (in_array($field, $last['ask'] ?? [], true) ? 1 : 0);
+        $has = static fn(string $field): bool => isset($brief['fields'][$field]) || $asked($field) > 0;
+        $tired = $missing && !array_filter($missing, static fn(array $m): bool => $m['fields'] === ['kind'] || max(array_map($asked, $m['fields'])) < 2);
+        return ['state' => 'talk',
+            'messages' => array_map(static fn(array $m): array => ['role' => $m['role'], 'text' => SiteContacts::show($m['text'], $talk['marks'])], $talk['messages']),
+            'options' => $last['options'] ?? [],
+            'rows' => array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['by'] !== 'chosen')),
+            'missing' => array_column($missing, 'why'), 'ready' => !$missing,
+            // Nothing more to ask, or no use in asking again: the list is shown by itself.
+            'finish' => !$missing && ($brief['decide'] || ($has('about.different') && $has('photos'))), 'stuck' => $tired,
+            'left' => max(0, (int)self::setting('messages') - (int)$row['said']),
+            'phone' => SiteContacts::first($brief, 'contact.phone', $talk['marks']), 'email' => SiteContacts::first($brief, 'contact.email', $talk['marks']),
+            'until' => (int)$row['created_at'] + self::KEEP];
+    }
+
+    private static function words($value, int $length, string $refusal, bool $lines = false): string
+    {
+        try {
+            return ClientRequests::text($value, $length, $lines);
+        } catch (BadRequestHttpException $e) {
+            throw new BadRequestHttpException($refusal);
+        }
+    }
+}

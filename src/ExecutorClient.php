@@ -21,12 +21,12 @@ final class ExecutorClient
     public static $transport = null;
 
     /** @return array{0:int,1:?array} HTTP status (0 — no answer) and the decoded JSON answer. */
-    public static function json(string $method, string $path, ?array $body = null, array $headers = []): array
+    public static function json(string $method, string $path, ?array $body = null, array $headers = [], int $wait = 120): array
     {
         if ($body !== null) {
             $headers['Content-Type'] = 'application/json';
         }
-        [$status, , $text] = self::send($method, $path, $headers, $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        [$status, , $text] = self::send($method, $path, $headers, $body === null ? null : json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), null, null, $wait);
         return [$status, is_string($text) ? (json_decode($text, true) ?: null) : null];
     }
 
@@ -56,7 +56,7 @@ final class ExecutorClient
     }
 
     /** @return array{0:int,1:array,2:?string} */
-    private static function send(string $method, string $path, array $headers, ?string $body, ?string $sink = null, ?string $source = null): array
+    private static function send(string $method, string $path, array $headers, ?string $body, ?string $sink = null, ?string $source = null, int $wait = 120): array
     {
         $lines = ['X-Skeeks-AI-Bridge' => RunCredentials::key()] + $headers;
         if (self::$transport !== null) {
@@ -70,7 +70,7 @@ final class ExecutorClient
         $received = [];
         $file = null;
         $options = [
-            CURLOPT_CUSTOMREQUEST => $method, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => $sink !== null ? 300 : 120,
+            CURLOPT_CUSTOMREQUEST => $method, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => $sink !== null ? 300 : $wait,
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_RETURNTRANSFER => $sink === null,
             CURLOPT_HTTPHEADER => array_map(static fn($k, $v) => $k . ': ' . $v, array_keys($lines), $lines),
             CURLOPT_HEADERFUNCTION => static function ($curl, string $line) use (&$received): int {
