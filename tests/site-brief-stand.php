@@ -82,12 +82,27 @@ try {
     $ok($b['brief']['state'] === 'build' && $b['brief']['look']['fonts']['css'] && $b['brief']['look']['hero']['shape'] === 'none' && str_contains($b['brief']['tone'], 'без «Заказать»'), 'the look comes with the build; without photos the first screen needs none');
     $bridge('agentFinish', $id, ['text' => 'Готово']);
 
+    // The button pressed past the window: nothing is started, by either of the two ways.
+    $runs = static fn(int $chat): array => [(int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chat])->count(), (int)(new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat])->count()];
+    $refused = static function (int $chat, int $revision, string $word) use ($code, $runs, $row, &$text): bool {
+        foreach ([false, true] as $each) {
+            $was = $runs($chat);
+            if ($code(fn() => SiteBrief::build($chat, $revision, $each)) !== 409 || !str_contains($text, $word) || $runs($chat) !== $was || $row($chat)['approval'] !== null) {
+                return false;
+            }
+        }
+        return true;
+    };
+
     // ---------- a portfolio ----------
     [$p, $chat, $id] = $begin('Портфолио фотографа');
     $b = $tell($id, ['kind' => 'portfolio', 'set' => $said(['about.what' => 'фотограф', 'contact.email' => 'a@example.org']), 'decide' => true]);
     $ok($needs($b) === ['content.works'] && !$b['brief']['ready'], '«решай сам» does not stand for the works: without them there is nothing to make');
     $b = $tell($id, ['build' => true]);
     $ok($b['brief']['state'] === 'talk' && $b['brief']['look'] === null, 'build before it is ready starts nothing');
+    $bridge('agentFinish', $id, ['text' => 'Нужны работы']);
+    $ok($refused($chat, ChatApi::chat($chat)['brief']['revision'], 'сами работы'), 'the build of a brief that lacks what is needed: 409, no run, no message, no mode: ' . $text);
+    $id = $again($chat, 'Вот работы');
     $b = $tell($id, ['set' => $said(['content.works' => [['title' => 'Портреты', 'year' => '2025', 'role' => 'съёмка', 'file' => '1.jpg'], 'Город'], 'photos' => 'own'])]);
     $ok($b['brief']['ready'] && $b['brief']['fields']['content.works']['value'][1] === ['title' => 'Город'], 'works with a year and a part in them, or just a name');
     $bridge('agentFinish', $id, ['text' => 'x']);
@@ -110,7 +125,7 @@ try {
     $state = ChatApi::chat($chat);
     $ok($state['brief']['ready'] && $state['brief']['state'] === 'talk' && $state['approval']['mode'] === 'ask', 'in the mode «Спрашивать разрешение» the card waits for the button');
     $revision = $state['brief']['revision'];
-    $ok($code(fn() => SiteBrief::build($chat, $revision - 1, false)) === 409, 'the button of an older card starts nothing');
+    $ok($refused($chat, $revision - 1, 'только что изменился') && $refused($chat, $revision + 1, 'только что изменился'), 'the button of an older card: 409, no run, no message, no mode: ' . $text);
     $build = (int)SiteBrief::build($chat, $revision, false)['id'];
     $ok((int)SiteBrief::build($chat, $revision, false)['id'] === $build, 'pressed twice — one run');
     $ok($run($build)['approval'] === 'auto' && Approval::of($row($chat)) && ChatApi::chat($chat)['approval']['once'] === true, '«Собрать сайт»: the changes of this run are confirmed for the person');
