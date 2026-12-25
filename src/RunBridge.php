@@ -332,7 +332,7 @@ final class RunBridge
                     return ['revert' => Reverts::items($run), 'cancel' => $cancel];
                 }
                 $site = RunTargets::issued((int)$run['id']);
-                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat) : null;
+                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2) : null;
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],

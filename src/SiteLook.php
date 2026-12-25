@@ -8,7 +8,7 @@ use Yii;
 
 /**
  * The look of a site chosen by the program (docs/site-brief.md, 3): the first screen, a pair of fonts, the direction of colour, the
- * order of blocks, the footer and one motion. A model left to itself makes the same page for everybody; here the choice looks back at the
+ * order of blocks, the footer, one motion and — for a site without photos — the way its subject is drawn. A model left to itself makes the same page for everybody; here the choice looks back at the
  * last sites of the installation and keeps away from them. The model gets the result only, never what it was compared with.
  *
  * pick() is pure. choose() keeps the last looks in one row of the installation, held for the transaction: two sites made at once are not
@@ -17,11 +17,11 @@ use Yii;
 final class SiteLook
 {
     public const TABLE = '{{%cms_ai_site_look}}';
-    public const AXES = ['hero', 'fonts', 'palette', 'order', 'footer', 'motion'];
+    public const AXES = ['hero', 'fonts', 'palette', 'order', 'footer', 'motion', 'drawing'];
     public const MOODS = ['calm', 'loud', 'strict', 'warm', 'classic', 'tech', 'playful'];
     /** How many of the last sites are looked at, and for how many of them a value is not repeated while there is another. */
     public const RECENT = 12;
-    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2];
+    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2, 'drawing' => 3];
     private const TRIES = 400;
 
     /**
@@ -132,21 +132,36 @@ final class SiteLook
         'count' => 'важная строка — время, цена или дата — перелистывается до настоящего значения',
     ];
 
+    /**
+     * How the subject of a site without photos is drawn by the code of the page (SVG), an answer of the owner of 25.12.2026. floor — the least part
+     * of the first screen it touches, in cells of 24 px on 1440 by 900 (skeeks-ai-runner, page-probe.mjs, cells): thin ways are measured by less.
+     */
+    private const DRAWING = [
+        'line' => ['floor' => 8, 'title' => 'одной линией', 'say' => 'одна линия: контур предмета непрерывным толстым штрихом в 5–8 px, без заливки, крупно — на половину экрана'],
+        'scheme' => ['floor' => 8, 'title' => 'схемой', 'say' => 'схема, как в хорошей инструкции: предмет из простых частей во всю ширину своего места, части крупные; подписи — только сведения из брифа'],
+        'pattern' => ['floor' => 12, 'title' => 'узором', 'say' => 'узор: один маленький мотив предмета повторяется через pattern и заполняет целое поле первого экрана'],
+        'cutout' => ['floor' => 12, 'title' => 'вырезками из цветной бумаги', 'say' => 'вырезки из цветной бумаги: крупные плоские пятна без обводки ложатся друг на друга, три-четыре цвета палитры'],
+        'horizon' => ['floor' => 12, 'title' => 'силуэтом на горизонте', 'say' => 'горизонт: силуэт во всю ширину по нижнему краю первого экрана, почти одним цветом, с редкими яркими точками'],
+    ];
+
     /** @return array<string, string[]> the values of every axis */
     public static function values(): array
     {
-        return ['hero' => array_keys(self::HERO), 'fonts' => array_keys(self::FONTS), 'palette' => array_keys(self::PALETTE), 'order' => array_keys(self::ORDER), 'footer' => array_keys(self::FOOTER), 'motion' => array_keys(self::MOTION)];
+        return ['hero' => array_keys(self::HERO), 'fonts' => array_keys(self::FONTS), 'palette' => array_keys(self::PALETTE), 'order' => array_keys(self::ORDER), 'footer' => array_keys(self::FOOTER), 'motion' => array_keys(self::MOTION), 'drawing' => array_keys(self::DRAWING)];
     }
 
     /**
      * Values of every axis that suit the site. $for: kind, photos (bool), tone (light, dark, ''), hue, moods, avoid — words the person does not want,
-     * fixed — [axis => value] said by the person, motion (bool).
+     * fixed — [axis => value] said by the person, motion (bool), drawing (bool) — the site is drawn for; without the key it is not spoken of at all.
      *
      * @return array<string, string[]>
      */
     public static function fit(array $for): array
     {
         $fit = self::values();
+        if (empty($for['drawing'])) {
+            unset($fit['drawing']);
+        }
         $fit['hero'] = array_keys(array_filter(self::HERO, static fn(array $h) => (!$h['photo'] || !empty($for['photos'])) && !in_array($for['kind'] ?? '', $h['not'] ?? [], true)));
         $tone = $for['tone'] ?? '';
         $palettes = array_filter(self::PALETTE, static fn(array $p) => $tone === '' || $p['dark'] === ($tone === 'dark'));
@@ -179,6 +194,10 @@ final class SiteLook
     {
         $fit = self::fit($for);
         $recent = array_slice($recent, -self::RECENT);
+        if (count($fit['drawing'] ?? []) > 1) {
+            // Five ways and three sites without a repeat: what was just used is not tried at all, a price would let it through now and then.
+            $fit['drawing'] = array_values(array_diff($fit['drawing'], array_column(array_slice($recent, -self::REST['drawing']), 'drawing')));
+        }
         $moods = $for['moods'] ?? [];
         $best = null;
         $price = INF;
@@ -191,7 +210,7 @@ final class SiteLook
             foreach (array_reverse($recent) as $i => $former) {
                 $same = 0;
                 foreach (self::AXES as $axis) {
-                    if (($former[$axis] ?? null) !== $look[$axis] || count($fit[$axis]) === 1) {
+                    if (!isset($look[$axis]) || ($former[$axis] ?? null) !== $look[$axis] || count($fit[$axis]) === 1) {
                         continue;
                     }
                     $same++;
@@ -201,14 +220,15 @@ final class SiteLook
             }
             foreach ($avoid as $former) {
                 foreach (self::AXES as $axis) {
-                    $cost += ($former[$axis] ?? null) === $look[$axis] && count($fit[$axis]) > 1 ? 300 : 0;
+                    $cost += isset($look[$axis]) && ($former[$axis] ?? null) === $look[$axis] && count($fit[$axis]) > 1 ? 300 : 0;
                 }
             }
             if ($cost < $price) {
                 [$best, $price] = [$look, $cost];
             }
         }
-        return $best;
+        // null — asked and not needed; a look made before there were drawings has no such key and gets no drawing by itself.
+        return $best + (array_key_exists('drawing', $for) ? ['drawing' => null] : []);
     }
 
     /** The choice for a project, kept among the last ones; the caller is in a transaction. A new choice of the project takes the place of its former one. */
@@ -237,14 +257,15 @@ final class SiteLook
         });
     }
 
-    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape]. */
+    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape], drawing — [code, floor], only when there is one. */
     public static function words(array $look): array
     {
         $fonts = self::FONTS[$look['fonts']];
         return ['hero' => ['code' => $look['hero'], 'shape' => self::HERO[$look['hero']]['shape'], 'say' => self::HERO[$look['hero']]['say']],
             'fonts' => ['heading' => $fonts[0], 'text' => $fonts[1], 'css' => '//fonts.googleapis.com/css2?family=' . $fonts[3] . '&display=swap'],
             'palette' => ['say' => self::PALETTE[$look['palette']]['say'], 'dark' => self::PALETTE[$look['palette']]['dark']],
-            'order' => self::ORDER[$look['order']], 'footer' => self::FOOTER[$look['footer']], 'motion' => self::MOTION[$look['motion']]];
+            'order' => self::ORDER[$look['order']], 'footer' => self::FOOTER[$look['footer']], 'motion' => self::MOTION[$look['motion']]]
+            + (isset($look['drawing']) ? ['drawing' => ['code' => $look['drawing'], 'floor' => self::DRAWING[$look['drawing']]['floor'], 'say' => self::DRAWING[$look['drawing']]['say']]] : []);
     }
 
     /** A short name for the card. */
@@ -253,7 +274,7 @@ final class SiteLook
         return match ($axis) {
             'fonts' => self::FONTS[$value][0] . (self::FONTS[$value][0] === self::FONTS[$value][1] ? '' : ' и ' . self::FONTS[$value][1]),
             'hero' => self::HERO[$value]['say'], 'palette' => self::PALETTE[$value]['say'],
-            'order' => self::ORDER[$value], 'footer' => self::FOOTER[$value], default => self::MOTION[$value],
+            'order' => self::ORDER[$value], 'footer' => self::FOOTER[$value], 'drawing' => self::DRAWING[$value]['title'], default => self::MOTION[$value],
         };
     }
 }

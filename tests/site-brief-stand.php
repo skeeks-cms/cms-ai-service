@@ -94,6 +94,33 @@ try {
         return true;
     };
 
+    // ---------- the drawing ----------
+    // First with an executor of 1.12.0: neither in its brief nor in the look; and a site made by it gets no drawing by itself later.
+    [$p, $chat, $id, $start] = $begin('Кофейня', ['approval' => 'auto']);
+    $ok(!array_key_exists('draws', $start['brief']), 'an executor that does not know drawings is not told of them');
+    $b = $tell($id, ['kind' => 'venue', 'build' => true, 'set' => $said(['about.what' => 'кофейня', 'contact.phone' => '84951112233', 'contact.address' => 'Липовая, 7', 'contact.hours' => 'с 8 до 22'])]);
+    $ok(!isset($b['brief']['look']['drawing']) && !array_key_exists('draws', $b['brief']) && count($b['brief']['look']) === 6 && !isset($rows($chat)['Рисунок']), 'its look has six signs, as before');
+    $b = $tell($id, ['draws' => 1, 'made' => true, 'set' => $said(['look.tone' => $b['brief']['look']['palette']['dark'] ? 'light' : 'dark'])]);
+    $ok(!isset($b['brief']['look']['drawing']) && $b['brief']['draws'] === false, 'a site made before is not asked for a drawing when its colour is changed');
+    $bridge('agentFinish', $id, ['text' => 'x']);
+    $id = $again($chat, 'Сделай по-другому');
+    $ok($bridge('agentStart', $id, ['brief' => 2])['brief']['draws'] === false, 'the new executor is told of it');
+    $b = $tell($id, ['draws' => 1, 'again' => true, 'build' => true, 'set' => [['field' => 'pages.drawing', 'value' => 'медная турка', 'from' => 'chosen']]]);
+    $way = $b['brief']['look']['drawing'];
+    $card = $rows($chat)['Рисунок'];
+    $ok(in_array($way['code'], SiteLook::values()['drawing'], true) && $way['floor'] >= 8 && str_starts_with($card['value'], 'медная турка — ') && $card['by'] === 'chosen' && $card['edit'] === 'one' && $card['now'] === 'yes' && !isset($rows($chat)['Что нарисовать']), '«Сделай по-другому» gives one; one line of the card tells what is drawn and how: ' . $card['value']);
+    $six = array_diff_key($b['brief']['look'], ['drawing' => 1]);
+    SiteBrief::save($chat, ChatApi::chat($chat)['brief']['revision'], 'look.drawing', 'none');
+    $b = $tell($id, []);
+    $ok($b['brief']['draws'] === false && $b['brief']['look'] === $six && $rows($chat)['Рисунок']['value'] === 'без рисунка' && $rows($chat)['Рисунок']['by'] === 'said', '«без рисунка» on the card: there is none, the rest of the look stays');
+    $b = $tell($id, ['draws' => 1, 'set' => $said(['look.drawing' => 'yes', 'photos' => 'own'])]);
+    $ok(isset($b['brief']['look']['drawing']) && $rows($chat)['Рисунок']['by'] === 'said', 'asked for — drawn, photos or not');
+    $b = $tell($id, ['draws' => 1, 'clear' => ['look.drawing']]);
+    $ok(!isset($b['brief']['look']['drawing']) && $b['brief']['draws'] === false, 'his own photos came: none is needed');
+    $photos = static fn(?string $v): bool => SiteBrief::draws(['kind' => 'venue', 'fields' => $v === '' ? [] : ['photos' => ['v' => $v, 'from' => 'said', 'k' => 'venue']]] + SiteBrief::blank());
+    $ok($photos('') && $photos('none') && $photos(null) && !$photos('own') && !$photos('make'), 'no word of photos, or there are none — drawn; his own or pictures asked for — not');
+    $bridge('agentFinish', $id, ['text' => 'x']);
+
     // ---------- a portfolio ----------
     [$p, $chat, $id] = $begin('Портфолио фотографа');
     $b = $tell($id, ['kind' => 'portfolio', 'set' => $said(['about.what' => 'фотограф', 'contact.email' => 'a@example.org']), 'decide' => true]);

@@ -47,6 +47,7 @@ final class SiteBrief
         'content.reviews' => ['Отзывы', 'items'], 'content.faq' => ['Вопросы', 'items'], 'content.facts' => ['Факты', 'items'],
         'logo' => ['Логотип', 'one', ['file' => 'есть файл', 'mark' => 'сделать знак', 'type' => 'название шрифтом']], 'logo.file' => ['Файл логотипа', 'text', 300],
         'photos' => ['Фото', 'one', ['own' => 'свои', 'make' => 'создать', 'none' => 'без фото']],
+        'look.drawing' => ['Рисунок', 'one', ['yes' => 'нарисовать', 'none' => 'без рисунка']], 'pages.drawing' => ['Что нарисовать', 'text', 200],
         'look.tone' => ['Светлый или тёмный', 'one', ['light' => 'светлый', 'dark' => 'тёмный']], 'look.colors' => ['Цвета', 'text', 200],
         'look.hue' => ['Направление цвета', 'one', ['neutral' => 'нейтральный', 'green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый']],
         'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое']],
@@ -59,7 +60,7 @@ final class SiteBrief
     private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
     /** The order of the card, the first ones are always there when they are needed. */
     private const CARD = ['about.what', 'about.name', 'content.date', 'contact.address', 'contact.hours', 'contact.phone', 'contact.email', 'contact.messenger', 'goal.action', 'content.experience', 'content.works', 'content.services',
-        'content.goods', 'content.program', 'photos', 'look.mood', 'look.avoid', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
+        'content.goods', 'content.program', 'photos', 'look.drawing', 'look.mood', 'look.avoid', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
 
     // ---------- the scheme ----------
 
@@ -295,7 +296,15 @@ final class SiteBrief
     {
         $now = self::current($brief);
         $v = static fn(string $f) => $now[$f]['v'] ?? null;
-        return ['kind' => $brief['kind'], 'photos' => in_array($v('photos'), ['own', 'make'], true), 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+        return ['kind' => $brief['kind'], 'photos' => in_array($v('photos'), ['own', 'make'], true), 'drawing' => self::draws($brief), 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+    }
+
+    /** Is the subject drawn by the code of the page: there are no photos, nobody has asked for them, and nobody has said «без рисунка». */
+    public static function draws(array $brief): bool
+    {
+        $now = self::current($brief);
+        $said = $now['look.drawing']['v'] ?? null;
+        return $said !== null ? $said === 'yes' : !in_array($now['photos']['v'] ?? null, ['own', 'make'], true);
     }
 
     public static function show(string $field, $value): string
@@ -346,6 +355,11 @@ final class SiteBrief
         foreach (self::CARD as $field) {
             [$title, $type, $more] = self::FIELDS[$field] + [2 => null];
             $f = $now[$field] ?? null;
+            if ($field === 'look.drawing' && isset($brief['look']['drawing'])) {
+                // One line for all of it: what is drawn and how, and the person may do without.
+                $rows[] = ['field' => $field, 'title' => $title, 'value' => implode(' — ', array_filter([$now['pages.drawing']['v'] ?? null, SiteLook::title('drawing', $brief['look']['drawing'])])), 'by' => $f['from'] ?? 'chosen', 'edit' => 'one', 'now' => 'yes', 'options' => $more];
+                continue;
+            }
             if ($f === null) {
                 $first = array_filter($missing, static fn(array $m) => $m['fields'][0] === $field);
                 if ($first) {
@@ -380,7 +394,7 @@ final class SiteBrief
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
-            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'draws' => $brief['look'] ? isset($brief['look']['drawing']) : self::draws($brief), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
     }
 
     // ---------- the brief of a project ----------
@@ -439,14 +453,21 @@ final class SiteBrief
     }
 
     /** The look for a brief that is ready: chosen once, kept until «по-другому» or until the person's word no longer agrees with it. */
-    private static function look(int $project, array $brief): array
+    private static function look(int $project, array $brief, bool $draws = true): array
     {
         $taste = self::taste($brief);
+        // A look made before there were drawings, or by an executor that does not know them, stays without: only «по-другому» or his own word gives one.
+        if ($brief['look'] ? !array_key_exists('drawing', $brief['look']) && (self::current($brief)['look.drawing']['v'] ?? null) !== 'yes' : !$draws) {
+            unset($taste['drawing']);
+        }
         $fit = SiteLook::fit($taste);
         $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'fonts', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
+        if ($brief['look'] && isset($taste['drawing']) && $taste['drawing'] !== isset($brief['look']['drawing'])) {
+            $bad['drawing'] = 'drawing';
+        }
         if (!$brief['look'] || $bad) {
             // What still agrees stays: a word about the colour does not change the first screen.
-            $fixed = $brief['look'] ? array_diff_key($brief['look'], array_flip($bad)) : [];
+            $fixed = $brief['look'] ? array_diff_key(array_filter($brief['look'], static fn($v) => $v !== null), array_flip($bad)) : [];
             $brief['look'] = SiteLook::choose((int)Projects::row($project)['site_id'], $project, ['fixed' => $fixed] + $taste, $brief['former']);
         }
         return $brief;
@@ -455,18 +476,27 @@ final class SiteBrief
     // ---------- the executor ----------
 
     /** agentStart.brief: null — an older executor, no site, or the former way of making. `build` — the run was started by the button of the card. */
-    public static function forRun(array $run, array $chat): ?array
+    public static function forRun(array $run, array $chat, bool $draws = true): ?array
     {
         if (!self::offered($chat) || self::way((int)$chat['ai_project_id']) !== 'brief') {
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::forModel(self::get((int)$chat['ai_project_id'])) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal()];
+        return self::known(self::forModel(self::get((int)$chat['ai_project_id'])), $draws) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal()];
+    }
+
+    /** An executor that knows nothing of drawings is not told of them: its engine would make what nobody checks. */
+    private static function known(array $brief, bool $draws): array
+    {
+        if (!$draws) {
+            unset($brief['draws'], $brief['look']['drawing']);
+        }
+        return $brief;
     }
 
     /**
      * agentBrief: a change gathered by the assistant (merge), `build: true` — the site is going to be made: the look is chosen and nothing is
-     * missing, or it is said what is; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
+     * missing, or it is said what is; `draws` — the executor checks drawings; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
      */
     public static function report(array $chat, array $data): array
     {
@@ -481,7 +511,7 @@ final class SiteBrief
         [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data): array {
             [$brief, $told] = self::merge($brief, $data);
             if (self::ready($brief) && (!empty($data['build']) || !empty($data['again']) || $brief['look'])) {
-                $brief = self::look($project, $brief);
+                $brief = self::look($project, $brief, !empty($data['draws']));
             }
             if (!empty($data['build']) && self::ready($brief)) {
                 $brief['state'] = 'build';
@@ -492,7 +522,7 @@ final class SiteBrief
         });
         // The window takes the card anew by this event.
         ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
-        return ['brief' => self::forModel($brief), 'told' => $told];
+        return ['brief' => self::known(self::forModel($brief), !empty($data['draws'])), 'told' => $told];
     }
 
     // ---------- the window ----------
