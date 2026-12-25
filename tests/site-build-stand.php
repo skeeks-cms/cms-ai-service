@@ -336,6 +336,11 @@ try {
     $was = array_intersect_key($row($cm), ['engine' => 1, 'model' => 1, 'effort' => 1]);
     $view = ChatApi::chat($cm);
     $ok($talked['engine'] === 'codex' && $talked['model'] === 'secret-fast', 'the talk is on the model of the chat');
+    // Not only the message that opens the chat: the next ones take another way through ChatApi::send.
+    $his = static fn(array $run, ?string $free): bool => $run['engine'] === 'codex' && $run['model'] === 'secret-fast' && $run['free'] === $free;
+    $next = ChatApi::findRun($say($m, 'И ещё: по вторникам обжарка', $cm)['id']);
+    $ok($his($talked, 'talk') && $his($next, 'talk') && $bridge('agentStart', $next['id'], ['brief' => 2])['engine'] === 'codex', 'so is the next free message before the build, for the executor too');
+    $end($next['id']);
     $ok($view['brief']['price']['text'] === 'Создание сайта — бесплатно. Соберём на самой сильной модели. Ваши юниты останутся на правки.' && !preg_match('/claude|strong|vendor|codex/i', json_encode($view['brief'], JSON_UNESCAPED_UNICODE)), 'the card says it plainly, whose model it is — not a word');
     $before = $balance($studio);
     $b = $build($m, $cm);
@@ -355,6 +360,13 @@ try {
     $bridge('agentStart', $edit['id'], ['brief' => 2]);
     SiteBrief::report($row($cm), ['run' => $edit['id'], 'pictures' => 1, 'again' => true]);
     $end($edit['id']);
+    // The second site of the same owner has no right: its talk before the build is paid by him.
+    $paid = $client(0, $m['deal'], $m['who']);
+    [$cp, $first] = $gather($paid);
+    $next = ChatApi::findRun($say($paid, 'И ещё: по вторникам обжарка', $cp)['id']);
+    $ok($his($first, null) && $his($next, null) && (int)$next['account_id'] === $account($m['deal']) && ChatApi::chat($cp)['brief']['state'] !== 'made', 'a paid talk before the build is on the model of the chat, the first message and the next');
+    $end($next['id']);
+    $as($m['who'], $m['deal']);
     $price = ChatApi::chat($cm)['brief']['price'];
     $ok($price['free'] === false && $price['strong'] === 'Можно собрать на самой сильной модели, это дороже.', 'a rebuild offers the strong model beside the usual one');
     $b = ChatApi::findRun((int)$build($m, $cm)['id']);
