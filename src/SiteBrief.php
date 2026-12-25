@@ -361,7 +361,7 @@ final class SiteBrief
         }
         $rows = [['field' => 'kind', 'title' => 'Сайт', 'value' => $brief['kind'] === SiteKinds::OTHER && $brief['words'] !== '' ? $brief['words'] : $rules['title'], 'by' => 'said', 'edit' => 'one', 'now' => $brief['kind'], 'options' => $kinds]];
         $missing = array_merge(self::missing($brief)['blocking'], self::missing($brief)['absent']);
-        foreach (self::CARD as $field) {
+        foreach (array_unique([...self::CARD, ...array_keys(array_filter($now, static fn(array $f): bool => $f['from'] !== 'chosen'))]) as $field) {
             [$title, $type, $more] = self::FIELDS[$field] + [2 => null];
             $f = $now[$field] ?? null;
             if ($f === null) {
