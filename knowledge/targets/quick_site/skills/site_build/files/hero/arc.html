@@ -11,11 +11,12 @@
   .arc figure{animation:arc-flat linear both;animation-timeline:view();animation-range:cover 25% cover 75%}
   @keyframes arc-flat{to{border-radius:0}}}}
 @media (max-width:820px){.arc .in{grid-template-columns:minmax(0,1fr)}.arc figure{border-radius:50% 50% 0 0/18% 18% 0 0;height:108vw}}
+.arc h1{--col:0.56}
 </style>
 <section class="arc">
   <div class="in">
-    <h1>{{главное обещание, до 6 слов}}</h1>
-    <div><p>{{что это и для кого, одно-два предложения}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></div>
+    <h1>{{title!48: главное обещание, до 6 слов}}</h1>
+    <div><p>{{text!170: что это и для кого, одно-два предложения}}</p><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!32: глагол и что получит}}</a></div>
   </div>
-  <figure><img src="{{адрес фото 1920×1080}}" width="1920" height="1080" alt="{{что на фото}}" fetchpriority="high"></figure>
+  <figure><img src="{{photo.src!@photo: одно сильное широкое фото}}" width="1920" height="1080" alt="{{photo.alt!120: что на фото}}" fetchpriority="high"></figure>
 </section>

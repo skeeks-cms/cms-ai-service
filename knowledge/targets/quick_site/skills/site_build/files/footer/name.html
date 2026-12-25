@@ -5,9 +5,9 @@
 .fn .in>*{flex:1 1 220px}
 .fn a{display:inline-flex;align-items:center;min-height:44px}
 .fn ul a{text-decoration:none}
-.fn .giant{display:block;margin-bottom:-.2em;padding-inline:var(--pad);font:var(--weight) min(24vw,calc(108vw/var(--n)))/1 var(--display);letter-spacing:-.05em;white-space:nowrap;text-align:center}
+.fn .giant{display:block;margin-bottom:-.2em;padding-inline:var(--pad);font:var(--weight) min(27vw,calc(92vw/(var(--n)*var(--em,.62))))/1 var(--display);letter-spacing:-.05em;white-space:nowrap;text-align:center}
 </style>
 <footer class="pg fn"><div class="in">
-  <p>{{адрес и часы работы}}</p><p><a href="tel:{{телефон цифрами, +7…}}">{{телефон}}</a><br>{{почта или мессенджер}}</p>
-  <ul><li><a href="{{адрес 1}}">{{раздел 1}}</a></li><li><a href="{{адрес 2}}">{{раздел 2}}</a></li></ul></div>
-  <span class="giant" style="--n:{{сколько букв в имени, числом}}" aria-hidden="true">{{имя}}</span></footer>
+  <p><!--? address -->{{address 110: адрес}}<!--/ address --><!--? hours --><br>{{hours 80: часы работы}}<!--/ hours --></p><p><!--? phone --><a href="tel:{{phone@tel: телефон с кодом}}">{{phone}}</a><br><!--/ phone --><!--? email --><a href="mailto:{{email@email: почта}}">{{email}}</a><!--/ email --></p>
+  <ul><!--* links 0-8 --><li><a href="{{href!@link: адрес}}">{{text!24: раздел}}</a></li><!--/ links --></ul><!--? law --><p>{{law 160: владелец сайта, ИНН — если человек дал}}</p><!--/ law --></div>
+  <span class="giant" style="--n:{{name#length}}" aria-hidden="true">{{name!12: имя}}</span></footer>

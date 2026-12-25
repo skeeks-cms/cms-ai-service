@@ -1,0 +1,15 @@
+/* «Глина» — тихая мастерская: тёплый серый, синяя глазурь, тонкая антиква и воздух. Спокойный. Кому: керамика, ювелир, мебель, фотограф, архитектор
+fonts: Prata|Manrope:wght@400;600
+families: Prata, Manrope
+hero: strip, curtain, arc
+header: line
+footer: plain
+blocks: services/lines, works/index, faq/open, contacts/big */
+.pg{--em:0.64;--bg:#e8e4dc;--ink:#20242b;--muted:#50565f;--soft:#d7d0c3;--accent:#26466d;--on-accent:#f3efe7;--display:"Prata",serif;--text:"Manrope",sans-serif;--weight:400;--track:-.03em;--r:0px}
+.pg .film h1{--h:clamp(42px,7vw,120px);line-height:1}
+.pg .wi{background:var(--accent);color:var(--on-accent);--line:rgb(243 239 231/.36)}
+.pg .wi a small{color:#cdd6e2}
+.pg .wi a{font-size:clamp(38px,7.4vw,124px)}
+.pg .fo{background:var(--soft)}
+.pg .cb{background:var(--bg);color:var(--accent)}
+.pg.fp{background:var(--ink);color:var(--bg);--muted:#c3c5c9;--line:rgb(232 228 220/.3)}

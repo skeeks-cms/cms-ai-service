@@ -3,11 +3,12 @@
 .cb{background:var(--accent);color:var(--on-accent)}
 .cb .tel{display:flex;align-items:center;min-height:48px;margin:clamp(18px,2vw,34px) 0 clamp(32px,4vw,68px);font:var(--weight) clamp(30px,8.3vw,136px)/1 var(--display);letter-spacing:-.045em;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums}
 .cb .tel:hover{text-decoration:underline;text-decoration-thickness:.05em}
-.cb h2{font-size:clamp(22px,2.2vw,34px)}
-.cb dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px clamp(20px,4vw,64px);padding-top:26px;border-top:1px solid currentColor}
+.cb h2{--h:clamp(22px,2.2vw,34px)}
+.cb dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:24px clamp(20px,4vw,64px);padding-top:26px;border-top:1px solid currentColor}
 .cb dt{font-weight:600;margin-bottom:4px}
 @media (max-width:760px){.cb dl{grid-template-columns:minmax(0,1fr)}}
+.cb dd a{display:inline-flex;align-items:center;min-height:44px}
 </style>
-<section class="sec cb"><div class="in"><h2>{{зачем звонить}}</h2><a class="tel" href="tel:{{телефон цифрами, +7…}}">{{телефон}}</a>
-  <dl><div><dt>{{слово «Адрес» или как найти}}</dt><dd>{{адрес}}</dd></div><div><dt>{{слово «Часы»}}</dt><dd>{{часы работы}}</dd></div><div><dt>{{слово «Почта» или мессенджер}}</dt><dd>{{почта}}</dd></div></dl>
+<section class="sec cb"><div class="in"><h2>{{title!50: зачем звонить}}</h2><a class="tel" href="tel:{{phone!@tel: телефон с кодом}}">{{phone}}</a>
+  <dl><!--? address --><div><dt>Адрес</dt><dd>{{address 110: адрес}}</dd></div><!--/ address --><!--? hours --><div><dt>Часы</dt><dd>{{hours 80: часы работы}}</dd></div><!--/ hours --><!--? email --><div><dt>Почта</dt><dd><a href="mailto:{{email@email: почта}}">{{email}}</a></dd></div><!--/ email --></dl>
 </div></section>

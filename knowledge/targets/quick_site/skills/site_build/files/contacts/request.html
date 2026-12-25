@@ -10,8 +10,9 @@
 .cr .box .form-group{margin-bottom:18px}
 .cr .box button{min-height:56px;padding:14px 30px;border:0;border-radius:var(--r);background:var(--accent);color:var(--on-accent);font:600 17px/1.2 var(--text)}
 @media (max-width:820px){.cr .in{grid-template-columns:minmax(0,1fr)}}
+.cr h2{--col:0.42}
 </style>
 <section class="sec cr" id="zayavka"><div class="in">
-  <div><h2>{{что получит после заявки}}</h2><ol><li>{{что будет сразу}}</li><li>{{что потом}}</li><li>{{чем закончится}}</li></ol></div>
+  <div><h2>{{title!50: что получит после заявки}}</h2><ol><!--* steps 2-5 --><li>{{text!80: что будет дальше}}</li><!--/ steps --></ol></div>
   <div class="box">[sx]w=form&amp;form_code=callback[/sx]</div>
 </div></section>

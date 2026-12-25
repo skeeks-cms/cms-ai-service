@@ -1,0 +1,16 @@
+/* «Полночь» — тёмный зал: бордо, свет свечи, тонкие высокие буквы во весь экран. Смелый. Кому: ресторан, бар, отель, концерт, событие
+fonts: Oranienbaum|Onest:wght@400;600
+families: Oranienbaum, Onest
+hero: curtain, strip, board
+header: over
+footer: name
+blocks: reviews/voice, works/uneven, prices/menu, contacts/find */
+.pg{--em:0.5;--bg:#170b0e;--ink:#f6e9dc;--muted:#c8b0a4;--soft:#5c1022;--accent:#f0b878;--on-accent:#1c0c0a;--display:"Oranienbaum",serif;--text:"Onest",sans-serif;--weight:400;--track:-.025em;--r:0px}
+.pg h2{--h:clamp(40px,6.4vw,108px);line-height:.98}
+.pg .cur h1{--h:clamp(76px,19vw,330px);line-height:.8}
+.pg .rv{--muted:#e4c3bb}
+.pg .rv blockquote{font-size:clamp(32px,5.6vw,92px);line-height:1.02}
+.pg .pm{background:var(--accent);color:var(--on-accent);--mark:#5c1022;--line:rgb(28 12 10/.5)}
+.pg .pm .mute{color:#432015}
+.pg .pm dl{font-size:clamp(19px,1.7vw,27px)}
+.pg.fn{background:var(--soft);color:var(--ink)}

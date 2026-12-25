@@ -1,0 +1,22 @@
+/* «Дело» — разговор по существу: тёмная зелень, спокойная антиква, светлый росчерк действия. Спокойный. Кому: юрист, врач, бухгалтер, психолог, консультант
+fonts: Literata:opsz,wght@7..72,500|Onest:wght@400;600
+families: Literata, Onest
+hero: question, board, route
+header: line
+footer: plain
+blocks: prices/pair, reviews/letter, faq/fold, contacts/request */
+.pg{--em:0.64;--bg:#fff;--ink:#10312b;--muted:#48635c;--soft:#e3ece5;--accent:#d3ee6a;--on-accent:#10312b;--mark:#1d5c4d;--display:"Literata",serif;--text:"Onest",sans-serif;--weight:500;--track:-.03em;--r:4px}
+.pg .ask{--tone:#10312b;--line:rgb(255 255 255/.3);color:#fff}
+.pg .ask h1{--h:clamp(38px,5.6vw,92px)}
+.pg .ask:has(details:nth-of-type(2)[open]){--tone:#17323f}
+.pg .ask:has(details:nth-of-type(3)[open]){--tone:#3a2a3c}
+.pg .ask:has(details:nth-of-type(4)[open]){--tone:#42291f}
+.pg .ask .btn:hover{background:#fff}
+.pg .pr{background:var(--soft)}
+.pg .pr .main{background:var(--bg);color:var(--ink);box-shadow:inset 0 10px 0 var(--accent)}
+.pg .pr .main .btn:hover{background:var(--ink);color:var(--bg)}
+.pg .rl blockquote{font-family:var(--display);font-size:clamp(23px,2.3vw,36px);line-height:1.36}
+.pg .ff summary{font:500 clamp(20px,1.7vw,27px)/1.3 var(--display)}
+.pg .cr{background:var(--ink);color:#fff;--line:rgb(255 255 255/.3)}
+.pg .cr .box{color:var(--ink)}
+.pg.fp{background:var(--bg)}

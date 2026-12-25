@@ -4,9 +4,6 @@
 .fo dt{font:var(--weight) clamp(21px,1.9vw,31px)/1.2 var(--display);letter-spacing:var(--track);margin-bottom:10px;text-wrap:balance}
 @media (max-width:760px){.fo dl{grid-template-columns:minmax(0,1fr)}}
 </style>
-<section class="sec fo"><div class="in"><h2>{{заголовок вопросов}}</h2><dl>
-  <div><dt>{{вопрос 1}}</dt><dd>{{ответ, одно-два предложения}}</dd></div>
-  <div><dt>{{вопрос 2}}</dt><dd>{{ответ}}</dd></div>
-  <div><dt>{{вопрос 3}}</dt><dd>{{ответ}}</dd></div>
-  <div><dt>{{вопрос 4}}</dt><dd>{{ответ}}</dd></div>
+<section class="sec fo"><div class="in"><h2>{{title!44: заголовок вопросов}}</h2><dl><!--* items 2-8 -->
+  <div><dt>{{ask!80: вопрос}}</dt><dd>{{answer!260: ответ, одно-два предложения}}</dd></div><!--/ items -->
 </dl></div></section>

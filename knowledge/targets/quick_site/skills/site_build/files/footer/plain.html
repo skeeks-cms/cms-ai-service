@@ -2,14 +2,14 @@
 <style>
 .fp{background:var(--soft)}
 .fp .in{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:26px clamp(24px,5vw,90px);padding-block:clamp(40px,4.6vw,76px)}
-.fp .name{font:var(--weight) clamp(24px,2.2vw,36px)/1.1 var(--display);letter-spacing:var(--track)}
+.fp .name{font:var(--weight) min(clamp(24px,2.2vw,36px),calc(min(100vw,1480px)*.8/(var(--long,1)*var(--em,.62))))/1.1 var(--display);letter-spacing:var(--track)}
 .fp a{display:inline-flex;align-items:center;min-height:44px}
 .fp .law{grid-column:1/-1;padding-top:20px;border-top:1px solid var(--line);font-size:16px}
 @media (max-width:760px){.fp .in{grid-template-columns:minmax(0,1fr)}}
 </style>
 <footer class="pg fp"><div class="in">
-  <div><p class="name">{{имя или название}}</p><p class="mute">{{чем занимаетесь, одной строкой}}</p></div>
-  <p><a href="tel:{{телефон цифрами, +7…}}">{{телефон}}</a><br>{{адрес и часы работы}}</p>
-  <ul><li><a href="{{адрес 1}}">{{раздел 1}}</a></li><li><a href="{{адрес 2}}">{{раздел 2}}</a></li></ul>
-  <p class="law">{{владелец сайта: ИП или ООО, ИНН — если человек дал}}</p>
+  <div><p class="name">{{name!26: имя или название}}</p><!--? about --><p class="mute">{{about 80: чем занимаетесь, одной строкой}}</p><!--/ about --></div>
+  <p><!--? phone --><a href="tel:{{phone@tel: телефон с кодом}}">{{phone}}</a><br><!--/ phone --><!--? address -->{{address 110: адрес}}<!--/ address --><!--? hours --><br>{{hours 80: часы работы}}<!--/ hours --><!--? email --><br><a href="mailto:{{email@email: почта}}">{{email}}</a><!--/ email --></p>
+  <ul><!--* links 0-8 --><li><a href="{{href!@link: адрес}}">{{text!24: раздел}}</a></li><!--/ links --></ul>
+  <!--? law --><p class="law">{{law 160: владелец сайта: ИП или ООО, ИНН — если человек дал}}</p><!--/ law -->
 </div></footer>

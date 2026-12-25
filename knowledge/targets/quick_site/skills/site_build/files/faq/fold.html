@@ -10,13 +10,11 @@
 .ff details[open] summary::after{transform:rotate(-135deg) translate(-3px,-3px)}
 .ff details p{padding-bottom:26px}
 @media (max-width:820px){.ff .in{grid-template-columns:minmax(0,1fr)}}
+.ff h2{--col:0.28}
 </style>
 <section class="sec ff"><div class="in">
-  <div><h2>{{заголовок вопросов}}</h2><p class="ask-us">{{куда написать, если ответа нет}}</p></div>
-  <div>
-    <details name="ff" open><summary>{{вопрос 1 словами посетителя}}</summary><p>{{прямой ответ}}</p></details>
-    <details name="ff"><summary>{{вопрос 2}}</summary><p>{{прямой ответ}}</p></details>
-    <details name="ff"><summary>{{вопрос 3}}</summary><p>{{прямой ответ}}</p></details>
-    <details name="ff"><summary>{{вопрос 4}}</summary><p>{{прямой ответ}}</p></details>
+  <div><h2>{{title!44: заголовок вопросов}}</h2><!--? text --><p class="ask-us">{{text 120: куда написать, если ответа нет}}</p><!--/ text --></div>
+  <div><!--* items 3-12 -->
+    <details name="ff"{{#open}}><summary>{{ask!90: вопрос словами посетителя}}</summary><p>{{answer!420: прямой ответ}}</p></details><!--/ items -->
   </div>
 </div></section>

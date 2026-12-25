@@ -11,6 +11,7 @@
 .way li{position:relative;width:min(46%,480px);padding:clamp(20px,2.2vw,34px);margin-bottom:clamp(28px,4vw,64px);background:var(--bg)}
 .way li:nth-child(even){margin-left:auto}
 .way li:last-child{margin-bottom:0}
+.way h2{--h:clamp(22px,2vw,32px);--col:.26;--phone:.62}
 .way li p{margin-top:10px}
 .way time,.way .when{display:block;margin-top:14px;font-weight:600}
 @media (prefers-reduced-motion:no-preference){
@@ -22,18 +23,16 @@
   .way .go{animation:way-draw linear both;animation-timeline:--way;animation-range:cover 18% cover 82%}
   @keyframes way-draw{from{clip-path:inset(-12px -12px 100% -12px)}to{clip-path:inset(-12px)}}}}
 @media (max-width:820px){.way .top{grid-template-columns:minmax(0,1fr)}.way li,.way li:nth-child(even){width:auto;margin-left:34px}.way svg{width:14px;left:0}}
+.way h1{--col:0.5}
 </style>
 <section class="way">
   <div class="in">
-    <div class="top"><h1>{{куда приведёте, до 7 слов}}</h1><div><p>{{что это и для кого}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></div></div>
+    <div class="top"><h1>{{title!48: куда приведёте, до 7 слов}}</h1><div><p>{{text!170: что это и для кого}}</p><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!32: глагол и что получит}}</a></div></div>
     <div class="road">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M24 0C24 14 76 12 76 27S24 38 24 52 76 64 76 78 50 90 50 100"/></svg>
       <svg class="go" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M24 0C24 14 76 12 76 27S24 38 24 52 76 64 76 78 50 90 50 100"/></svg>
-      <ol>
-        <li><h2 style="font-size:clamp(22px,2vw,32px)">{{шаг 1}}</h2><p>{{что происходит}}</p><span class="when">{{сколько занимает}}</span></li>
-        <li><h2 style="font-size:clamp(22px,2vw,32px)">{{шаг 2}}</h2><p>{{что происходит}}</p><span class="when">{{сколько занимает}}</span></li>
-        <li><h2 style="font-size:clamp(22px,2vw,32px)">{{шаг 3}}</h2><p>{{что происходит}}</p><span class="when">{{сколько занимает}}</span></li>
-        <li><h2 style="font-size:clamp(22px,2vw,32px)">{{шаг 4}}</h2><p>{{что получите}}</p><span class="when">{{сколько занимает}}</span></li>
+      <ol><!--* steps 3-6 -->
+        <li><h2>{{title!36: что за шаг}}</h2><p>{{text!130: что происходит}}</p><!--? when --><span class="when">{{when 40: сколько занимает}}</span><!--/ when --></li><!--/ steps -->
       </ol>
     </div>
   </div>

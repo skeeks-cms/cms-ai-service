@@ -7,20 +7,19 @@
 .sm .m1 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .sm .m1::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgb(0 0 0/.86),rgb(0 0 0/.5) 34%,transparent 66%)}
 .sm .m1>div{position:relative;z-index:1}
-.sm .m1 h3{font-size:clamp(28px,3.2vw,52px);line-height:1.05}
+.sm .m1 h3{--h:clamp(28px,3.2vw,52px);line-height:1.05}
 .sm .m2{grid-column:span 5;background:var(--accent);color:var(--on-accent)}
 .sm .m3{grid-column:span 5}
-.sm .m4{grid-column:span 4}
+.sm .m4{grid-column:span 4}.sm .m4:last-child{grid-column:1/-1}
 .sm .m5{grid-column:span 8;background:var(--ink);color:var(--bg)}
 @media (max-width:820px){.sm .grid article{grid-column:1/-1;min-height:200px}.sm .grid .m1{min-height:118vw}}
+.sm h3{--col:0.22;--phone:.72}
+.sm .m1 h3{--col:0.44}
 </style>
 <section class="sec sm"><div class="in">
-  <h2>{{чем занимаетесь}}</h2>
+  <h2>{{title!44: чем занимаетесь}}</h2>
   <div class="grid">
-    <article class="m1"><img src="{{адрес фото}}" width="1200" height="1200" loading="lazy" alt="{{что на фото}}"><div><h3>{{главное направление}}</h3><p>{{одно-два предложения}}</p></div></article>
-    <article class="m2"><h3>{{направление 2}}</h3><p>{{одно предложение}}</p></article>
-    <article class="m3"><h3>{{направление 3}}</h3><p>{{одно предложение}}</p></article>
-    <article class="m4"><h3>{{направление 4}}</h3><p>{{одно предложение}}</p></article>
-    <article class="m5"><h3>{{направление 5}}</h3><p>{{одно предложение}}</p></article>
+    <article class="m1"><img src="{{photo.src!@photo: адрес фото}}" width="1200" height="1200" loading="lazy" alt="{{photo.alt!120: что на фото}}"><div><h3>{{name!32: главное направление}}</h3><p>{{text!120: одно-два предложения}}</p></div></article><!--* items 2-4 -->
+    <article class="m{{#2}}"><h3>{{name!32: направление}}</h3><p>{{text!120: одно предложение}}</p></article><!--/ items -->
   </div>
 </div></section>

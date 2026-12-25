@@ -6,8 +6,9 @@
 .cf li{padding:12px 0;border-top:1px solid var(--line)}
 .cf .btn{margin-top:26px}
 @media (max-width:820px){.cf .in{grid-template-columns:minmax(0,1fr)}}
+.cf h2{--col:0.36}
 </style>
 <section class="sec cf"><div class="in">
-  <img src="{{адрес фото входа}}" width="1200" height="960" loading="lazy" alt="{{что на фото}}">
-  <div><h2>{{как нас найти}}</h2><address>{{адрес}}<br>{{часы работы}}</address><ul><li>{{от метро или остановки}}</li><li>{{на машине, где поставить}}</li><li>{{какая дверь, этаж, домофон}}</li></ul><a class="btn" href="tel:{{телефон цифрами, +7…}}">{{телефон или действие}}</a></div>
+  <img src="{{photo.src!@photo: фото входа или места}}" width="1200" height="960" loading="lazy" alt="{{photo.alt!120: что на фото}}">
+  <div><h2>{{title!44: как вас найти}}</h2><address>{{address!110: адрес}}<!--? hours --><br>{{hours 80: часы работы}}<!--/ hours --></address><ul><!--* ways 0-5 --><li>{{text!90: от метро, на машине, какая дверь}}</li><!--/ ways --></ul><a class="btn" href="tel:{{phone!@tel: телефон с кодом}}">{{call!32: что написать на кнопке звонка}}</a></div>
 </div></section>

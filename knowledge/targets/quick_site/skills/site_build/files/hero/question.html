@@ -2,7 +2,7 @@
 <style>
 .ask{--tone:var(--soft);background:var(--tone);transition:background-color .6s;min-height:min(86vh,860px);display:grid;align-items:center;padding-block:clamp(48px,7vw,110px)}
 .ask .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(36px,6vw,110px);align-items:start}
-.ask h1{font-size:clamp(36px,4.9vw,78px)}
+.ask h1{--h:clamp(36px,4.9vw,78px)}
 .ask .about{margin-top:24px}
 .ask details{border-top:1px solid var(--line)}
 .ask details:last-of-type{border-bottom:1px solid var(--line)}
@@ -20,15 +20,13 @@
   .ask details:nth-of-type(2){animation-delay:.14s}.ask details:nth-of-type(3){animation-delay:.28s}.ask details:nth-of-type(4){animation-delay:.42s}
   @keyframes ask-line{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}}
 @media (max-width:900px){.ask .in{grid-template-columns:minmax(0,1fr)}.ask{min-height:0}}
+.ask h1{--col:0.38}
 </style>
 <section class="ask">
   <div class="in">
-    <div><h1>{{вопрос посетителю или обещание, до 7 слов}}</h1><p class="about">{{кто вы и чем помогаете, одно-два предложения}}</p></div>
-    <div>
-      <details name="ask" open><summary>{{ситуация 1 словами посетителя}}</summary><p>{{что вы сделаете, сколько это займёт, чего ждать}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></details>
-      <details name="ask"><summary>{{ситуация 2}}</summary><p>{{ответ}}</p><a class="btn" href="{{адрес}}">{{действие}}</a></details>
-      <details name="ask"><summary>{{ситуация 3}}</summary><p>{{ответ}}</p><a class="btn" href="{{адрес}}">{{действие}}</a></details>
-      <details name="ask"><summary>{{ситуация 4}}</summary><p>{{ответ}}</p><a class="btn" href="{{адрес}}">{{действие}}</a></details>
+    <div><h1>{{title!60: вопрос посетителю или обещание, до 7 слов}}</h1><p class="about">{{text!190: кто вы и чем помогаете}}</p></div>
+    <div><!--* cases 3-5 -->
+      <details name="ask"{{#open}}><summary>{{ask!50: ситуация словами посетителя}}</summary><p>{{answer!240: что сделаете, сколько займёт, чего ждать}}</p><!--? action --><a class="btn" href="{{action.href!@link: адрес}}">{{action.text!32: действие}}</a><!--/ action --></details><!--/ cases -->
     </div>
   </div>
 </section>

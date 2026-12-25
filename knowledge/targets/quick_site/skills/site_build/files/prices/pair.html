@@ -11,11 +11,12 @@
 .pr .btn{margin-top:26px}
 .pr .main .btn:hover{background:var(--bg);color:var(--ink)}
 @media (max-width:820px){.pr .two{grid-template-columns:minmax(0,1fr)}.pr article{padding-inline:22px}}
+.pr h3{--col:.24;--phone:.74}
 </style>
 <section class="sec pr"><div class="in">
-  <h2>{{заголовок цен}}</h2>
+  <h2>{{title!44: заголовок цен}}</h2>
   <div class="two">
-    <article class="main"><h3>{{главное предложение}}</h3><span class="sum">{{цена}}</span><ul><li>{{что входит}}</li><li>{{что входит}}</li><li>{{что входит}}</li></ul><a class="btn" href="{{адрес}}">{{действие}}</a></article>
-    <article class="plain"><h3>{{простое предложение}}</h3><span class="sum">{{цена}}</span><ul><li>{{что входит}}</li><li>{{что входит}}</li></ul><a class="link" href="{{адрес}}">{{действие}}</a></article>
+    <article class="main"><h3>{{main.name!40: главное предложение}}</h3><span class="sum">{{main.price!16: цена}}</span><ul><!--* main.points 1-6 --><li>{{text!70: что входит}}</li><!--/ main.points --></ul><!--? main.action --><a class="btn" href="{{main.action.href!@link: адрес}}">{{main.action.text!32: действие}}</a><!--/ main.action --></article>
+    <article class="plain"><h3>{{plain.name!40: простое предложение}}</h3><span class="sum">{{plain.price!16: цена}}</span><ul><!--* plain.points 1-6 --><li>{{text!70: что входит}}</li><!--/ plain.points --></ul><!--? plain.action --><a class="link" href="{{plain.action.href!@link: адрес}}">{{plain.action.text!32: действие}}</a><!--/ plain.action --></article>
   </div>
 </div></section>

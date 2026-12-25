@@ -9,7 +9,7 @@
 .wipe .tag{position:absolute;top:clamp(16px,3vw,36px);padding:8px 16px;background:rgb(12 12 12/.82);color:#fff;font-size:16px;font-weight:600}
 .wipe .was{left:var(--pad)}.wipe .now{right:var(--pad)}
 .wipe .say{position:relative;background:var(--bg);color:var(--ink);max-width:min(720px,calc(100% - var(--pad)));padding:clamp(24px,3vw,48px) var(--pad) clamp(24px,3vw,44px)}
-.wipe h1{font-size:clamp(34px,4.4vw,70px)}
+.wipe h1{--h:clamp(34px,4.4vw,70px)}
 .wipe .say p{margin:16px 0 24px}
 @media (prefers-reduced-motion:no-preference){
   .wipe .after img{animation:wipe-in 1.5s linear both}.wipe .edge{animation:wipe-come 1.5s linear both}
@@ -23,12 +23,13 @@
   @keyframes wipe-on{from{clip-path:inset(0 0 0 72%)}to{clip-path:inset(0)}}
   @keyframes wipe-edge{from{left:72%}to{left:0}}}}
 @media (max-width:700px){.wipe .say{max-width:none}}
+.wipe h1{--col:0.42}
 </style>
 <section class="wipe">
   <div class="stage">
-    <figure><img src="{{адрес фото «было»}}" width="1920" height="1080" alt="{{что было}}" fetchpriority="high"></figure>
-    <figure class="after"><img src="{{адрес фото «стало», та же точка}}" width="1920" height="1080" alt="{{что стало}}"></figure>
+    <figure><img src="{{before.src!@photo: настоящее фото «было»}}" width="1920" height="1080" alt="{{before.alt!120: что на фото}}" fetchpriority="high"></figure>
+    <figure class="after"><img src="{{after.src!@photo: настоящее фото «стало», та же точка}}" width="1920" height="1080" alt="{{after.alt!120: что на фото}}"></figure>
     <span class="edge"></span><span class="tag was">Было</span><span class="tag now">Стало</span>
-    <div class="say"><h1>{{главное обещание, до 7 слов}}</h1><p>{{что делаете, где и за какой срок}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></div>
+    <div class="say"><h1>{{title!48: главное обещание, до 7 слов}}</h1><p>{{text!150: что делаете, где и за какой срок}}</p><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!32: глагол и что получит}}</a></div>
   </div>
 </section>

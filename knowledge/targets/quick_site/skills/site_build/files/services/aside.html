@@ -9,12 +9,12 @@
 .sa article:nth-child(even) img{aspect-ratio:1}
 .sa article p{margin-top:8px}
 @media (max-width:860px){.sa .in{grid-template-columns:minmax(0,1fr)}.sa .hold{position:static}.sa article:nth-child(even){width:100%}}
+.sa h2{--col:0.27}
+.sa h3{--col:0.34}
 </style>
 <section class="sec sa"><div class="in">
-  <div class="hold"><h2>{{чем поможете}}</h2><p>{{одно-два предложения}}</p><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a></div>
-  <div>
-    <article><img src="{{адрес фото 1}}" width="1200" height="750" loading="lazy" alt="{{что на фото}}"><h3>{{услуга 1}}</h3><p>{{что входит и сколько занимает}}</p></article>
-    <article><img src="{{адрес фото 2}}" width="900" height="900" loading="lazy" alt="{{что на фото}}"><h3>{{услуга 2}}</h3><p>{{что входит и сколько занимает}}</p></article>
-    <article><img src="{{адрес фото 3}}" width="1200" height="750" loading="lazy" alt="{{что на фото}}"><h3>{{услуга 3}}</h3><p>{{что входит и сколько занимает}}</p></article>
+  <div class="hold"><h2>{{title!44: чем поможете}}</h2><!--? text --><p>{{text 190: одно-два предложения}}</p><!--/ text --><!--? action --><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!32: глагол и что получит}}</a><!--/ action --></div>
+  <div><!--* items 2-6 -->
+    <article><img src="{{photo.src!@photo: адрес фото}}" width="1200" height="750" loading="lazy" alt="{{photo.alt!120: что на фото}}"><h3>{{name!44: услуга или вещь}}</h3><p>{{text!200: что входит и сколько занимает}}</p></article><!--/ items -->
   </div>
 </div></section>

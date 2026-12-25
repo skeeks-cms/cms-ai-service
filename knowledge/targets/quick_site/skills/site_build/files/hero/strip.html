@@ -3,30 +3,28 @@
 .film{background:var(--bg)}
 .film .pin{padding-top:clamp(36px,5vw,72px);overflow:clip}
 .film .top{display:flex;flex-wrap:wrap;gap:18px clamp(28px,6vw,110px);align-items:end;justify-content:space-between;margin-bottom:clamp(24px,3vw,44px)}
-.film h1{font-size:clamp(38px,5.6vw,92px);flex:1 1 520px}
+.film h1{--h:clamp(38px,5.6vw,92px);flex:1 1 520px}
 .film .top p{flex:0 1 380px}
 .film ul{display:flex;gap:clamp(12px,1.4vw,24px);width:max-content;max-width:100%;overflow-x:auto;scroll-snap-type:x mandatory;padding:0 var(--pad) 28px;scroll-padding-left:var(--pad)}
 .film li{flex:none;scroll-snap-align:start}
 .film img{height:clamp(300px,58vh,620px);width:auto;max-width:82vw;object-fit:cover;border-radius:var(--card)}
 .film figcaption{display:flex;justify-content:space-between;gap:16px;padding-top:12px;font-size:16px}
 @media (prefers-reduced-motion:no-preference){
-  .film li{animation:film-in 1.1s cubic-bezier(.16,.8,.2,1) both}
-  .film li:nth-child(2){animation-delay:.1s}.film li:nth-child(3){animation-delay:.2s}.film li:nth-child(n+4){animation-delay:.3s}
+  .film figure{animation:film-in 1.1s cubic-bezier(.16,.8,.2,1) both}
+  .film li:nth-child(2) figure{animation-delay:.1s}.film li:nth-child(3) figure{animation-delay:.2s}.film li:nth-child(n+4) figure{animation-delay:.3s}
   @keyframes film-in{from{translate:70vw 0}}}
 @supports (animation-timeline:view()){@media (min-width:901px) and (prefers-reduced-motion:no-preference){
   .film{view-timeline:--film;height:320vh}
   .film .pin{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;justify-content:center;padding-block:24px}
   .film ul{max-width:none;overflow:visible;animation:film-go linear both;animation-timeline:--film;animation-range:contain 0% contain 100%}
   @keyframes film-go{to{transform:translateX(calc(-100% + 100vw))}}}}
+.film h1{--col:0.5}
 </style>
 <section class="film">
   <div class="pin">
-    <div class="in top"><h1>{{что вы делаете, до 6 слов}}</h1><p>{{кто вы и как заказать, одно-два предложения}}</p></div>
-    <ul>
-      <li><figure><img src="{{адрес фото 1}}" width="900" height="1200" alt="{{что на фото}}" fetchpriority="high"><figcaption><b>{{название работы}}</b><span class="mute">{{материал, год или цена}}</span></figcaption></figure></li>
-      <li><figure><img src="{{адрес фото 2, широкое}}" width="1600" height="1000" alt="{{что на фото}}"><figcaption><b>{{название}}</b><span class="mute">{{подробность}}</span></figcaption></figure></li>
-      <li><figure><img src="{{адрес фото 3}}" width="1000" height="1000" alt="{{что на фото}}"><figcaption><b>{{название}}</b><span class="mute">{{подробность}}</span></figcaption></figure></li>
-      <li><figure><img src="{{адрес фото 4}}" width="900" height="1200" alt="{{что на фото}}"><figcaption><b>{{название}}</b><span class="mute">{{подробность}}</span></figcaption></figure></li>
+    <div class="in top"><h1>{{title!48: что вы делаете, до 6 слов}}</h1><p>{{text!170: кто вы и как заказать}}</p><!--? action --><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!32: глагол и что получит}}</a><!--/ action --></div>
+    <ul><!--* items 4-8 -->
+      <li><figure><img src="{{photo.src!@photo: фото работы, лучше разной формы}}" width="1200" height="1200" alt="{{photo.alt!120: что на фото}}"><figcaption><b>{{name!30: название работы}}</b><!--? note --><span class="mute">{{note 34: материал, год или цена}}</span><!--/ note --></figcaption></figure></li><!--/ items -->
     </ul>
   </div>
 </section>

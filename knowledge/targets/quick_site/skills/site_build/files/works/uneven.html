@@ -13,9 +13,6 @@
 @supports (animation-timeline:view()){@media (prefers-reduced-motion:no-preference){.wu img{animation:wu-open linear both;animation-timeline:view();animation-range:entry 0% cover 34%}@keyframes wu-open{from{clip-path:inset(22% 14%)}to{clip-path:inset(0)}}}}
 @media (max-width:760px){.wu figure:nth-child(odd){grid-column:1/-1}.wu figure:nth-child(even){grid-column:3/-1}}
 </style>
-<section class="sec wu"><div class="in"><h2>{{заголовок работ}}</h2><div class="grid">
-  <figure><img src="{{адрес фото 1}}" width="1200" height="900" loading="lazy" alt="{{что на фото}}"><figcaption><b>{{работа 1}}</b><span class="mute">{{что сделали}}</span></figcaption></figure>
-  <figure><img src="{{адрес фото 2}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"><figcaption><b>{{работа 2}}</b><span class="mute">{{что сделали}}</span></figcaption></figure>
-  <figure><img src="{{адрес фото 3}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"><figcaption><b>{{работа 3}}</b><span class="mute">{{что сделали}}</span></figcaption></figure>
-  <figure><img src="{{адрес фото 4}}" width="1200" height="900" loading="lazy" alt="{{что на фото}}"><figcaption><b>{{работа 4}}</b><span class="mute">{{что сделали}}</span></figcaption></figure>
+<section class="sec wu"><div class="in"><h2>{{title!44: заголовок работ}}</h2><div class="grid"><!--* items 2-8 -->
+  <figure><img src="{{photo.src!@photo: адрес фото}}" width="1200" height="1000" loading="lazy" alt="{{photo.alt!120: что на фото}}"><figcaption><b>{{name!36: работа}}</b><!--? text --><span class="mute">{{text 70: что сделали}}</span><!--/ text --></figcaption></figure><!--/ items -->
 </div></div></section>

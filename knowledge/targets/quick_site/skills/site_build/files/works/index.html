@@ -1,7 +1,7 @@
 <!-- Указатель: список названий огромными буквами, фото появляется рядом с тем, на что навели; на телефоне фото стоят в списке. Кому: 4–10 работ с говорящими названиями. Не подходит: у работ нет имён -->
 <style>
 .wi .in{position:relative}
-.wi h2{font-size:clamp(20px,1.7vw,28px);margin-bottom:22px}
+.wi h2{--h:clamp(20px,1.7vw,28px);margin-bottom:22px}
 .wi li{border-top:1px solid var(--line)}
 .wi li:last-child{border-bottom:1px solid var(--line)}
 .wi a{display:block;padding:clamp(10px,1vw,18px) 0;text-decoration:none;font:var(--weight) clamp(32px,5.8vw,94px)/1.06 var(--display);letter-spacing:var(--track)}
@@ -16,8 +16,6 @@
   .wi ul li a:hover img,.wi ul li a:focus-visible img{clip-path:inset(0);z-index:2}}
 @media (hover:none),(max-width:900px){.wi img{width:100%;aspect-ratio:4/3;margin:12px 0 6px}}
 </style>
-<section class="sec wi"><div class="in"><h2>{{заголовок работ}}</h2><ul>
-  <li><a href="{{адрес}}">{{работа 1}}<small>{{что сделали}}</small><img src="{{адрес фото 1}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"></a></li>
-  <li><a href="{{адрес}}">{{работа 2}}<small>{{что сделали}}</small><img src="{{адрес фото 2}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"></a></li>
-  <li><a href="{{адрес}}">{{работа 3}}<small>{{что сделали}}</small><img src="{{адрес фото 3}}" width="800" height="1000" loading="lazy" alt="{{что на фото}}"></a></li>
+<section class="sec wi"><div class="in"><h2>{{title!44: заголовок работ}}</h2><ul><!--* items 3-8 -->
+  <li><a href="{{href@link: куда ведёт}}">{{name!22: название работы}}<!--? text --><small>{{text 70: что сделали}}</small><!--/ text --><img src="{{photo.src!@photo: адрес фото}}" width="800" height="1000" loading="lazy" alt="{{photo.alt!120: что на фото}}"></a></li><!--/ items -->
 </ul></div></section>

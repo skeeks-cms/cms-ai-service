@@ -9,11 +9,8 @@
 @media (max-width:760px){.sl a{grid-template-columns:minmax(0,1fr) auto}.sl b{grid-column:1/-1}}
 </style>
 <section class="sec sl"><div class="in">
-  <h2>{{что вы делаете}}</h2>
-  <ul>
-    <li><a href="{{адрес}}"><b>{{услуга 1}}</b><span>{{что входит, одной строкой}}</span><i>{{цена или срок}}</i></a></li>
-    <li><a href="{{адрес}}"><b>{{услуга 2}}</b><span>{{что входит}}</span><i>{{цена или срок}}</i></a></li>
-    <li><a href="{{адрес}}"><b>{{услуга 3}}</b><span>{{что входит}}</span><i>{{цена или срок}}</i></a></li>
-    <li><a href="{{адрес}}"><b>{{услуга 4}}</b><span>{{что входит}}</span><i>{{цена или срок}}</i></a></li>
+  <h2>{{title!44: что вы делаете}}</h2>
+  <ul><!--* items 3-10 -->
+    <li><a href="{{href@link: куда ведёт}}"><b>{{name!40: услуга}}</b><span>{{text 90: что входит, одной строкой}}</span><i>{{price 18: цена или срок}}</i></a></li><!--/ items -->
   </ul>
 </div></section>

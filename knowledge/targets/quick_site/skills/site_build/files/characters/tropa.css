@@ -1,0 +1,21 @@
+/* «Тропа» — карта местности: мятный, хвоя и сигнальный красный, линии высот, плотный округлый гротеск. Бодрый. Кому: походы, туры, переезд, спортклуб, загородный отдых
+fonts: Rubik:wght@400;600;800
+families: Rubik
+hero: route, curtain, board
+header: line
+footer: name
+blocks: services/mosaic, prices/pair, faq/open, contacts/big */
+.pg{--em:0.68;--bg:#f4fbf6;--ink:#0b2f2a;--muted:#3a5d57;--soft:#b9ecd4;--accent:#c8330c;--on-accent:#fff;--display:"Rubik",sans-serif;--text:"Rubik",sans-serif;--weight:800;--track:-.05em;--r:14px;--map:repeating-radial-gradient(130% 90% at 88% 6%,transparent 0 34px,color-mix(in srgb,currentColor 13%,transparent) 34px 36px)}
+.pg h1{--h:clamp(42px,8vw,136px);line-height:.94}
+.pg .way{background:var(--map) var(--soft)}
+.pg .way li{border-radius:var(--card)}
+.pg .way li .when{color:var(--accent)}
+.pg.hl{background:var(--soft)}
+.pg .sm .m2{background:var(--ink);color:var(--bg)}
+.pg .sm .m3,.pg .sm .m5{background:var(--soft);color:var(--ink)}
+.pg .sm .m4{background:var(--accent);color:#fff}
+.pg .sm article:not(.m1) h3{--h:clamp(26px,2.8vw,46px)}
+.pg .pr{background:var(--map) var(--ink);color:var(--bg);--line:rgb(244 251 246/.4)}
+.pg .pr .main{background:var(--soft);color:var(--ink)}
+.pg .pr .main .btn:hover{background:var(--ink);color:var(--bg)}
+.pg .fo dt{font-size:clamp(23px,2.3vw,38px)}

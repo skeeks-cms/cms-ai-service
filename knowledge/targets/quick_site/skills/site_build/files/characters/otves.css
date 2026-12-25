@@ -1,0 +1,17 @@
+/* «Отвес» — стройка без пыли: жёлтый с чёрным, тяжёлый гротеск, деления рулетки по краю разделов. Смелый. Кому: ремонт, стройка, автосервис, инженеры, доставка
+fonts: Geologica:wght@400;600;800
+families: Geologica
+hero: wipe, route, board
+header: line
+footer: plain
+blocks: prices/pick, works/stack, faq/fold, contacts/request */
+.pg{--em:0.69;--bg:#fff;--ink:#101418;--muted:#4e5963;--soft:#e6eaed;--accent:#ffd400;--on-accent:#101418;--mark:#101418;--display:"Geologica",sans-serif;--text:"Geologica",sans-serif;--weight:800;--track:-.045em;--r:0px;--tick:repeating-linear-gradient(90deg,currentColor 0 2px,transparent 2px 20px) 0 0/100% 12px no-repeat,repeating-linear-gradient(90deg,currentColor 0 2px,transparent 2px 100px) 0 0/100% 26px no-repeat}
+.pg .sec{position:relative}
+.pg .sec::before{content:"";position:absolute;inset:0 0 auto;height:26px;background:var(--tick)}
+.pg .pp .sum{--h:clamp(56px,10.6vw,176px)}
+.pg .wipe .say{background:var(--accent)}
+.pg .wipe .btn{background:var(--ink);color:#fff}
+.pg .ws h2{--h:clamp(38px,6vw,100px)}
+.pg .ff{background:var(--ink);color:#fff;--line:rgb(255 255 255/.34)}
+.pg .ff summary::after{border-color:var(--accent)}
+.pg .cr .box button{background:var(--ink);color:#fff}

@@ -1,0 +1,26 @@
+/* «Краски» — цветная бумага: каждый раздел своего цвета, круглые формы, пухлые буквы. Смелый. Кому: дети, творчество, праздники, кружки, зоомагазин
+fonts: Unbounded:wght@700|Nunito:wght@500;700
+families: Unbounded, Nunito
+hero: cutout, question, arc
+header: line
+footer: name
+blocks: services/mosaic, reviews/wall, faq/talk, contacts/big */
+.pg{--em:0.83;--bg:#fff;--ink:#1c1440;--muted:#554c7c;--soft:#dfe9ff;--accent:#5a2be0;--on-accent:#fff;--display:"Unbounded",sans-serif;--text:"Nunito",sans-serif;--weight:700;--track:-.045em;--r:999px}
+.pg .cut h1{--col:.47}
+.pg .cut{background:#ffd23f}
+.pg .cut .d{background:#fff}
+.pg .cut .art{--c2:#5a2be0}
+.pg.hl{background:#ffd23f}
+.pg .sm .m2{background:#ff7a4d;color:var(--ink)}
+.pg .sm .m3{background:#bfe8c9}
+.pg .sm .m4{background:var(--accent);color:#fff}
+.pg .sm .m5{background:#ffc7de;color:var(--ink)}
+.pg .sm article:not(.m1) h3{--h:clamp(24px,2.3vw,38px)}
+.pg .sm article:not(.m1)::before{content:"";position:absolute;right:-34px;top:-34px;width:140px;height:140px;border-radius:50%;background:rgb(255 255 255/.42)}
+.pg .sm .m3::before{border-radius:0;transform:rotate(24deg)}
+.pg .sm .m5::before{border-radius:50% 50% 50% 0}
+.pg .rw{background:#bfe8c9}
+.pg .rw figure{background:#fff}
+.pg .rw figure:nth-child(4n+2){background:var(--ink);color:#fff}
+.pg .ft{background:#ff7a4d}
+.pg .ft .an{background:var(--ink)}

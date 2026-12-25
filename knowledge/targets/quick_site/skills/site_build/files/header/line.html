@@ -2,21 +2,21 @@
 <style>
 .hl{position:relative;z-index:50;font-size:17px;overflow:visible!important}
 .hl .in{display:flex;align-items:center;gap:clamp(16px,2.6vw,44px);min-height:clamp(68px,6vw,92px)}
-.hl .name{margin-right:auto;font:var(--weight) clamp(22px,1.9vw,30px)/1 var(--display);letter-spacing:var(--track);text-decoration:none;padding-block:12px}
-.hl nav{display:flex;gap:clamp(14px,2.2vw,38px)}
+.hl .name{margin-right:auto;font:var(--weight) min(clamp(22px,1.9vw,30px),calc(min(100vw,1480px)*.58/(var(--long,1)*var(--em,.62))))/1 var(--display);letter-spacing:var(--track);text-decoration:none;padding-block:12px}
+.hl nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:clamp(14px,2.2vw,38px)}
 .hl nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
 .hl nav a:hover{text-decoration:underline}
 .hl .btn{min-height:48px;padding:10px 22px;font-size:16px}
 .hl details{display:none}
 .hl summary{display:flex;align-items:center;min-height:48px;padding:0 6px;cursor:pointer;list-style:none;font-weight:600}
 .hl summary::-webkit-details-marker{display:none}
-.hl details nav{position:absolute;inset:100% 0 auto;flex-direction:column;gap:0;min-height:calc(100svh - 100%);padding:12px var(--pad) 40px;background:var(--bg)}
+.hl details nav{flex-wrap:nowrap;justify-content:flex-start;position:absolute;inset:100% 0 auto;flex-direction:column;gap:0;min-height:calc(100svh - 100%);padding:12px var(--pad) 40px;background:var(--bg)}
 .hl details nav a{min-height:64px;border-bottom:1px solid var(--line);font:var(--weight) 28px/1.1 var(--display);letter-spacing:var(--track)}
 @media (max-width:900px){.hl .in>nav,.hl .in>.btn{display:none}.hl details{display:block}}
 </style>
 <header class="pg hl"><div class="in">
-  <a class="name" href="/">{{имя или название}}</a>
-  <nav aria-label="Разделы"><a href="{{адрес 1}}">{{раздел 1}}</a><a href="{{адрес 2}}">{{раздел 2}}</a><a href="{{адрес 3}}">{{раздел 3}}</a></nav>
-  <a class="btn" href="{{адрес главного действия}}">{{действие}}</a>
-  <details><summary>Меню</summary><nav aria-label="Разделы"><a href="{{адрес 1}}">{{раздел 1}}</a><a href="{{адрес 2}}">{{раздел 2}}</a><a href="{{адрес 3}}">{{раздел 3}}</a><a href="{{адрес главного действия}}">{{действие}}</a></nav></details>
+  <a class="name" href="/">{{name!26: имя или название}}</a>
+  <nav aria-label="Разделы"><!--* links 1-5 --><a href="{{href!@link: адрес}}">{{text!18: раздел}}</a><!--/ links --></nav>
+  <!--? action --><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!18: действие}}</a><!--/ action -->
+  <details><summary>Меню</summary><nav aria-label="Разделы"><!--* links 1-5 --><a href="{{href!@link: адрес}}">{{text!18: раздел}}</a><!--/ links --><!--? action --><a href="{{action.href!@link: адрес главного действия}}">{{action.text!18: действие}}</a><!--/ action --></nav></details>
 </div></header>

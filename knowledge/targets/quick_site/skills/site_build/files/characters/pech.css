@@ -1,0 +1,18 @@
+/* «Печь» — тёплая вывеска: терракота на весь экран, арки, жирная антиква. Смелый. Кому: пекарня, кафе, ферма, сыр, цветы
+fonts: Yeseva+One|Golos+Text:wght@400;600
+families: Yeseva One, Golos Text
+hero: arc, cutout, curtain
+header: centre
+footer: name
+blocks: services/aside, prices/menu, contacts/find */
+.pg{--em:0.72;--bg:#fbf4e6;--ink:#2b1a10;--muted:#6b5140;--soft:#f3dfb8;--accent:#b4471d;--on-accent:#fff6e6;--mark:#a83f17;--display:"Yeseva One",serif;--text:"Golos Text",sans-serif;--weight:400;--track:-.01em;--r:0px}
+.pg .sa{background:var(--soft)}
+.pg .sa img,.pg .cf img,.pg .rl img,.pg .wu img{border-radius:50% 50% 0 0/40% 40% 0 0}
+.pg .sa article:nth-child(even) img{border-radius:50%}
+.pg .sa h3{--h:clamp(24px,2.4vw,38px)}
+.pg .pm{--line:rgb(255 246 230/.42);--mark:#f6b98f;background:var(--ink);color:var(--bg)}
+.pg .pm .mute{color:#d9c3ab}
+.pg .pm h2{--h:clamp(38px,6.6vw,108px)}
+.pg .pm dl{font-size:clamp(19px,1.6vw,25px)}
+.pg .fo dt{color:var(--mark)}
+.pg.fn{background:var(--accent);color:var(--on-accent)}

@@ -2,7 +2,7 @@
 <style>
 .tab{background:var(--ink);color:var(--bg);padding-block:clamp(36px,4.5vw,72px) clamp(48px,6vw,96px)}
 .tab .top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px clamp(28px,5vw,80px);align-items:end;margin-bottom:clamp(32px,4vw,60px)}
-.tab h1{font-size:clamp(34px,4.6vw,72px)}
+.tab h1{--h:clamp(34px,4.6vw,72px)}
 .tab .trip{display:grid;grid-template-columns:minmax(0,.62fr) minmax(0,2fr) minmax(0,.5fr);gap:6px clamp(16px,3vw,48px);align-items:baseline;padding:clamp(14px,1.5vw,24px) 0;border-top:1px solid color-mix(in srgb,var(--bg) 32%,transparent);font:var(--weight) clamp(24px,3.7vw,60px)/1.08 var(--display);letter-spacing:var(--track);font-variant-numeric:tabular-nums;text-decoration:none;transform-origin:50% 0;transition:background-color .2s,color .2s,padding .3s}
 .tab a.trip{color:inherit}
 .tab a.trip:hover,.tab a.trip:focus-visible{background:var(--accent);color:var(--on-accent);padding-inline:clamp(12px,1.6vw,26px)}
@@ -13,14 +13,12 @@
 @media (max-width:760px){.tab .top{grid-template-columns:minmax(0,1fr)}.tab .trip{grid-template-columns:minmax(0,1fr) auto}.tab .trip b{grid-column:1/-1;font:600 17px/1.3 var(--text);letter-spacing:0}}
 .tab .trip b{font-weight:inherit}
 .tab .trip span:last-child{text-align:right}
+.tab h1{--col:0.5}
 </style>
 <section class="tab">
   <div class="in">
-    <div class="top"><h1>{{что это за место, до 6 слов}}</h1><p>{{для кого и как записаться, одно-два предложения}}</p></div>
-    <a class="trip" style="--i:0" href="{{адрес}}"><b>{{день и время}}</b><span>{{занятие или услуга}}</span><span>{{цена}}</span></a>
-    <a class="trip" style="--i:1" href="{{адрес}}"><b>{{день и время}}</b><span>{{занятие или услуга}}</span><span>{{цена}}</span></a>
-    <a class="trip" style="--i:2" href="{{адрес}}"><b>{{день и время}}</b><span>{{занятие или услуга}}</span><span>{{цена}}</span></a>
-    <a class="trip" style="--i:3" href="{{адрес}}"><b>{{день и время}}</b><span>{{занятие или услуга}}</span><span>{{цена}}</span></a>
-    <div class="foot"><a class="btn" href="{{адрес главного действия}}">{{глагол и что получит}}</a><p>{{как добраться или что взять с собой}}</p></div>
+    <div class="top"><h1>{{title!48: что это за место, до 6 слов}}</h1><p>{{text!170: для кого и как записаться}}</p></div>
+    <!--* rows 3-6 --><a class="trip" style="--i:{{#}}" href="{{href@link: куда ведёт строка}}"><b>{{when!14: день и время}}</b><span>{{what!28: занятие или услуга}}</span><span>{{price!12: цена}}</span></a><!--/ rows -->
+    <div class="foot"><a class="btn" href="{{action.href!@link: адрес главного действия}}">{{action.text!32: глагол и что получит}}</a><!--? note --><p>{{note 110: как добраться или что взять с собой}}</p><!--/ note --></div>
   </div>
 </section>
