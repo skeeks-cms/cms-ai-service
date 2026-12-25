@@ -75,6 +75,20 @@ foreach ($report as $what => $rows) {
     [$worst, $hero, $fonts, $most, $close, $rest] = array_map(static fn($i) => max(array_column($rows, $i)), range(0, 5));
     $ok($worst <= 2 && $hero <= 3 && $fonts === 1 && $most <= ($rest === 4 ? 2 : 3) && !$close, "$what: 16 series by ten, two sites have at most $worst of 7 in common, one first screen at most $hero times, no fonts twice, one manner at most $most times and never within $rest sites");
 }
+// Dark ones do not come one after another, a mood of warmth is never a dark green.
+$dark = static fn(array $l): bool => SiteLook::words($l)['palette']['dark'];
+$pairs = $total = 0;
+foreach (range(0, 19) as $s) {
+    $row = array_map($dark, $series(['kind' => 'company', 'photos' => true, 'made' => true], "dark$s", 12));
+    $total += count(array_filter($row));
+    foreach (range(1, 11) as $i) {
+        $pairs += $row[$i] && ($row[$i - 1] || ($i > 1 && $row[$i - 2])) ? 1 : 0;
+    }
+}
+$ok($pairs <= 4 && $total > 20, "of 240 sites $total are dark, beside another dark one — $pairs");
+$two = array_fill(0, 2, ['palette' => 'night'] + $sites[0]);
+$ok($dark(SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true, 'tone' => 'dark'], $two, 'dd')) && !$dark(SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true], $two, 'dd')), 'a dark one asked for is dark, whatever was before');
+$ok(!array_filter(SiteLook::fit(['kind' => 'venue', 'photos' => true, 'made' => true, 'moods' => ['warm']])['palette'], static fn($p) => $dark(['palette' => $p] + $sites[0])), '«тепло» is light');
 // What it is worth: the same lists without looking back.
 $bad = 0;
 for ($s = 0; $s < 40; $s++) {

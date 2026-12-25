@@ -105,7 +105,7 @@ final class RunJobHandler extends AbstractJobHandler
             // The connection has run out of its limit while the order waited: the executor could only refuse it. Nothing is spent.
             $spent = $first && !Reverts::is($run) ? EngineLimits::refusal($run) : null;
             if ($spent !== null) {
-                self::close($run, 'failed', $spent);
+                self::close($run, 'failed', ($run['free'] ?? null) === SiteBuild::BUILD ? SiteBuild::later(EngineLimits::ban((string)$run['engine'], (string)$run['model'])['until'] ?? null) : $spent);
                 return;
             }
             if ($first && Space::of($run) !== null && !self::clientPlace($runId)) {
