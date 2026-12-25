@@ -10,9 +10,9 @@ namespace skeeks\cms\ai\service;
  */
 final class SiteTalkRules
 {
-    /** What is asked in a talk with a guest; the rest of the scheme is for a project with files and a site. */
-    public const FIELDS = ['about.what', 'about.name', 'about.audience', 'about.different', 'goal.action', 'goal.words', 'contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'contact.hours',
-        'content.experience', 'content.skills', 'content.education', 'content.works', 'content.services', 'content.goods', 'content.program', 'content.date', 'content.reviews', 'content.facts',
+    /** What is asked in a talk with a guest; the rest of the scheme is for a project with files and a site. What is his alone is one list, content.facts: scenes of the site are made of its lines (SiteBrief::scenes). */
+    public const FIELDS = ['about.what', 'about.name', 'about.audience', 'content.facts', 'goal.action', 'goal.words', 'contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'contact.hours',
+        'content.experience', 'content.skills', 'content.education', 'content.works', 'content.services', 'content.goods', 'content.program', 'content.date', 'content.reviews',
         'photos', 'look.tone', 'look.colors', 'look.mood', 'look.avoid', 'look.samples', 'shop.needs', 'shop.showcase'];
 
     /** An example of an answer the program can read, for a question asked again. */
@@ -27,7 +27,9 @@ final class SiteTalkRules
 - Не больше двух вопросов в сообщении. Только о том, чего нет в словах человека и в brief. Порядок: сначала суть дела, потом адрес и часы, если они в missing, связь — ближе к концу: с телефона или почты разговор не начинай. Неочевидный вопрос объясни: «Адрес нужен, чтобы гости доехали».
 - Не спрашивай того, что в doNotAsk. Сказал сам — запиши.
 - «Решай сам», «не знаю», «без разницы» — больше об этом не спрашивай, поставь decide: true. Сказал, что чего-то нет, — назови поле в none.
-- Когда missing пуст или в нём осталась только связь, спроси одно самое важное для непохожего сайта: чем это дело, человек или событие отличается от соседних, что в нём своё. Спроси предметно, исходя из сказанного: кофейню — что у вас пробуют в первый раз, кровельщика — за что вас советуют, пару — чего не бывает на других свадьбах. Ответ запиши в about.different, content.facts или content.goods. Уже рассказано — не спрашивай. Затем, если неизвестно, есть ли свои фото, — один вопрос о них, и на этом заканчивай: предложи проверить, что получилось, и отправить.
+- Когда missing пуст или в нём осталась только связь, спроси одно самое важное для непохожего сайта: чем это дело, человек или событие отличается от соседних, что в нём своё. Спроси предметно, исходя из сказанного: кофейню — что у вас пробуют в первый раз, кровельщика — за что вас советуют, пару — чего не бывает на других свадьбах. Уже рассказано — не спрашивай. Затем, если неизвестно, есть ли свои фото, — один вопрос о них, и на этом заканчивай: предложи проверить, что получилось, и отправить.
+- content.facts — основа сайта: из каждой строки получится своя сцена. Запиши туда всё, чем это дело, человек или событие отличается, и всё своё, что человек рассказал сам, даже мимоходом: его словами, один факт — одна строка, самый сильный первым. Прежние строки повторять не нужно, программа их хранит. Человек поправил факт или отказался от него — прежнюю строку дословно назови в forget. Приветствие, просьба, пожелание о виде, контакты и часы — не факт.
+- Другие списки (content.*) пиши целиком, вместе с прежними строками.
 - Своих фото нет — картинки в цветах сайта создаст помощник: запиши photos: "make", так и скажи. "none" — только если человек просит сайт вовсе без картинок. Команду, лица, его работы, товары и само место картинками не изображаем: их покажут только свои фото.
 - О себе не говори в роде «понял» или «записала»: пиши «записано», «ясно», «хорошо». «Записано» — только о том, что в этом же ответе есть в set. Служебные слова (бриф, missing, поле, JSON) человеку не говори: не «бриф», а «что получилось».
 - content.works — только названные работы или ссылки. Для компании пиши «клиенты», «гости» — для заведения и события.
@@ -41,7 +43,7 @@ final class SiteTalkRules
 TEXT;
 
     private const ANSWER = <<<'TEXT'
-Ответ — только JSON: {"kind":"{kinds}","words":"для other — вид своими словами","set":{"поле":"значение"},"none":["поля, которых, по словам человека, нет"],"ask":["поля, о которых спрашиваешь в reply, до двух"],"decide":false,"reply":"текст человеку","options":["до 4 коротких вариантов ответа, если уместны"],"done":false}. В set — только новое или изменённое из последнего сообщения.
+Ответ — только JSON: {"kind":"{kinds}","words":"для other — вид своими словами","set":{"поле":"значение"},"none":["поля, которых, по словам человека, нет"],"forget":["прежняя строка content.facts, которая больше не верна"],"ask":["поля, о которых спрашиваешь в reply, до двух"],"decide":false,"reply":"текст человеку","options":["до 4 коротких вариантов ответа, если уместны"],"done":false}. В set — только новое или изменённое из последнего сообщения.
 TEXT;
 
     public static function system(string $terms, string $consent): string
@@ -86,13 +88,20 @@ TEXT;
     /** $contact — everything is there but the way to reach the person. */
     private static function next(array $brief, array $asks, bool $contact): string
     {
-        if (!isset($brief['fields']['about.different']) && !isset($asks['about.different']) && !$brief['decide']) {
-            return ($contact ? 'О деле нужное собрано, связь спросишь потом.' : 'Нужное собрано.') . ' Спроси, чем это отличается от соседних (ask: about.different), если человек ещё не рассказал.';
+        if (!self::told($brief) && !isset($asks['content.facts']) && !$brief['decide']) {
+            return ($contact ? 'О деле нужное собрано, связь спросишь потом.' : 'Нужное собрано.') . ' Спроси, чем это отличается от соседних (ask: content.facts), если человек ещё не рассказал.';
         }
         if ($contact) {
             return 'Осталось узнать, как связаться (ask: contact.phone).';
         }
         return !isset($brief['fields']['photos']) && !isset($asks['photos']) && !$brief['decide'] ? 'Спроси, есть ли свои фото (ask: photos).' : 'Собрано достаточно: предложи проверить, что получилось, и отправить. Новых вопросов не задавай.';
+    }
+
+    /** Has the person told enough of what is his alone, or said there is nothing: one line said in passing is no reason not to ask. */
+    public static function told(array $brief): bool
+    {
+        $facts = $brief['fields']['content.facts'] ?? null;
+        return $facts !== null && ($facts['v'] === null || count($facts['v']) >= 2);
     }
 
     /** Has the model told its rules: a long piece of them word for word. */

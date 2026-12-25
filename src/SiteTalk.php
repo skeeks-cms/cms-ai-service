@@ -404,10 +404,14 @@ final class SiteTalk
         unset($talk['kept']);
         $first = null;
         for ($try = 1; ; $try++) {
-            [$answer, $unheard, $spoke] = self::ask($system, $messages, $heard);
+            [$answer, $unheard, $spoke, $untold] = self::ask($system, $messages, $heard, $talk['brief']);
             $turn = $answer === null ? ['hard' => 'Ответ не был одним объектом JSON по схеме.'] : self::take($talk, $answer, $unheard, $spoke, (string)end($heard));
             $first ??= $turn;
             if (empty($turn['hard']) && empty($turn['soft'])) {
+                $untold = array_filter($untold, static fn($t): bool => is_string($t) && !str_contains(SiteTalkRules::json($talk['brief']['fields']), trim(SiteTalkRules::json($t), '"')));
+                if ($try === 1 && $untold) {
+                    [$answer, $turn] = self::reminded($talk, $system, $messages, $heard, $answer, $turn, $untold);
+                }
                 break;
             }
             if ($try === 2) {
@@ -445,6 +449,54 @@ final class SiteTalk
     }
 
     /**
+     * The person has told something the answer says nothing of: the model is reminded once, his words are erased with the talk and nobody will find them later.
+     * It may be no fact at all, so whatever comes of it, the first answer is good enough.
+     */
+    private static function reminded(array &$talk, string $system, array $messages, array $heard, array $answer, array $turn, array $untold): array
+    {
+        $good = $talk;
+        $messages[] = ['role' => 'assistant', 'text' => SiteTalkRules::json($answer)];
+        $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => 'Человек это рассказал, а в set этого нет: «' . implode('», «', array_slice($untold, 0, 5)) . '». Что из этого факт о его деле — запиши в content.facts его словами, каждый отдельной строкой. Не факт — не записывай. Дай весь ответ заново.'])];
+        try {
+            [$again, $unheard, $spoke] = self::ask($system, $messages, $heard, $talk['brief']);
+            $next = $again === null ? [] : self::take($talk, $again, $unheard, $spoke, (string)end($heard));
+            if ($next && empty($next['hard']) && empty($next['soft'])) {
+                return [$again, $next];
+            }
+        } catch (TalkDown $e) {
+            // The answer there is already is not lost by it.
+        }
+        $talk = $good;
+        return [$answer, $turn];
+    }
+
+    /**
+     * Facts are added, never replaced: the model sends only the new ones, and one that is lost is a scene the site will not have. A line that says the same and
+     * more takes the place of the former one. The whole list sent again — its order, the strongest first.
+     */
+    private static function facts(?array $was, $value): array
+    {
+        $new = SiteBrief::value('content.facts', $value);
+        $words = static fn(array $i): array => preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($i['title'] . ' ' . ($i['text'] ?? '')), $m) ? array_unique($m[0]) : [];
+        $covers = static fn(array $more, array $less): bool => !array_diff($words($less), $words($more));
+        $left = array_filter($was ?? [], static fn(array $old): bool => !array_filter($new, static fn(array $n): bool => $covers($n, $old)));
+        $list = $left ? $was : [];
+        foreach ($new as $n) {
+            foreach ($list as $i => $old) {
+                if ($covers($old, $n)) {
+                    continue 2;
+                }
+                if ($covers($n, $old)) {
+                    $list[$i] = $n;
+                    continue 2;
+                }
+            }
+            $list[] = $n;
+        }
+        return array_slice($list, 0, SiteBrief::ITEMS);
+    }
+
+    /**
      * What of one answer is taken into the brief. hard — it cannot be shown at all; soft — words for the model of what is wrong; lost — fields
      * that were not taken: [field => why]; ask — what the reply asks of.
      */
@@ -467,16 +519,33 @@ final class SiteTalk
             [$brief] = SiteBrief::merge($brief, ['kind' => $kind, 'words' => is_string($answer['words'] ?? null) && !SiteContacts::unknown($answer['words'], $talk['marks']) ? $answer['words'] : '']);
         }
         $lost = [];
+        $forget = array_filter(is_array($answer['forget'] ?? null) ? $answer['forget'] : [], 'is_string');
+        if ($forget && isset($brief['fields']['content.facts']['v'])) {
+            $left = array_values(array_filter($brief['fields']['content.facts']['v'], static fn(array $i): bool => !in_array($i['title'], array_map('trim', $forget), true)));
+            [$brief] = SiteBrief::merge($brief, $left ? ['set' => [['field' => 'content.facts', 'value' => $left, 'from' => 'said']]] : ['clear' => ['content.facts']]);
+        }
+        // The two fields of the scheme for one thing: here it is always a line of the facts.
+        $sent = is_array($answer['set'] ?? null) ? $answer['set'] : [];
+        if (is_string($sent['about.different'] ?? null)) {
+            $facts = $sent['content.facts'] ?? [];
+            $sent['content.facts'] = array_merge(is_array($facts) ? array_values($facts) : [$facts], [$sent['about.different']]);
+        }
         foreach ($unheard as $field => $figures) {
             in_array($field, SiteTalkRules::FIELDS, true) && $lost[$field] = 'этого нет в словах человека' . ($figures ? ' (' . implode(', ', $figures) . ')' : '');
         }
-        foreach (is_array($answer['set'] ?? null) ? $answer['set'] : [] as $field => $value) {
+        foreach ($sent as $field => $value) {
             // A field there is not is left out in silence: nothing is lost by it.
             if (!in_array($field, SiteTalkRules::FIELDS, true)) {
                 continue;
             }
             if (isset(SiteContacts::TYPES[$field]) ? !SiteContacts::fits($field, $value, $talk['marks']) : SiteContacts::unknown($value, $talk['marks'])) {
                 $lost[$field] = 'нужна метка, которая есть в словах человека';
+                continue;
+            }
+            try {
+                $value = $field === 'content.facts' ? self::facts($brief['fields'][$field]['v'] ?? null, $value) : $value;
+            } catch (BadRequestHttpException $e) {
+                $lost[$field] = $e->getMessage();
                 continue;
             }
             [$brief, $told] = SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => $value, 'from' => 'said']]]);
@@ -486,6 +555,7 @@ final class SiteTalk
         foreach (array_intersect(array_keys($lost), $talk['again']) as $field) {
             $own = isset(SiteContacts::TYPES[$field]) ? null : self::verbatim($field, $last, $spoke);
             if ($own !== null) {
+                $own = $field === 'content.facts' ? self::facts($brief['fields'][$field]['v'] ?? null, $own) : $own;
                 [$next, $told] = SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => $own, 'from' => 'said', 'note' => 'записано вашими словами, проверьте']]]);
                 if (!$told) {
                     $brief = $next;
@@ -506,7 +576,8 @@ final class SiteTalk
         $talk['brief'] = $brief;
         $ask = array_slice(array_values(array_intersect(SiteTalkRules::FIELDS, array_filter(is_array($answer['ask'] ?? null) ? $answer['ask'] : [], 'is_string'))), 0, 2);
         $about = $brief['fields'];
-        $subject = implode(' ', array_map(static fn(string $f): string => is_string($about[$f]['v'] ?? null) ? $about[$f]['v'] : '', ['about.what', 'about.name', 'about.different']));
+        $subject = implode(' ', array_map(static fn(string $f): string => is_string($about[$f]['v'] ?? null) ? $about[$f]['v'] : '', ['about.what', 'about.name']))
+            . ' ' . implode(' ', array_column($about['content.facts']['v'] ?? [], 'title'));
         $soft = array_filter([SiteTalkRules::betrayed($reply, $subject)]);
         foreach ($lost as $field => $why) {
             $soft[] = $field . ' не записано: ' . $why . '. Человек этого не говорил — убери из set и из reply. Сказал неясно — не пиши, что записано, а переспроси только об этом и назови поле в ask.';
@@ -550,10 +621,10 @@ final class SiteTalk
         return ['Проверьте, что получилось. Строку можно поправить прямо в списке, а потом отправить.', []];
     }
 
-    /** One call to the executor. @return array{0:?array,1:array,2:bool} the answer, or null for one that is no good; the unheard fields; is there a number in the last words */
-    private static function ask(string $system, array $messages, array $heard): array
+    /** One call to the executor. @return array{0:?array,1:array,2:bool,3:string[]} the answer, or null for one that is no good; the unheard fields; is there a number in the last words; what they tell and neither the brief nor the answer has */
+    private static function ask(string $system, array $messages, array $heard, array $brief): array
     {
-        $body = ['version' => 1, 'system' => $system, 'messages' => $messages, 'heard' => $heard];
+        $body = ['version' => 1, 'system' => $system, 'messages' => $messages, 'heard' => $heard, 'known' => SiteTalkRules::json(array_column($brief['fields'], 'v'))];
         // Two letters of Russian are about a token; the most it may cost is set aside before the call and put right after it.
         $most = self::cost(['input' => (int)(mb_strlen(SiteTalkRules::json($body)) / 2), 'cached' => 0, 'output' => self::OUTPUT]);
         if (!self::reserve($most)) {
@@ -566,7 +637,7 @@ final class SiteTalk
         $real = $usage ? self::cost($usage) : (in_array($reason, ['busy', 'draining', 'key', 'balance', 'limit', 'old', 'request'], true) ? 0 : $most);
         self::count(['spent' => $real - $most] + ($usage ? ['tokens_input' => $usage['input'], 'tokens_cached' => $usage['cached'], 'tokens_output' => $usage['output']] : []));
         if ($reason === 'answer') {
-            return [null, [], false];
+            return [null, [], false, []];
         }
         if ($reason === 'busy' || $reason === 'draining') {
             throw new TalkDown('busy');
@@ -576,7 +647,7 @@ final class SiteTalk
             throw new TalkDown('engine');
         }
         (int)self::switched()['failures'] > 0 && Yii::$app->db->createCommand()->update(self::SWITCH, ['failures' => 0], ['id' => 1])->execute();
-        return [$answer['answer'], is_array($answer['unheard'] ?? null) ? $answer['unheard'] : [], !empty($answer['spoke'])];
+        return [$answer['answer'], is_array($answer['unheard'] ?? null) ? $answer['unheard'] : [], !empty($answer['spoke']), is_array($answer['untold'] ?? null) ? $answer['untold'] : []];
     }
 
     /** No money, no key, an executor without the talk — at once, anything else the third time in a row: for five minutes the form is opened without waiting. */
@@ -664,7 +735,7 @@ final class SiteTalk
             'rows' => array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['by'] !== 'chosen')),
             'missing' => array_column($missing, 'why'), 'ready' => !$missing,
             // Nothing more to ask, or no use in asking again: the list is shown by itself.
-            'finish' => !$missing && ($brief['decide'] || ($has('about.different') && $has('photos'))), 'stuck' => $tired,
+            'finish' => !$missing && ($brief['decide'] || ((SiteTalkRules::told($brief) || $asked('content.facts') > 0) && $has('photos'))), 'stuck' => $tired,
             'left' => max(0, (int)self::setting('messages') - (int)$row['said']),
             'phone' => SiteContacts::first($brief, 'contact.phone', $talk['marks']), 'email' => SiteContacts::first($brief, 'contact.email', $talk['marks']),
             'until' => (int)$row['created_at'] + self::KEEP];

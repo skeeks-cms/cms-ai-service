@@ -29,7 +29,7 @@ final class SiteBrief
     public const FROM = ['chosen' => 1, 'seen' => 2, 'said' => 3];
     /** A deleted project without files in the trash: its brief is kept this long, for the way back. */
     private const KEEP_DAYS = 30;
-    private const ITEMS = 60;
+    public const ITEMS = 60;
     private const ITEM = ['title' => 200, 'text' => 1500, 'price' => 60, 'year' => 40, 'role' => 160, 'place' => 200, 'time' => 60, 'source' => 200, 'file' => 300, 'link' => 500];
     private const HIDDEN_MARKS = '/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}\x{200B}\x{200E}\x{200F}\x{2028}-\x{202E}\x{2060}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]/u';
 
