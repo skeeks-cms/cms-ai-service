@@ -154,7 +154,10 @@ final class SiteLook
         'riso' => ['title' => 'ризограф', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'два-три слоя краски со сдвигом и зерном', 'prompt' => 'Risograph print, three spot inks with slight misregistration, coarse grain, overlapping translucent shapes'],
     ];
     /** What no picture has, whatever the manner is. */
-    public const NEVER = 'No people, no faces, no hands. No text, letters, numbers, logos or watermarks. No recognisable real building or brand.';
+    public const NEVER = 'Nobody in the picture, not even far away: no people, no faces, no hands. ' . self::NOTHING;
+    /** The same of a drawn manner: people are a part of a view, never somebody. Which ones may be named is decided by the executor (skeeks-ai-runner, site-pictures.mjs, forbidden). */
+    private const FIGURES = 'People only if the subject names them, and only as small anonymous figures far away or from behind, without faces; otherwise nobody. No portraits, no hands close up. ' . self::NOTHING;
+    private const NOTHING = 'No text, letters, numbers, logos or watermarks. No recognisable real building or brand.';
 
     /**
      * How the subject of a site that can have no pictures is drawn by the code of the page (SVG), an answer of the owner of 25.12.2026. floor — the least part
@@ -300,14 +303,14 @@ final class SiteLook
         });
     }
 
-    /** A manner in words and in the line of every request for a picture. @return array{code: string, photo: bool, say: string, prompt: string} */
+    /** A manner in words and in the line of every request for a picture. figures — small people may be named. @return array{code: string, photo: bool, figures: bool, say: string, prompt: string} */
     public static function manner(string $code): array
     {
         $manner = self::MANNER[$code];
-        return ['code' => $code, 'photo' => !empty($manner['photo']), 'say' => $manner['title'] . ': ' . $manner['say'], 'prompt' => $manner['prompt'] . '. ' . self::NEVER];
+        return ['code' => $code, 'photo' => !empty($manner['photo']), 'figures' => empty($manner['photo']), 'say' => $manner['title'] . ': ' . $manner['say'], 'prompt' => $manner['prompt'] . '. ' . (empty($manner['photo']) ? self::FIGURES : self::NEVER)];
     }
 
-    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape], manner — [code, photo, say, prompt — the line of every request for a picture],
+    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape], manner — [code, photo, figures, say, prompt — the line of every request for a picture],
      * drawing — [code, floor]; the last two only when there is one. */
     public static function words(array $look): array
     {

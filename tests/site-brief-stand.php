@@ -108,7 +108,7 @@ try {
     $b = $tell($id, ['pictures' => 1, 'plain' => false, 'again' => true, 'build' => true]);
     $look = $b['brief']['look'];
     $card = $rows($chat)['Картинки'];
-    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && in_array($look['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'No people'), '«Сделай по-другому» gives pictures, and a first screen for one');
+    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && in_array($look['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'no people'), '«Сделай по-другому» gives pictures, and a first screen for one');
     $ok(str_starts_with($card['value'], 'создаст помощник: ') && $card['by'] === 'chosen' && $card['edit'] === 'one' && $card['now'] === 'make' && $card['field'] === 'photos', 'the card tells that they will be made and in what manner: ' . $card['value']);
     // The generator cannot work: the same brief, drawn by code; what does not need a picture stays.
     $b = $tell($id, ['pictures' => 1, 'plain' => true]);
