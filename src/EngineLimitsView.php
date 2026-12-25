@@ -21,7 +21,8 @@ final class EngineLimitsView
     /** The block; '' — not for this person or nothing is connected. */
     public static function render(): string
     {
-        $engines = Projects::isAdmin() && AiAccess::configured() ? EngineLimits::overview() : [];
+        $engines = Projects::isAdmin() && AiAccess::configured()
+            ? array_filter(EngineLimits::overview(), static fn(array $e): bool => AiAccess::seesEngine($e['engine'], (int)Yii::$app->user->id)) : [];
         if (!$engines) {
             return '';
         }
@@ -94,7 +95,7 @@ final class EngineLimitsView
                     throw new MethodNotAllowedHttpException();
                 }
                 $engine = (string)Yii::$app->request->post('engine');
-                if (in_array($engine, AiAccess::engineKeys(), true) && EngineLimits::lift($engine, (int)Yii::$app->user->id)) {
+                if (in_array($engine, AiAccess::engineKeys(), true) && AiAccess::seesEngine($engine, (int)Yii::$app->user->id) && EngineLimits::lift($engine, (int)Yii::$app->user->id)) {
                     Yii::$app->session->setFlash('success', 'Подключение «' . EngineLimits::title($engine) . '» снова принимает поручения.');
                 }
                 return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);

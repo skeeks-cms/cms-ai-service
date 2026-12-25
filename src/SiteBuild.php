@@ -150,7 +150,7 @@ final class SiteBuild
     /** Why the strong model cannot be started now, in words for the person; null — it can. */
     public static function delay(array $m): ?string
     {
-        $known = in_array($m['engine'], AiAccess::engineKeys(), true) && ($m['model'] === '' || ModelCatalog::allowed($m['engine'], $m['model'])) && ($m['effort'] === '' || in_array($m['effort'], ModelCatalog::efforts($m['engine'], $m['model']), true))
+        $known = in_array($m['engine'], AiAccess::commonEngineKeys(), true) && ($m['model'] === '' || ModelCatalog::allowed($m['engine'], $m['model'])) && ($m['effort'] === '' || in_array($m['effort'], ModelCatalog::efforts($m['engine'], $m['model']), true))
             && RunUnits::rates(ModelCatalog::resolve($m['engine'], $m['model'])) !== null;
         if (!$known) {
             Yii::error('SkeekS AI: the model of the first sites (cmsAi.units.siteBuild.model) is not of this installation.', self::class);

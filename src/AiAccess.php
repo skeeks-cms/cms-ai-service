@@ -28,6 +28,7 @@ use yii\web\NotFoundHttpException;
  * Rights (RBAC, registered by this package, given to administrators by rbac/init):
  * PERMISSION — the panel and every chat operation; enginePermission($engine) — new chats and
  * runs on that engine profile. Both are required to give an order.
+ * A profile with people named in params cmsAi.engineUsers (engineUsers()) has no permission at all: the list decides.
  */
 final class AiAccess
 {
@@ -67,6 +68,39 @@ final class AiAccess
             $result[] = $engine;
         }
         return array_values(array_unique($result));
+    }
+
+    /**
+     * A profile given to people by name — one person's own subscription, params cmsAi.engineUsers = ['antigravity' => [12]]:
+     * only they (CmsUser ids) see it and work on it, whatever their role; rbac/init gives it to nobody, neither a client nor the
+     * first site of the studio gets it. Null — an ordinary profile. A value that is not a list of numbers opens it to nobody.
+     *
+     * @return int[]|null
+     */
+    public static function engineUsers(string $engine, ?array $params = null): ?array
+    {
+        $ai = $params === null ? (Yii::$app->params['cmsAi'] ?? []) : ($params['cmsAi'] ?? []);
+        $all = $ai['engineUsers'] ?? [];
+        if (!is_array($all)) {
+            return [];
+        }
+        if (!array_key_exists($engine, $all)) {
+            return null;
+        }
+        return is_array($all[$engine]) ? array_values(array_filter($all[$engine], static fn($id): bool => is_int($id) && $id > 0)) : [];
+    }
+
+    /** Profiles not kept for named people: the only ones for permissions, clients and the studio's own work. @return string[] */
+    public static function commonEngineKeys(?array $params = null): array
+    {
+        return array_values(array_filter(self::engineKeys($params), static fn(string $engine): bool => self::engineUsers($engine, $params) === null));
+    }
+
+    /** Whether the person may know of the profile at all: its limits and notifications; the right to work on it is engines(). */
+    public static function seesEngine(string $engine, int $userId): bool
+    {
+        $users = self::engineUsers($engine);
+        return $users === null || in_array($userId, $users, true);
     }
 
     /** The executor's test engine and its profiles: `test`, `test-<profile>`. */
@@ -179,7 +213,7 @@ final class AiAccess
     }
 
     /**
-     * Engine profiles the user may choose: configured ones with their permission; in a client's space — those behind the
+     * Engine profiles the user may choose: configured ones with their permission or named for the user (engineUsers); in a client's space — those behind the
      * names offered to clients (ClientModels).
      *
      * @return string[]
@@ -196,6 +230,10 @@ final class AiAccess
         $current = Yii::$app->has('user') && !Yii::$app->user->isGuest && (int)Yii::$app->user->id === $userId;
         $result = [];
         foreach (self::engineKeys() as $engine) {
+            if (self::engineUsers($engine) !== null) {
+                self::seesEngine($engine, $userId) && $result[] = $engine;
+                continue;
+            }
             $permission = self::enginePermission($engine);
             if ($current ? Yii::$app->user->can($permission) : $auth->checkAccess($userId, $permission)) {
                 $result[] = $engine;
@@ -214,12 +252,12 @@ final class AiAccess
     public static function enginesWithoutPermission(): array
     {
         $auth = Yii::$app->authManager;
-        return array_values(array_filter(self::engineKeys(), static fn(string $engine) => $auth->getPermission(self::enginePermission($engine)) === null));
+        return array_values(array_filter(self::commonEngineKeys(), static fn(string $engine) => $auth->getPermission(self::enginePermission($engine)) === null));
     }
 
     /**
      * RBAC items for authManager.config (read by rbac/init): the SkeekS AI permission and one
-     * permission per configured engine profile, all given to administrators. Run rbac/init
+     * permission per configured engine profile (but those of engineUsers), all given to administrators. Run rbac/init
      * again after adding an engine to params or opening SkeekS AI to clients (ClientView::PERMISSION exists only then).
      */
     public static function rbacConfig(array $params): array
@@ -234,7 +272,7 @@ final class AiAccess
                 'description' => 'SkeekS AI: смотреть переписку и файлы клиентов (только чтение, каждое открытие записывается)',
             ];
         }
-        foreach (self::engineKeys($params) as $engine) {
+        foreach (self::commonEngineKeys($params) as $engine) {
             $permissions[] = [
                 'name' => self::enginePermission($engine),
                 'description' => 'SkeekS AI: движок «' . $engine . '» для новых чатов и поручений',

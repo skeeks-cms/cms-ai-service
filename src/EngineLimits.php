@@ -484,7 +484,7 @@ final class EngineLimits
             ? 'SkeekS AI: лимит ' . $of . ' исчерпан.' . ($renewed ?: ' Когда обновится, неизвестно.') . ' Новые поручения ' . ($model !== '' ? 'на ней' : 'на нём') . ' сейчас не принимаются.'
             : 'SkeekS AI: лимит ' . $of . $period . ' израсходован на ' . str_replace('.', ',', (string)$window['used_percent']) . ' %.' . $renewed;
         try {
-            $ids = self::administrators();
+            $ids = array_values(array_filter(self::administrators(), static fn(int $id): bool => AiAccess::seesEngine($engine, $id)));
             $ids && Yii::$app->notifications->notify($ids, $kind, ['name' => $name, 'eventKey' => $kind . ':' . $engine . ':' . $window['period'] . ':' . ($model === '' ? '' : substr(sha1($model), 0, 8) . ':') . $now]);
         } catch (\Throwable $e) {
             // The figures are kept all the same.

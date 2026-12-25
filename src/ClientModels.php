@@ -28,7 +28,7 @@ final class ClientModels
     public static function all(): array
     {
         $result = [];
-        $engines = AiAccess::engineKeys();
+        $engines = AiAccess::commonEngineKeys();
         foreach ((array)(Clients::params()['models'] ?? []) as $code => $row) {
             $row = (array)$row + ['title' => '', 'engine' => '', 'model' => '', 'effort' => ''];
             if (!is_string($code) || !preg_match('/^[a-z][a-z0-9_-]{0,31}$/D', $code) || trim((string)$row['title']) === '' || !in_array($row['engine'], $engines, true)
