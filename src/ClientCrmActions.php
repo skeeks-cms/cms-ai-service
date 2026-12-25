@@ -40,6 +40,7 @@ final class ClientCrmActions
 {
     public const OPEN_SITE = 'ai-client-site-open';
     public const CLOSE_SITE = 'ai-client-site-close';
+    public const ALLOW_BUILD = 'ai-client-build-allow';
     public const LET_IN = '/cmsAiService/admin-ai-unit-account/let-in';
     public const VIEW = 'ai-client-view';
     public const FILE = 'ai-client-file';
@@ -49,6 +50,7 @@ final class ClientCrmActions
     private const WINDOWS = [
         ClientForm::OPEN_SITE => [self::OPEN_SITE, 'Открыть сайт услуге', 'Сайт открыт'],
         ClientForm::CLOSE_SITE => [self::CLOSE_SITE, 'Закрыть сайт для услуги', 'Сайт закрыт'],
+        ClientForm::ALLOW_BUILD => [self::ALLOW_BUILD, 'Разрешить ещё одну сборку', 'Разрешена ещё одна бесплатная сборка'],
     ];
 
     public static function actionsMap(): array
@@ -61,7 +63,7 @@ final class ClientCrmActions
                 'fields' => static fn($action) => self::fields($action->formModels['client']),
                 'on initFormModels' => static function (Event $event) use ($scenario) {
                     $form = new ClientForm(['scenario' => $scenario, 'deal' => UnitCrmActions::dealOf($event->sender)]);
-                    if ($scenario === ClientForm::CLOSE_SITE) {
+                    if ($scenario !== ClientForm::OPEN_SITE) {
                         $form->site = is_string($site = Yii::$app->request->get('site')) ? $site : '';
                     }
                     $event->sender->formModels = ['client' => $form];
@@ -109,6 +111,10 @@ final class ClientCrmActions
         foreach (Clients::sites($id) as $site) {
             $html .= UnitCrmActions::row('globe', 'Сайт клиента', $site['name'] ?? $site['record'], $site['name'] === null ? 'Недоступен клиенту: сайт удалён или принадлежит другому клиенту' : 'Помощник клиента работает с этим сайтом',
                 CrmContactBlockWidget::iconButton('close', 'Закрыть сайт для услуги', ['onclick' => self::window($deal, self::CLOSE_SITE, ['site' => $site['record']])]));
+        }
+        foreach (SiteBuild::stuck($id) as $build) {
+            $html .= UnitCrmActions::row('globe', 'Первый сайт не собран', $build['name'], 'Бесплатные попытки закончились: ' . (int)$build['attempts'],
+                CrmContactBlockWidget::iconButton('plus', 'Разрешить ещё одну', ['onclick' => self::window($deal, self::ALLOW_BUILD, ['site' => $build['id']])]));
         }
         $html .= self::link('plus', 'Открыть сайт услуге', '#', ['onclick' => self::window($deal, self::OPEN_SITE)]);
         if (ClientView::allowed($id)) {
@@ -208,6 +214,9 @@ final class ClientCrmActions
                 $sites = self::sitesFor((int)$form->deal->id);
                 return ['client.site' => ['class' => SelectField::class, 'items' => $sites, 'hint' => $sites ? null : 'Свободных сайтов этого клиента нет. Если с сайтом работает проект студии, сначала снимите сайт с проекта.'],
                     $note('Помощник клиента сможет читать и менять этот сайт в проектах услуги. Доступ закроется вместе с услугой.')];
+        }
+        if ($form->scenario === ClientForm::ALLOW_BUILD) {
+            return [$note('Клиент сможет ещё раз собрать первый сайт бесплатно: кнопка «Собрать сайт» появится в его чате. Юниты спишутся со счёта студии. Кто и когда разрешил, останется в журнале услуги.')];
         }
         return [$note('Клиент перестанет видеть сайт в SkeekS AI, ключ идущего поручения будет отозван. Проект, чаты и файлы клиента останутся, сам сайт не изменится.')];
     }

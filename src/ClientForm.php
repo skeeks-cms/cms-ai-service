@@ -9,12 +9,13 @@ use yii\base\Model;
 use yii\web\HttpException;
 
 /**
- * One setting of a client's SkeekS AI service from its card (step К1-2): a site opened to it, a site taken back. As UnitForm it works when it validates for a submit (`$commit`); a refusal of Clients is an error of the form.
+ * One setting of a client's SkeekS AI service from its card (step К1-2): a site opened to it, a site taken back, one more free build of the first site. As UnitForm it works when it validates for a submit (`$commit`); a refusal of Clients is an error of the form.
  */
 final class ClientForm extends Model
 {
     public const OPEN_SITE = 'open-site';
     public const CLOSE_SITE = 'close-site';
+    public const ALLOW_BUILD = 'allow-build';
 
     public $site;
 
@@ -28,8 +29,8 @@ final class ClientForm extends Model
 
     public function scenarios()
     {
-        // The site to take back comes with the address of the window, not from the form.
-        return [self::OPEN_SITE => ['site'], self::CLOSE_SITE => []];
+        // The site to take back and the build to allow come with the address of the window, not from the form.
+        return [self::OPEN_SITE => ['site'], self::CLOSE_SITE => [], self::ALLOW_BUILD => []];
     }
 
     public function attributeLabels()
@@ -56,6 +57,7 @@ final class ClientForm extends Model
             match ($this->scenario) {
                 self::OPEN_SITE => Clients::openSite($deal, (string)$this->site),
                 self::CLOSE_SITE => Clients::closeSite($deal, (string)$this->site),
+                self::ALLOW_BUILD => SiteBuild::allow($deal, (int)$this->site),
             };
         } catch (HttpException $e) {
             $this->addError('site', $e->getMessage());

@@ -108,7 +108,7 @@ try {
     $b = $tell($id, ['pictures' => 1, 'plain' => false, 'again' => true, 'build' => true]);
     $look = $b['brief']['look'];
     $card = $rows($chat)['Картинки'];
-    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && $look['manner']['code'] !== 'scene' && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'No people'), '«Сделай по-другому» gives pictures, and a first screen for one');
+    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && in_array($look['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'No people'), '«Сделай по-другому» gives pictures, and a first screen for one');
     $ok(str_starts_with($card['value'], 'создаст помощник: ') && $card['by'] === 'chosen' && $card['edit'] === 'one' && $card['now'] === 'make' && $card['field'] === 'photos', 'the card tells that they will be made and in what manner: ' . $card['value']);
     // The generator cannot work: the same brief, drawn by code; what does not need a picture stays.
     $b = $tell($id, ['pictures' => 1, 'plain' => true]);
@@ -119,7 +119,10 @@ try {
     $b = $tell($id, []);
     $ok($b['brief']['pictures'] === null && !isset($b['brief']['look']['manner'], $b['brief']['look']['drawing']) && $b['brief']['look']['hero']['shape'] === 'none' && $rows($chat)['Фото']['value'] === 'без картинок', '«без картинок» on the card: neither made nor drawn');
     $b = $tell($id, ['pictures' => 1, 'set' => $said(['photos' => 'own'])]);
-    $ok($b['brief']['pictures'] === 'made' && !in_array($b['brief']['look']['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && isset($rows($chat)['Созданные картинки'], $rows($chat)['Фото']), 'his own photos: the made ones stand beside them and are plainly drawn');
+    $ok($b['brief']['pictures'] === 'made' && !in_array($b['brief']['look']['manner']['code'], ['still', 'flatlay', 'scene'], true) && $b['brief']['pictureLimit'] === 2 && isset($rows($chat)['Созданные картинки'], $rows($chat)['Фото']), 'his own photos: at most two are made beside them, and none that would be taken for his');
+    $b = $tell($id, ['pictures' => 1, 'set' => $said(['look.manner' => 'papercut'])]);
+    $ok($b['brief']['look']['manner']['code'] === 'papercut' && $rows($chat)['Манера картинок']['value'] === 'бумажная аппликация' && $rows($chat)['Манера картинок']['edit'] === 'one' && !isset($rows($chat)['Созданные картинки']), 'a manner named by the person is taken, whatever suits the kind');
+    $b = $tell($id, ['pictures' => 1, 'clear' => ['look.manner']]);
     $b = $tell($id, ['pictures' => 1, 'set' => $said(['look.drawing' => 'yes'])]);
     $ok($b['brief']['pictures'] === 'drawn' && $rows($chat)['Рисунок']['by'] === 'said', 'plain graphics asked for — drawn by code');
     $way = static function (array $said, bool $plain = false): ?string {
@@ -127,8 +130,8 @@ try {
     };
     $ok([$way([]), $way(['photos' => null]), $way(['photos' => 'own']), $way(['photos' => 'make']), $way(['photos' => 'none']), $way(['look.drawing' => 'yes'])] === ['made', 'made', 'made', 'made', null, 'drawn']
         && [$way([], true), $way(['photos' => 'own'], true), $way(['photos' => 'none'], true), $way(['look.drawing' => 'none'], true)] === ['drawn', null, null, null], 'where the pictures come from, by his words and by the state of the generator; «фото нет» is no refusal');
-    $params['sitePictures'] = 3;
-    $ok($tell($id, ['pictures' => 1, 'plain' => false])['brief']['pictureLimit'] === 3, 'the guard is a setting');
+    $params['sitePictures'] = 1;
+    $ok($tell($id, ['pictures' => 1, 'plain' => false])['brief']['pictureLimit'] === 1, 'the guard is a setting');
     unset($params['sitePictures']);
     $bridge('agentFinish', $id, ['text' => 'x']);
 

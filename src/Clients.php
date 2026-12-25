@@ -381,7 +381,7 @@ final class Clients
     }
 
     /** The service with its account, managed by the signed-in employee (UnitCrm::canManage): 404 otherwise. Never from a client's space. */
-    private static function managed(int $deal): CmsDeal
+    public static function managed(int $deal): CmsDeal
     {
         $model = Space::isClient() ? null : CmsDeal::findOne($deal);
         if (!$model || UnitCrm::account($deal) === null || !UnitCrm::isAiDeal($model) || !UnitCrm::canManage($model)) {

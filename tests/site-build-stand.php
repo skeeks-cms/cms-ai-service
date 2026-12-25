@@ -9,6 +9,8 @@
 declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\ClientCrmActions;
+use skeeks\cms\ai\service\ClientForm;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\RunActions;
@@ -234,7 +236,27 @@ try {
         $end((int)$b['id'], $try === 2 ? [] : ['failed' => true]);
         $ok($free === 'build' && (int)$right($f)['attempts'] === $try && $right($f)['state'] === 'started', "try $try is free: " . ($try === 2 ? 'the site was not made though the run is over' : 'the run has failed'));
     }
-    $ok($code(fn() => $build($f, $c5)) === 429 && str_contains($text, 'Юниты закончились'), 'the fourth is not');
+    $ok($code(fn() => $build($f, $c5)) === 409 && str_contains($text, 'Напишите нам: сотрудник разрешит ещё одну'), 'the fourth is not, and he is told whom to ask: ' . $text);
+    $ok(str_contains(ChatApi::chat($c5)['brief']['price']['text'], 'Напишите нам') && ChatApi::chat($c5)['brief']['price']['free'] === false, 'the card tells it too');
+    // An employee allows one more.
+    $id = (int)$right($f)['id'];
+    $as($person('Сотрудник без прав', true));
+    $ok($code(fn() => SiteBuild::allow($f['deal'], $id)) !== 200 && (int)$right($f)['extra'] === 0, 'not everybody may allow it: ' . $text);
+    $as(1);
+    $ok(array_column(SiteBuild::stuck($f['deal']), 'id') == [$id] && SiteBuild::stuck($a['deal']) === [], 'the card of the service has the site that is stuck');
+    $deal = skeeks\cms\models\CmsDeal::findOne($f['deal']);
+    $ok(str_contains(ClientCrmActions::rows($deal), 'Разрешить ещё одну'), 'and the button');
+    $form = new ClientForm(['scenario' => ClientForm::ALLOW_BUILD, 'deal' => $deal, 'site' => $id, 'commit' => true]);
+    $logs = static fn(): int => (int)(new Query())->from('{{%cms_log}}')->where(['like', 'comment', 'разрешена ещё одна бесплатная сборка'])->count();
+    $was = $logs();
+    $ok($form->validate() && (int)$right($f)['allowed_by'] === 1 && (int)$right($f)['allowed_at'] >= time() - 60 && $logs() === $was + 1, 'pressed: who and when is kept, and is in the journal of the service');
+    $form = new ClientForm(['scenario' => ClientForm::ALLOW_BUILD, 'deal' => $deal, 'site' => $id, 'commit' => true]);
+    $ok(!$form->validate() && (int)$right($f)['extra'] === 1 && !str_contains(ClientCrmActions::rows($deal), 'Разрешить ещё одну'), 'pressed twice — one try');
+    $as($f['who'], $f['deal']);
+    $b = $build($f, $c5);
+    $free = ChatApi::findRun((int)$b['id'])['free'];
+    $end((int)$b['id'], ['failed' => true]);
+    $ok($free === 'build' && $code(fn() => $build($f, $c5)) === 409, 'one more is one more');
     $s = $client(0);
     [$c6] = $gather($s);
     $b = $build($s, $c6);
@@ -244,7 +266,7 @@ try {
     $bridge('agentStart', (int)$b['id'], ['brief' => 2]);
     ChatApi::cancel($c6, (int)$b['id']);
     $bridge('agentFinish', (int)$b['id'], ['text' => 'Остановлено', 'canceled' => true] + $tokens);
-    $ok($right($s)['state'] === 'spent' && $code(fn() => $build($s, $c6)) === 429, 'stopped by himself in the middle: his right is used');
+    $ok($right($s)['state'] === 'started' && (int)$right($s)['attempts'] === 1 && ChatApi::findRun((int)$build($s, $c6)['id'])['free'] === 'build', 'stopped by himself in the middle: one try of the same three, the right stays');
 
     // Every step asked for: the confirmed steps belong to the same order.
     $e = $client(0);
@@ -274,6 +296,15 @@ try {
     SiteBrief::report($row($c9), ['run' => $sent['id'], 'pictures' => 1, 'again' => true]);
     $end($sent['id']);
     $ok(SiteBrief::get($former['project'])['state'] === 'talk' && ChatApi::chat($c9)['brief']['price']['free'] === false && ChatApi::findRun((int)$build($former, $c9)['id'])['free'] === null && $right($former) === false, 'and made anew it is not the first one');
+
+    // An employee in a client's profile compares: the limit of one owner is not for him, that of one site is.
+    $tester = $person('Проверяющий', true);
+    $t1 = $client(0, null, $tester);
+    [$d1] = $gather($t1);
+    $end((int)$build($t1, $d1)['id']);
+    $t2 = $client(0, $t1['deal'], $tester);
+    [$d2] = $gather($t2);
+    $ok(ChatApi::findRun((int)$build($t2, $d2)['id'])['free'] === 'build' && $right($t1)['owner'] === 'site:quick_site:' . $t1['site'] && $right($t2)['owner'] === 'site:quick_site:' . $t2['site'], 'an employee builds site after site');
 
     // ---------- the day ----------
     $params['units']['siteBuild']['perDay'] = (int)(new Query())->from(SiteBuild::TABLE)->count();

@@ -21,8 +21,9 @@ use yii\web\TooManyRequestsHttpException;
  *   talk  — a message in the project of a site not made yet. Whether it was one is seen at the end: a run that has changed the site, made pictures or files is paid by the
  *           person as ever. A few that have not touched the brief are let through, no more.
  *
- * One right for a site and one for its owner — the company of the service, else the person: a row with two unique keys, written when the build begins. A failure that
- * is not the person's gives another try. Off until the account is named:
+ * One right for a site and one for its owner — the company of the service, else the person: a row with two unique keys, written when the build begins. A build that has not
+ * ended with a site, whatever has stopped it, gives another try, `retries` of them; then an employee may allow one more from the card of the service (allow()). An employee
+ * himself has the right for every site he makes. Off until the account is named:
  *
  *     'cmsAi' => ['units' => ['siteBuild' => [
  *         'account' => 12,          // cms_ai_account of the studio; without it everything is paid as before
@@ -38,6 +39,7 @@ final class SiteBuild
     public const BUILD = 'build';
     private const SITE = 'quick_site';
     private const DEFAULTS = ['perDay' => 20, 'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000, 'rebuildUnits' => 400000];
+    private const ASK = 'Бесплатные попытки закончились, а сайт ещё не готов. Напишите нам: сотрудник разрешит ещё одну бесплатно.';
     private const TOMORROW = 'Сегодня мы уже начали все бесплатные сайты дня. Бриф сохранён: нажмите «Собрать сайт» завтра, юниты за это не спишутся.';
 
     /** @return array{account:?int,perDay:int,retries:int,talkMessages:int,talkIdle:int,talkUnits:int,rebuildUnits:int} */
@@ -68,8 +70,8 @@ final class SiteBuild
         return $space !== null && $space !== Space::PERSONAL && self::account() !== null;
     }
 
-    /** The right to a free build: [target, owner, row — its unfinished build or null]; null — there is none, or it is used. */
-    private static function claim(int $project, ?int $space): ?array
+    /** The right to a free build: [target, owner, row — its unfinished build or null]; null — there is none, or it is used. $spent — the one whose tries are over is given too. */
+    private static function claim(int $project, ?int $space, bool $spent = false): ?array
     {
         if (!$project || !self::byButton($space)) {
             return null;
@@ -87,13 +89,49 @@ final class SiteBuild
             return null;
         }
         $claim = ['target' => $site['kind'] . ':' . $site['record_id'], 'owner' => $deal['cms_company_id'] ? 'company:' . $deal['cms_company_id'] : 'user:' . $deal['cms_user_id'], 'row' => null];
+        if (Yii::$app->user->identity->is_worker ?? false) {
+            // An employee tries and compares: one right for a site, as many sites as he likes.
+            $claim['owner'] = 'site:' . $claim['target'];
+        }
         foreach ((new Query())->from(self::TABLE)->where(['or', ['target' => $claim['target']], ['owner' => $claim['owner']]])->all() as $row) {
-            if ($row['state'] !== 'started' || $row['target'] !== $claim['target'] || (int)$row['attempts'] > self::config()['retries']) {
+            if ($row['state'] !== 'started' || $row['target'] !== $claim['target'] || (!$spent && self::over($row))) {
                 return null;
             }
             $claim['row'] = $row;
         }
         return $claim;
+    }
+
+    private static function over(array $row): bool
+    {
+        return (int)$row['attempts'] > self::config()['retries'] + (int)$row['extra'];
+    }
+
+    /** Why the build is not free and he cannot pay for it: his tries are over and the site is not made; null — nothing to tell. */
+    public static function refusal(int $project, ?int $space): ?string
+    {
+        $claim = self::claim($project, $space, true);
+        return $claim && $claim['row'] && self::over($claim['row']) ? self::ASK : null;
+    }
+
+    /** Sites of the service whose free tries are over: [id, name, attempts, allowed]. For the card of the service. */
+    public static function stuck(int $deal): array
+    {
+        $rows = (new Query())->from(['b' => self::TABLE])->innerJoin(['p' => Projects::TABLE], 'p.id = b.ai_project_id')->where(['p.space_deal_id' => $deal, 'b.state' => 'started'])->select(['b.*', 'name' => 'p.name'])->orderBy('b.id')->all();
+        return array_values(array_filter($rows, static fn(array $row): bool => self::over($row) && !SiteBrief::get((int)$row['ai_project_id'])['built']));
+    }
+
+    /** One more free try, by an employee who manages the service: who and when is kept with the build and in the journal of the service. Pressed twice — one try. */
+    public static function allow(int $deal, int $id): void
+    {
+        $model = Clients::managed($deal);
+        Yii::$app->db->transaction(static function () use ($model, $deal, $id): void {
+            $db = Yii::$app->db;
+            $db->createCommand('SELECT id FROM ' . self::TABLE . ' WHERE id = :id FOR UPDATE', [':id' => $id])->queryScalar();
+            $row = array_column(self::stuck($deal), null, 'id')[$id] ?? throw new ConflictHttpException('Ещё одна попытка не нужна: сайт собран или бесплатные попытки не закончились.');
+            $db->createCommand()->update(self::TABLE, ['extra' => (int)$row['attempts'] - self::config()['retries'], 'allowed_by' => (int)Yii::$app->user->id, 'allowed_at' => time(), 'updated_at' => time()], ['id' => $id])->execute();
+            Yii::$app->get('dealAccess')->writeDealLog($model, 'SkeekS AI: разрешена ещё одна бесплатная сборка сайта проекта «' . $row['name'] . '», попыток было ' . (int)$row['attempts'] . '.');
+        });
     }
 
     /** What a new message of the project is for the studio: TALK — it pays, null — the person does. */
@@ -197,8 +235,8 @@ final class SiteBuild
             $state = 'done';
             $steps && SiteBrief::made($project);
         } elseif ($run['status'] === 'canceled' && !empty($run['cancel_requested_at'])) {
-            // Stopped by the person himself: before any work it was no build at all.
-            [$state, $attempts] = (int)$run['units'] > 0 ? ['spent', $attempts] : ['started', $attempts - 1];
+            // Stopped by the person himself: a try as any other, a press by chance must not cost him the site. Before any work it was no build at all.
+            $attempts -= (int)$run['units'] > 0 ? 0 : 1;
         }
         $db->createCommand()->update(self::TABLE, ['state' => $state, 'attempts' => max(0, $attempts), 'updated_at' => time()], ['id' => $row['id']])->execute();
         return $run;
@@ -229,7 +267,7 @@ final class SiteBuild
         }
         $claim = self::claim($project, $space);
         if ($claim === null) {
-            return ['free' => false, 'wait' => false, 'text' => 'Эта сборка спишет ваши юниты: обычно около ' . intdiv(self::config()['rebuildUnits'], 1000) . ' тыс.'];
+            return ['free' => false, 'wait' => false, 'text' => (($ask = self::refusal($project, $space)) !== null ? $ask . ' Или соберите за свои юниты. ' : '') . 'Эта сборка спишет ваши юниты: обычно около ' . intdiv(self::config()['rebuildUnits'], 1000) . ' тыс.'];
         }
         $wait = !$claim['row'] && self::today() >= self::config()['perDay'];
         return ['free' => true, 'wait' => $wait, 'text' => $wait ? self::TOMORROW : 'Создание сайта — бесплатно. Ваши юниты останутся на правки.'];
