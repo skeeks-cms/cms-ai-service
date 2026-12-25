@@ -89,11 +89,12 @@ final class SiteSets
     }
 
     /**
-     * What stands in the place of the look when it is chosen by the skills: nothing but the manner of the pictures, as every request for one
-     * needs its line — what a picture never has. $made — pictures are made for the site.
+     * What stands in the place of the look when it is chosen by the skills: nothing but what the executor needs for its own rules. $pictures —
+     * SiteBrief::pictures: made — the line of every request, what a picture never has; drawn — a drawing by code in whatever way, the least part of
+     * the first screen it takes and so the check of its numbers and labels.
      */
-    public static function look(bool $made): array
+    public static function look(?string $pictures): array
     {
-        return $made ? ['manner' => ['code' => 'own', 'photo' => false, 'say' => 'своя: выбери одну на весь сайт и начинай с неё каждый subject', 'prompt' => 'as described above, the same for every picture of the site. ' . SiteLook::NEVER]] : [];
+        return $pictures === 'drawn' ? ['drawing' => ['code' => null, 'floor' => 8, 'say' => 'любой, какой подходит виду']] : ($pictures === 'made' ? ['manner' => ['code' => 'own', 'photo' => false, 'say' => 'своя: выбери одну на весь сайт и начинай с неё каждый subject', 'prompt' => 'as described above, the same for every picture of the site. ' . SiteLook::NEVER]] : []);
     }
 }
