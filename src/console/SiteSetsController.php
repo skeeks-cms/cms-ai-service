@@ -15,9 +15,15 @@ use yii\web\HttpException;
 /** The set of skills a project's site is made with (docs/site-sets.md): for the studio only. */
 class SiteSetsController extends Controller
 {
-    /** The sets, the one of the project and what its runs have worked with. */
-    public function actionShow(int $project): int
+    /** The sets, the one of the project and what its runs have worked with and cost; without a number — the last projects. */
+    public function actionShow(?int $project = null): int
     {
+        if ($project === null) {
+            foreach ((new Query())->from(Projects::TABLE)->where(['kind' => Projects::PROJECT])->select(['id', 'name', 'site_set'])->orderBy(['id' => SORT_DESC])->limit(20)->all() as $row) {
+                $this->stdout(str_pad((string)$row['id'], 7) . ' ' . str_pad(SiteSets::known($row['site_set']), 7) . $row['name'] . "\n");
+            }
+            return ExitCode::OK;
+        }
         if (!Projects::row($project)) {
             $this->stderr("Нет проекта №$project.\n");
             return ExitCode::USAGE;
@@ -27,9 +33,9 @@ class SiteSetsController extends Controller
             $this->stdout(($set === $now ? '* ' : '  ') . str_pad($set, 7) . $title . "\n");
         }
         $runs = (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.ai_project_id' => $project])->andWhere(['not', ['r.site_set' => null]])
-            ->select(['r.id', 'r.site_set', 'r.status'])->orderBy('r.id')->all();
+            ->select(['r.id', 'r.site_set', 'r.status', 'r.units', 'r.images', 'r.model'])->orderBy('r.id')->all();
         foreach ($runs as $run) {
-            $this->stdout("Поручение №{$run['id']}: {$run['site_set']}, {$run['status']}\n");
+            $this->stdout("Поручение №{$run['id']}: {$run['site_set']}, {$run['status']}, модель " . ($run['model'] ?: 'по умолчанию') . ', юнитов ' . ($run['units'] ?? 'нет') . ', картинок ' . (int)$run['images'] . "\n");
         }
         return ExitCode::OK;
     }

@@ -21,7 +21,7 @@ final class SiteLook
     public const MOODS = ['calm', 'loud', 'strict', 'warm', 'classic', 'tech', 'playful'];
     /** How many of the last sites are looked at, and for how many of them a value is not repeated while there is another. */
     public const RECENT = 12;
-    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2, 'manner' => 5, 'drawing' => 3];
+    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2, 'manner' => 4, 'drawing' => 3];
     private const TRIES = 400;
 
     /**
@@ -133,23 +133,25 @@ final class SiteLook
     ];
 
     /**
-     * The manner of the pictures made for a site (the owner, 25.12.2026: «человека надо удивить»): one for the whole site, its line stands in every request, so
-     * they look as made by one hand. photo — looks like a photo: such ones are not for places where it would pass for the real thing (not), and
-     * never beside the photos of the person himself.
+     * The manner of the pictures made for a site (the owner, 25.12.2026: «качественный современный сайт», «человека надо удивить»): one for the whole site, its line
+     * stands in every request, so they look as made by one hand. The base is of today; a stylisation (only) is there for a mood that asks for it, or by the word of the person.
+     *
+     *   moods  what it goes with; while six of the manners that suit the kind have the mood, the choice is among them
+     *   photo  looks like a photo: the first for food, drink and materials (food of fit), never beside the photos of the person himself but for a close texture
+     *   not    kinds where it would pass for the real thing: goods of a shop, works of a portfolio
      */
     private const MANNER = [
-        'gouache' => ['title' => 'плакатная гуашь', 'moods' => ['warm', 'loud', 'classic'], 'say' => 'плотные мазки, крупные пятна света, видна бумага', 'prompt' => 'Gouache poster illustration, thick opaque strokes, large shapes of light and shade, visible paper grain'],
-        'linocut' => ['title' => 'линогравюра', 'moods' => ['strict', 'classic', 'loud'], 'say' => 'две краски, крупная штриховка резцом', 'prompt' => 'Linocut print in two inks, bold carved hatching, slightly uneven ink, generous empty paper'],
-        'papercut' => ['title' => 'бумажная аппликация', 'moods' => ['playful', 'warm', 'calm'], 'say' => 'слои цветной бумаги с настоящими тенями', 'prompt' => 'Layered cut-paper scene, coloured paper with real soft shadows between layers, crisp edges, shot straight on'],
-        'watercolor' => ['title' => 'акварель', 'moods' => ['calm', 'warm', 'classic'], 'say' => 'по мокрому, много белой бумаги', 'prompt' => 'Loose wet-on-wet watercolour, soft bleeding edges, a lot of untouched white paper, a few precise dark accents'],
-        'travel' => ['title' => 'дорожный плакат 1930-х', 'moods' => ['loud', 'classic', 'strict'], 'say' => 'плоские планы, длинные тени, большой воздух', 'prompt' => '1930s travel poster illustration, flat layered planes, long shadows, dramatic low sun, screen-print texture'],
-        'atlas' => ['title' => 'старый научный атлас', 'moods' => ['strict', 'calm', 'classic'], 'say' => 'предмет и его части, как в музейной таблице', 'prompt' => 'Plate from an old scientific atlas, fine engraved lines with hand-tinted colour, the object and its parts laid out with air, no captions'],
-        'riso' => ['title' => 'ризограф', 'moods' => ['playful', 'loud', 'tech'], 'say' => 'два-три слоя краски со сдвигом и зерном', 'prompt' => 'Risograph print, three spot inks with slight misregistration, coarse grain, overlapping translucent shapes'],
-        'clay' => ['title' => 'пластилиновая миниатюра', 'moods' => ['playful', 'warm'], 'say' => 'вылеплено руками, мягкий свет', 'prompt' => 'Miniature scene sculpted from plasticine, fingerprints visible, soft studio light, shallow depth of field'],
-        'still' => ['title' => 'предметная съёмка', 'moods' => ['strict', 'tech', 'loud'], 'photo' => true, 'not' => ['shop', 'portfolio'], 'say' => 'одна вещь на цветном фоне, жёсткий боковой свет', 'prompt' => 'Studio still life, a single object on a seamless coloured background, hard side light, long crisp shadow, high detail'],
-        'texture' => ['title' => 'фактура крупно', 'moods' => ['calm', 'warm', 'strict', 'tech'], 'photo' => true, 'say' => 'материал дела вплотную, как под лупой', 'prompt' => 'Extreme close-up of the material, raking light that shows its texture, shallow depth of field, calm composition'],
-        'flatlay' => ['title' => 'раскладка сверху', 'moods' => ['tech', 'strict', 'playful'], 'photo' => true, 'not' => ['shop', 'portfolio'], 'say' => 'предметы дела в порядке на одной поверхности', 'prompt' => 'Top-down arrangement of tools and materials on one surface, precise spacing, even daylight, soft shadows'],
-        'scene' => ['title' => 'кинокадр без людей', 'moods' => ['calm', 'warm', 'classic'], 'photo' => true, 'not' => ['shop', 'portfolio', 'venue', 'event'], 'say' => 'условное место, раннее утро или сумерки', 'prompt' => 'Cinematic still of an imaginary place with nobody in it, early morning or dusk, natural light, fine film grain, wide lens'],
+        'still' => ['title' => 'предметная съёмка', 'moods' => ['strict', 'tech', 'loud', 'classic', 'warm'], 'photo' => true, 'not' => ['shop', 'portfolio'], 'say' => 'одна вещь на чистом цветном фоне, выразительный свет', 'prompt' => 'Contemporary studio photograph, one object on a clean seamless coloured background, sculpted directional light, crisp shadow, premium editorial advertising quality'],
+        'texture' => ['title' => 'фактура крупно', 'moods' => ['calm', 'warm', 'strict', 'tech', 'classic'], 'photo' => true, 'say' => 'материал дела вплотную', 'prompt' => 'Macro photograph of the material filling the frame, raking light that brings out its texture, shallow depth of field, rich natural colour'],
+        'flatlay' => ['title' => 'раскладка сверху', 'moods' => ['tech', 'strict', 'playful', 'warm'], 'photo' => true, 'not' => ['shop'], 'say' => 'предметы дела на одной поверхности, точный порядок', 'prompt' => 'Top-down photograph, objects and ingredients arranged with precise spacing on one plain surface, soft daylight, modern editorial styling'],
+        'scene' => ['title' => 'кинокадр', 'moods' => ['calm', 'warm', 'classic', 'loud'], 'photo' => true, 'not' => ['portfolio'], 'say' => 'предмет или природа в живом свете, без людей и без узнаваемого места', 'prompt' => 'Cinematic photograph with nobody in it: a close scene on a table or an open landscape, natural golden or blue-hour light, shallow depth of field, no interior of a room, no building'],
+        'soft3d' => ['title' => 'мягкая 3D-графика', 'moods' => ['playful', 'tech', 'calm', 'loud', 'warm'], 'say' => 'объёмные простые формы, матовый материал, мягкий свет', 'prompt' => 'Contemporary soft 3D render, simple rounded shapes, matte tactile materials, large soft light, gentle shadows, clean background'],
+        'editorial' => ['title' => 'редакционная иллюстрация', 'moods' => ['strict', 'loud', 'tech', 'playful', 'classic', 'calm'], 'say' => 'плоские крупные формы, смелая композиция', 'prompt' => 'Contemporary flat editorial illustration, bold simplified shapes, confident composition with a lot of space, limited colours, subtle grain'],
+        'gouache' => ['title' => 'гуашь с тонкой линией', 'moods' => ['warm', 'calm', 'classic', 'loud', 'strict', 'playful'], 'say' => 'живописные плоскости и тонкий контур', 'prompt' => 'Contemporary gouache illustration with fine ink line, painterly flat planes, atmospheric light, visible paper grain, refined detail'],
+        'light' => ['title' => 'цвет и свет', 'moods' => ['calm', 'tech', 'loud', 'strict', 'classic', 'playful', 'warm'], 'say' => 'крупная абстракция: свет, стекло, перетекающий цвет', 'prompt' => 'Large-scale abstract composition of colour and light inspired by the subject, translucent layers, refraction, soft gradients with real depth, no recognisable object needed'],
+        'watercolor' => ['title' => 'акварель', 'moods' => ['classic'], 'only' => ['classic'], 'say' => 'по мокрому, много белой бумаги', 'prompt' => 'Loose wet-on-wet watercolour, soft bleeding edges, a lot of untouched white paper, a few precise dark accents'],
+        'papercut' => ['title' => 'бумажная аппликация', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'слои цветной бумаги с настоящими тенями', 'prompt' => 'Layered cut-paper scene, coloured paper with real soft shadows between layers, crisp edges, shot straight on'],
+        'riso' => ['title' => 'ризограф', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'два-три слоя краски со сдвигом и зерном', 'prompt' => 'Risograph print, three spot inks with slight misregistration, coarse grain, overlapping translucent shapes'],
     ];
     /** What no picture has, whatever the manner is. */
     public const NEVER = 'No people, no faces, no hands. No text, letters, numbers, logos or watermarks. No recognisable real building or brand.';
@@ -175,7 +177,7 @@ final class SiteLook
     /**
      * Values of every axis that suit the site. $for: kind, photos (bool), tone (light, dark, ''), hue, moods, avoid — words the person does not want,
      * fixed — [axis => value] said by the person, motion (bool), made (bool) — pictures are made for the site, own (bool) — it has
-     * photos of the person, drawing (bool) — it is drawn for by code; without the keys neither is spoken of.
+     * photos of the person, food (bool) — it is about food, drink or a material, drawing (bool) — it is drawn for by code; without the keys neither is spoken of.
      *
      * @return array<string, string[]>
      */
@@ -188,7 +190,11 @@ final class SiteLook
         if (empty($for['made'])) {
             unset($fit['manner']);
         } else {
-            $fit['manner'] = array_keys(array_filter(self::MANNER, static fn(array $m) => empty($m['photo']) || (empty($for['own']) && !in_array($for['kind'] ?? '', $m['not'] ?? [], true))));
+            $moods = $for['moods'] ?? [];
+            $manners = array_filter(self::MANNER, static fn(array $m, string $code) => !in_array($for['kind'] ?? '', $m['not'] ?? [], true) && (empty($for['own']) || empty($m['photo']) || $code === 'texture')
+                && (empty($m['only']) || array_intersect($m['only'], $moods)), ARRAY_FILTER_USE_BOTH);
+            $close = array_filter($manners, static fn(array $m) => array_intersect($m['moods'], $moods));
+            $fit['manner'] = array_keys(count($close) >= 6 ? $close : $manners);
         }
         $fit['hero'] = array_keys(array_filter(self::HERO, static fn(array $h) => (!empty($for['made']) ? $h['photo'] : !$h['photo'] || !empty($for['photos'])) && !in_array($for['kind'] ?? '', $h['not'] ?? [], true)));
         $tone = $for['tone'] ?? '';
@@ -238,6 +244,8 @@ final class SiteLook
             }
             $cost = $moods && !array_intersect(self::PALETTE[$look['palette']]['moods'], $moods) ? 4.0 : 0.0;
             $cost += $moods && isset($look['manner']) && !array_intersect(self::MANNER[$look['manner']]['moods'], $moods) ? 4.0 : 0.0;
+            // Bread, a cup, wood under raking light: nothing drawn makes such an impression. Less than the price of a repeat beside.
+            $cost += !empty($for['food']) && isset($look['manner']) && empty(self::MANNER[$look['manner']]['photo']) ? 25.0 : 0.0;
             foreach (array_reverse($recent) as $i => $former) {
                 $same = 0;
                 foreach (self::AXES as $axis) {
@@ -288,6 +296,13 @@ final class SiteLook
         });
     }
 
+    /** A manner in words and in the line of every request for a picture. @return array{code: string, photo: bool, say: string, prompt: string} */
+    public static function manner(string $code): array
+    {
+        $manner = self::MANNER[$code];
+        return ['code' => $code, 'photo' => !empty($manner['photo']), 'say' => $manner['title'] . ': ' . $manner['say'], 'prompt' => $manner['prompt'] . '. ' . self::NEVER];
+    }
+
     /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape], manner — [code, photo, say, prompt — the line of every request for a picture],
      * drawing — [code, floor]; the last two only when there is one. */
     public static function words(array $look): array
@@ -297,9 +312,14 @@ final class SiteLook
             'fonts' => ['heading' => $fonts[0], 'text' => $fonts[1], 'css' => '//fonts.googleapis.com/css2?family=' . $fonts[3] . '&display=swap'],
             'palette' => ['say' => self::PALETTE[$look['palette']]['say'], 'dark' => self::PALETTE[$look['palette']]['dark']],
             'order' => self::ORDER[$look['order']], 'footer' => self::FOOTER[$look['footer']], 'motion' => self::MOTION[$look['motion']]]
-            + (isset($look['manner']) ? ['manner' => ['code' => $look['manner'], 'photo' => !empty(self::MANNER[$look['manner']]['photo']), 'say' => self::MANNER[$look['manner']]['title'] . ': ' . self::MANNER[$look['manner']]['say'],
-                'prompt' => self::MANNER[$look['manner']]['prompt'] . '. ' . self::NEVER]] : [])
+            + (isset($look['manner']) ? ['manner' => self::manner($look['manner'])] : [])
             + (isset($look['drawing']) ? ['drawing' => ['code' => $look['drawing'], 'floor' => self::DRAWING[$look['drawing']]['floor'], 'say' => self::DRAWING[$look['drawing']]['say']]] : []);
+    }
+
+    /** @return array<string, string> code => title: a manner may be named by the person */
+    public static function manners(): array
+    {
+        return array_map(static fn(array $m): string => $m['title'], self::MANNER);
     }
 
     /** A short name for the card. */

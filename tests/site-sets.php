@@ -55,6 +55,8 @@ $m = SiteBrief::forModel($brief, 'four');
 $ok(array_keys($m['look']) === ['manner'] && $m['lookBy'] === 'skills' && !array_intersect([$m['look']['manner']['say']], array_column(array_map(static fn($c) => ['say' => SiteLook::title('manner', $c)], SiteLook::values()['manner']), 'say')), 'four: nothing of the look is imposed, even one chosen before');
 $ok(str_contains($m['look']['manner']['prompt'], 'No people') && str_contains($m['look']['manner']['prompt'], 'logos') && $m['pictures'] === 'made', 'four: pictures are made and have what a picture never has');
 $ok(SiteBrief::forModel(['state' => 'talk'] + $brief, 'four')['look'] === null && array_keys(SiteBrief::forModel(['plain' => true] + $brief, 'four')['look']) === ['drawing'] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'none', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['look'] === [], 'four: no look before the build; a drawing by code in any way when nothing can be made; nothing when pictures are refused');
+$named = SiteBrief::forModel(['fields' => ['look.manner' => ['v' => 'watercolor', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['look'];
+$ok($named === ['manner' => SiteLook::manner('watercolor')] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'own', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['pictureLimit'] === 2 && $m['pictureLimit'] === 8, 'four: a manner named by the person is his word; the number of pictures is limited as with any set');
 $ok(array_diff_key($m, ['look' => 1, 'lookBy' => 1]) === array_diff_key(SiteBrief::forModel($brief), ['look' => 1]), 'four: all the rest of the brief is the same');
 
 // ---------- site_craft beside the brief, the look and the check ----------
@@ -66,6 +68,8 @@ $ok(!preg_match('/googleapis|font-family:|@font-face/i', $body) && !array_filter
 $ok(!preg_match('/#[0-9a-f]{3,8}\b|rgb\(/i', $body) && !array_filter(SiteLook::values()['palette'], static fn($p) => str_contains($body, $p)), 'site_craft names no colour');
 $ok(preg_match('/Главное — бриф.+затем look, затем этот навык/u', $body) && preg_match('/4\.5 : 1.+24 px — 3 : 1/u', $body) && str_contains($body, 'от 44 px') && str_contains($body, 'prefers-reduced-motion: no-preference') && !preg_match('/infinite/', $body), 'site_craft: the brief first, the numbers of the check, motion as the check wants it');
 $ok(!preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex|gpt|kimi/iu', $body), 'site_craft: nothing of the studio and of what the assistant is made of');
+
+$ok(str_contains($body, 'в subject о них не пиши') && str_contains($body, 'site_pictures') && !preg_match('/сними|сфотографир|закажи (команд|зал|здани)|интерьер|бариста/iu', $body), 'site_craft: pictures as site_pictures takes them — the manner, the colour and the size are the program\'s, nothing it refuses');
 
 // ---------- the texts of others ----------
 $tree = static fn(string $folder): array => array_values(array_filter(array_map(static fn($f) => str_replace('\\', '/', (string)$f), iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS)), false)), 'is_file'));

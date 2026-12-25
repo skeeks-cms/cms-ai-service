@@ -47,7 +47,7 @@ final class SiteBrief
         'content.reviews' => ['Отзывы', 'items'], 'content.faq' => ['Вопросы', 'items'], 'content.facts' => ['Факты', 'items'],
         'logo' => ['Логотип', 'one', ['file' => 'есть файл', 'mark' => 'сделать знак', 'type' => 'название шрифтом']], 'logo.file' => ['Файл логотипа', 'text', 300],
         'photos' => ['Фото', 'one', ['own' => 'свои', 'make' => 'создать', 'none' => 'без картинок']],
-        'look.drawing' => ['Рисунок', 'one', ['yes' => 'простая графика', 'none' => 'без рисунка']], 'pages.drawing' => ['Что нарисовать', 'text', 200],
+        'look.drawing' => ['Рисунок', 'one', ['yes' => 'простая графика', 'none' => 'без рисунка']], 'pages.drawing' => ['Что нарисовать', 'text', 200], 'look.manner' => ['Манера картинок', 'one', null],
         'look.tone' => ['Светлый или тёмный', 'one', ['light' => 'светлый', 'dark' => 'тёмный']], 'look.colors' => ['Цвета', 'text', 200],
         'look.hue' => ['Направление цвета', 'one', ['neutral' => 'нейтральный', 'green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый']],
         'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое']],
@@ -60,7 +60,7 @@ final class SiteBrief
     private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
     /** The order of the card, the first ones are always there when they are needed. */
     private const CARD = ['about.what', 'about.name', 'content.date', 'contact.address', 'contact.hours', 'contact.phone', 'contact.email', 'contact.messenger', 'goal.action', 'content.experience', 'content.works', 'content.services',
-        'content.goods', 'content.program', 'photos', 'look.drawing', 'look.mood', 'look.avoid', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
+        'content.goods', 'content.program', 'photos', 'look.manner', 'look.drawing', 'look.mood', 'look.avoid', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
 
     // ---------- the scheme ----------
 
@@ -72,7 +72,7 @@ final class SiteBrief
     /** [title, kind of the value, limit or list]; needs of a shop are listed in SiteKinds. */
     private static function field(string $field): ?array
     {
-        return !isset(self::FIELDS[$field]) ? null : ($field === 'shop.needs' ? [2 => SiteKinds::beyond()] : []) + self::FIELDS[$field] + [2 => null];
+        return !isset(self::FIELDS[$field]) ? null : ($field === 'shop.needs' ? [2 => SiteKinds::beyond()] : ($field === 'look.manner' ? [2 => SiteLook::manners()] : [])) + self::FIELDS[$field] + [2 => null];
     }
 
     /** @return string[] */
@@ -297,7 +297,14 @@ final class SiteBrief
         $now = self::current($brief);
         $v = static fn(string $f) => $now[$f]['v'] ?? null;
         $way = self::pictures($brief);
-        return ['kind' => $brief['kind'], 'photos' => $way === 'made' || $v('photos') === 'own', 'made' => $way === 'made', 'own' => $v('photos') === 'own', 'drawing' => $way === 'drawn', 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+        return ['kind' => $brief['kind'], 'photos' => $way === 'made' || $v('photos') === 'own', 'made' => $way === 'made', 'food' => self::tasty($now), 'fixed' => $way === 'made' && $v('look.manner') !== null ? ['manner' => $v('look.manner')] : [], 'own' => $v('photos') === 'own', 'drawing' => $way === 'drawn', 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+    }
+
+    /** Food, drink or a material one wants to touch: such a site is best shown by a photo (SiteLook, food). */
+    private static function tasty(array $now): bool
+    {
+        $text = ($now['about.what']['v'] ?? '') . ' ' . implode(' ', array_column(array_merge($now['content.goods']['v'] ?? [], $now['content.services']['v'] ?? []), 'title'));
+        return (bool)preg_match('/(?<!\\pL)(кофе|кафе|чай(?!к)|чая|чаю|хлеб|пекар|пекл|булоч|выпеч|кондитер|десерт|торт|пирог|шоколад|сыр|вин[оа](?!\\pL)|пив[оа]|ресторан|бистро|кухн[яи]|еда|еды|блюд|меню|мясо|рыб[аны]|мёд|мед(?!\\pL)|фрукт|овощ|ягод|зерн|специ[ия]|столяр|дерев(?!н)|камен|камн|керамик|гончар|глин|кож[аи]|ткан|шерст|войлок|вяза|шить|металл|кузн|стекл|свеч|мыл[оа]|цвет[ыо][вчк]?|флорист)/iu', str_replace('Ё', 'ё', $text));
     }
 
     /**
@@ -318,10 +325,12 @@ final class SiteBrief
     }
 
     /** The guard of the generator, not a number for the person: how many pictures one run may make for a site; params cmsAi.sitePictures. */
-    private static function pictureLimit(): int
+    private static function pictureLimit(array $brief): int
     {
         $value = class_exists(Yii::class, false) && Yii::$app ? Yii::$app->params['cmsAi']['sitePictures'] ?? null : null;
-        return is_numeric($value) ? max(0, min(30, (int)$value)) : 8;
+        $limit = is_numeric($value) ? max(0, min(30, (int)$value)) : 8;
+        // His own photos come first: made ones only where there is nothing.
+        return (self::current($brief)['photos']['v'] ?? null) === 'own' ? min($limit, 2) : $limit;
     }
 
     public static function show(string $field, $value): string
@@ -370,7 +379,7 @@ final class SiteBrief
         $rows = [['field' => 'kind', 'title' => 'Сайт', 'value' => $brief['kind'] === SiteKinds::OTHER && $brief['words'] !== '' ? $brief['words'] : $rules['title'], 'by' => 'said', 'edit' => 'one', 'now' => $brief['kind'], 'options' => $kinds]];
         $missing = array_merge(self::missing($brief)['blocking'], self::missing($brief)['absent']);
         foreach (self::CARD as $field) {
-            [$title, $type, $more] = self::FIELDS[$field] + [2 => null];
+            [$title, $type, $more] = self::field($field);
             $f = $now[$field] ?? null;
             if ($field === 'look.drawing' && isset($brief['look']['drawing'])) {
                 // One line for all of it: what is drawn and how, and the person may do without.
@@ -378,7 +387,7 @@ final class SiteBrief
                 continue;
             }
             if ($field === 'photos' && $f === null && isset($brief['look']['manner'])) {
-                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => 'создаст помощник: ' . SiteLook::title('manner', $brief['look']['manner']), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
+                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => isset($now['look.manner']) ? 'создаст помощник' : 'создаст помощник: ' . SiteLook::title('manner', $brief['look']['manner']), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
                 continue;
             }
             if ($f === null) {
@@ -396,7 +405,7 @@ final class SiteBrief
         }
         if ($brief['look']) {
             foreach (['hero' => 'Первый экран', 'palette' => 'Цвет', 'fonts' => 'Шрифты', 'motion' => 'Движение', 'manner' => 'Созданные картинки'] as $axis => $title) {
-                if (($axis === 'manner' && (!isset($brief['look'][$axis]) || !isset($now['photos']))) || ($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
+                if (($axis === 'manner' && (!isset($brief['look'][$axis]) || !isset($now['photos']) || isset($now['look.manner']))) || ($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
                     continue;
                 }
                 $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
@@ -417,7 +426,7 @@ final class SiteBrief
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
-            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit(), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : ($free && $brief['state'] !== 'talk' ? SiteSets::look(self::pictures($brief)) : null)]
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : ($free && $brief['state'] !== 'talk' ? SiteSets::look(self::pictures($brief), self::current($brief)['look.manner']['v'] ?? null) : null)]
             // The skills of the set choose it: nothing of the program's own choice is here, so nothing of it is asked by the check.
             + ($free ? ['lookBy' => 'skills'] : []);
     }
@@ -484,7 +493,7 @@ final class SiteBrief
         // A look made before there were pictures, or by an executor that does not know them, stays without: only «по-другому» or his own word gives them.
         $now = self::current($brief);
         if ($brief['look'] ? !array_key_exists('manner', $brief['look']) && ($now['look.drawing']['v'] ?? null) !== 'yes' : !$pictures) {
-            $taste = ['photos' => in_array($now['photos']['v'] ?? null, ['own', 'make'], true)] + array_diff_key($taste, ['made' => 1, 'own' => 1, 'drawing' => 1]);
+            $taste = ['photos' => in_array($now['photos']['v'] ?? null, ['own', 'make'], true)] + array_diff_key($taste, ['made' => 1, 'own' => 1, 'drawing' => 1, 'fixed' => 1]);
         }
         $fit = SiteLook::fit($taste);
         $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'fonts', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
@@ -497,7 +506,7 @@ final class SiteBrief
         if (!$brief['look'] || $bad) {
             // What still agrees stays: a word about the colour does not change the first screen.
             $fixed = $brief['look'] ? array_diff_key(array_filter($brief['look'], static fn($v) => $v !== null), array_flip($bad)) : [];
-            $brief['look'] = SiteLook::choose((int)Projects::row($project)['site_id'], $project, ['fixed' => $fixed] + $taste, $brief['former']);
+            $brief['look'] = SiteLook::choose((int)Projects::row($project)['site_id'], $project, ['fixed' => $fixed + ($taste['fixed'] ?? [])] + $taste, $brief['former']);
         }
         return $brief;
     }
@@ -624,6 +633,10 @@ final class SiteBrief
         }
         if (!self::ready($row['data'])) {
             throw new ConflictHttpException('Для сборки не хватает: ' . implode('; ', array_column(self::missing($row['data'])['blocking'], 'why')) . '.');
+        }
+        $ask = SiteBuild::refusal((int)$chat['ai_project_id'], Space::of($chat));
+        if ($ask !== null && UnitGate::refusal((int)$chat['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? ''))['reason'] !== null) {
+            throw new ConflictHttpException($ask);
         }
         // Pressed twice — one run; pressed again after a run that has failed — a new one.
         $last = (int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId])->andWhere(['not in', 'status', ChatApi::ACTIVE])->max('id');

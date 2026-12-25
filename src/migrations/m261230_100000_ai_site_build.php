@@ -14,7 +14,8 @@ class m261230_100000_ai_site_build extends Migration
         if ($this->db->getTableSchema('{{%cms_ai_site_build}}', true) === null) {
             $this->createTable('{{%cms_ai_site_build}}', [
                 'id' => $this->primaryKey(), 'site_id' => $this->integer()->notNull(), 'ai_project_id' => $this->integer()->notNull(), 'target' => $ascii(64) . ' NOT NULL', 'owner' => $ascii(32) . ' NOT NULL',
-                'state' => $ascii(16) . ' NOT NULL', 'attempts' => $this->integer()->notNull()->defaultValue(0), 'created_at' => $this->integer()->notNull(), 'updated_at' => $this->integer()->notNull(),
+                'state' => $ascii(16) . ' NOT NULL', 'attempts' => $this->integer()->notNull()->defaultValue(0),
+                'extra' => $this->integer()->notNull()->defaultValue(0)->comment('Tries allowed by an employee'), 'allowed_by' => $this->integer(), 'allowed_at' => $this->integer(), 'created_at' => $this->integer()->notNull(), 'updated_at' => $this->integer()->notNull(),
             ], $this->db->driverName === 'mysql' ? 'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci ENGINE=InnoDB' : null);
             $this->createIndex('ai_site_build_target', '{{%cms_ai_site_build}}', 'target', true);
             $this->createIndex('ai_site_build_owner', '{{%cms_ai_site_build}}', 'owner', true);
