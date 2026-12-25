@@ -8,7 +8,7 @@ use Yii;
 
 /**
  * The look of a site chosen by the program (docs/site-brief.md, 3): the first screen, a pair of fonts, the direction of colour, the
- * order of blocks, the footer and one motion. A model left to itself makes the same page for everybody; here the choice looks back at the
+ * order of blocks, the footer, one motion and the manner of its pictures (or, when there can be none, the way its subject is drawn by code). A model left to itself makes the same page for everybody; here the choice looks back at the
  * last sites of the installation and keeps away from them. The model gets the result only, never what it was compared with.
  *
  * pick() is pure. choose() keeps the last looks in one row of the installation, held for the transaction: two sites made at once are not
@@ -17,11 +17,11 @@ use Yii;
 final class SiteLook
 {
     public const TABLE = '{{%cms_ai_site_look}}';
-    public const AXES = ['hero', 'fonts', 'palette', 'order', 'footer', 'motion'];
+    public const AXES = ['hero', 'fonts', 'palette', 'order', 'footer', 'motion', 'manner', 'drawing'];
     public const MOODS = ['calm', 'loud', 'strict', 'warm', 'classic', 'tech', 'playful'];
     /** How many of the last sites are looked at, and for how many of them a value is not repeated while there is another. */
     public const RECENT = 12;
-    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2];
+    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2, 'manner' => 4, 'drawing' => 3];
     private const TRIES = 400;
 
     /**
@@ -132,22 +132,71 @@ final class SiteLook
         'count' => 'важная строка — время, цена или дата — перелистывается до настоящего значения',
     ];
 
+    /**
+     * The manner of the pictures made for a site (the owner, 25.12.2026: «качественный современный сайт», «человека надо удивить»): one for the whole site, its line
+     * stands in every request, so they look as made by one hand. The base is of today; a stylisation (only) is there for a mood that asks for it, or by the word of the person.
+     *
+     *   moods  what it goes with; while six of the manners that suit the kind have the mood, the choice is among them
+     *   photo  looks like a photo: the first for food, drink and materials (food of fit), never beside the photos of the person himself but for a close texture
+     *   not    kinds where it would pass for the real thing: goods of a shop, works of a portfolio
+     */
+    private const MANNER = [
+        'still' => ['title' => 'предметная съёмка', 'moods' => ['strict', 'tech', 'loud', 'classic', 'warm'], 'photo' => true, 'not' => ['shop', 'portfolio'], 'say' => 'одна вещь на чистом цветном фоне, выразительный свет', 'prompt' => 'Contemporary studio photograph, one object on a clean seamless coloured background, sculpted directional light, crisp shadow, premium editorial advertising quality'],
+        'texture' => ['title' => 'фактура крупно', 'moods' => ['calm', 'warm', 'strict', 'tech', 'classic'], 'photo' => true, 'say' => 'материал дела вплотную', 'prompt' => 'Macro photograph of the material filling the frame, raking light that brings out its texture, shallow depth of field, rich natural colour'],
+        'flatlay' => ['title' => 'раскладка сверху', 'moods' => ['tech', 'strict', 'playful', 'warm'], 'photo' => true, 'not' => ['shop'], 'say' => 'предметы дела на одной поверхности, точный порядок', 'prompt' => 'Top-down photograph, objects and ingredients arranged with precise spacing on one plain surface, soft daylight, modern editorial styling'],
+        'scene' => ['title' => 'кинокадр', 'moods' => ['calm', 'warm', 'classic', 'loud'], 'photo' => true, 'not' => ['portfolio'], 'say' => 'предмет или природа в живом свете, без людей и без узнаваемого места', 'prompt' => 'Cinematic photograph with nobody in it: a close scene on a table or an open landscape, natural golden or blue-hour light, shallow depth of field, no interior of a room, no building'],
+        'soft3d' => ['title' => 'мягкая 3D-графика', 'moods' => ['playful', 'tech', 'calm', 'loud', 'warm'], 'say' => 'объёмные простые формы, матовый материал, мягкий свет', 'prompt' => 'Contemporary soft 3D render, simple rounded shapes, matte tactile materials, large soft light, gentle shadows, clean background'],
+        'editorial' => ['title' => 'редакционная иллюстрация', 'moods' => ['strict', 'loud', 'tech', 'playful', 'classic', 'calm'], 'say' => 'плоские крупные формы, смелая композиция', 'prompt' => 'Contemporary flat editorial illustration, bold simplified shapes, confident composition with a lot of space, limited colours, subtle grain'],
+        'gouache' => ['title' => 'гуашь с тонкой линией', 'moods' => ['warm', 'calm', 'classic', 'loud', 'strict', 'playful'], 'say' => 'живописные плоскости и тонкий контур', 'prompt' => 'Contemporary gouache illustration with fine ink line, painterly flat planes, atmospheric light, visible paper grain, refined detail'],
+        'light' => ['title' => 'цвет и свет', 'moods' => ['calm', 'tech', 'loud', 'strict', 'classic', 'playful', 'warm'], 'say' => 'крупная абстракция: свет, стекло, перетекающий цвет', 'prompt' => 'Large-scale abstract composition of colour and light inspired by the subject, translucent layers, refraction, soft gradients with real depth, no recognisable object needed'],
+        'watercolor' => ['title' => 'акварель', 'moods' => ['classic'], 'only' => ['classic'], 'say' => 'по мокрому, много белой бумаги', 'prompt' => 'Loose wet-on-wet watercolour, soft bleeding edges, a lot of untouched white paper, a few precise dark accents'],
+        'papercut' => ['title' => 'бумажная аппликация', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'слои цветной бумаги с настоящими тенями', 'prompt' => 'Layered cut-paper scene, coloured paper with real soft shadows between layers, crisp edges, shot straight on'],
+        'riso' => ['title' => 'ризограф', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'два-три слоя краски со сдвигом и зерном', 'prompt' => 'Risograph print, three spot inks with slight misregistration, coarse grain, overlapping translucent shapes'],
+    ];
+    /** What no picture has, whatever the manner is. */
+    private const NEVER = 'No people, no faces, no hands. No text, letters, numbers, logos or watermarks. No recognisable real building or brand.';
+
+    /**
+     * How the subject of a site that can have no pictures is drawn by the code of the page (SVG), an answer of the owner of 25.12.2026. floor — the least part
+     * of the first screen it touches, in cells of 24 px on 1440 by 900 (skeeks-ai-runner, page-probe.mjs, cells): thin ways are measured by less.
+     */
+    private const DRAWING = [
+        'line' => ['floor' => 8, 'title' => 'одной линией', 'say' => 'одна линия: контур предмета непрерывным толстым штрихом в 5–8 px, без заливки, крупно — на половину экрана'],
+        'scheme' => ['floor' => 8, 'title' => 'схемой', 'say' => 'схема, как в хорошей инструкции: предмет из простых частей во всю ширину своего места, части крупные; подписи — только сведения из брифа'],
+        'pattern' => ['floor' => 12, 'title' => 'узором', 'say' => 'узор: один маленький мотив предмета повторяется через pattern и заполняет целое поле первого экрана'],
+        'cutout' => ['floor' => 12, 'title' => 'вырезками из цветной бумаги', 'say' => 'вырезки из цветной бумаги: крупные плоские пятна без обводки ложатся друг на друга, три-четыре цвета палитры'],
+        'horizon' => ['floor' => 12, 'title' => 'силуэтом на горизонте', 'say' => 'горизонт: силуэт во всю ширину по нижнему краю первого экрана, почти одним цветом, с редкими яркими точками'],
+    ];
+
     /** @return array<string, string[]> the values of every axis */
     public static function values(): array
     {
-        return ['hero' => array_keys(self::HERO), 'fonts' => array_keys(self::FONTS), 'palette' => array_keys(self::PALETTE), 'order' => array_keys(self::ORDER), 'footer' => array_keys(self::FOOTER), 'motion' => array_keys(self::MOTION)];
+        return ['hero' => array_keys(self::HERO), 'fonts' => array_keys(self::FONTS), 'palette' => array_keys(self::PALETTE), 'order' => array_keys(self::ORDER), 'footer' => array_keys(self::FOOTER), 'motion' => array_keys(self::MOTION), 'manner' => array_keys(self::MANNER), 'drawing' => array_keys(self::DRAWING)];
     }
 
     /**
      * Values of every axis that suit the site. $for: kind, photos (bool), tone (light, dark, ''), hue, moods, avoid — words the person does not want,
-     * fixed — [axis => value] said by the person, motion (bool).
+     * fixed — [axis => value] said by the person, motion (bool), made (bool) — pictures are made for the site, own (bool) — it has
+     * photos of the person, food (bool) — it is about food, drink or a material, drawing (bool) — it is drawn for by code; without the keys neither is spoken of.
      *
      * @return array<string, string[]>
      */
     public static function fit(array $for): array
     {
         $fit = self::values();
-        $fit['hero'] = array_keys(array_filter(self::HERO, static fn(array $h) => (!$h['photo'] || !empty($for['photos'])) && !in_array($for['kind'] ?? '', $h['not'] ?? [], true)));
+        if (empty($for['drawing'])) {
+            unset($fit['drawing']);
+        }
+        if (empty($for['made'])) {
+            unset($fit['manner']);
+        } else {
+            $moods = $for['moods'] ?? [];
+            $manners = array_filter(self::MANNER, static fn(array $m, string $code) => !in_array($for['kind'] ?? '', $m['not'] ?? [], true) && (empty($for['own']) || empty($m['photo']) || $code === 'texture')
+                && (empty($m['only']) || array_intersect($m['only'], $moods)), ARRAY_FILTER_USE_BOTH);
+            $close = array_filter($manners, static fn(array $m) => array_intersect($m['moods'], $moods));
+            $fit['manner'] = array_keys(count($close) >= 6 ? $close : $manners);
+        }
+        $fit['hero'] = array_keys(array_filter(self::HERO, static fn(array $h) => (!empty($for['made']) ? $h['photo'] : !$h['photo'] || !empty($for['photos'])) && !in_array($for['kind'] ?? '', $h['not'] ?? [], true)));
         $tone = $for['tone'] ?? '';
         $palettes = array_filter(self::PALETTE, static fn(array $p) => $tone === '' || $p['dark'] === ($tone === 'dark'));
         $hue = array_filter($palettes, static fn(array $p) => ($for['hue'] ?? '') === $p['hue']);
@@ -179,6 +228,12 @@ final class SiteLook
     {
         $fit = self::fit($for);
         $recent = array_slice($recent, -self::RECENT);
+        foreach (['manner', 'drawing'] as $axis) {
+            if (count($fit[$axis] ?? []) > 1) {
+                // The eye sees it first: what was just used is not tried at all, a price would let it through now and then.
+                $fit[$axis] = array_values(array_diff($fit[$axis], array_column(array_slice($recent, -self::REST[$axis]), $axis)));
+            }
+        }
         $moods = $for['moods'] ?? [];
         $best = null;
         $price = INF;
@@ -188,10 +243,13 @@ final class SiteLook
                 $look[$axis] = $values[hexdec(substr(sha1($seed . '|' . $try . '|' . $axis), 0, 7)) % count($values)];
             }
             $cost = $moods && !array_intersect(self::PALETTE[$look['palette']]['moods'], $moods) ? 4.0 : 0.0;
+            $cost += $moods && isset($look['manner']) && !array_intersect(self::MANNER[$look['manner']]['moods'], $moods) ? 4.0 : 0.0;
+            // Bread, a cup, wood under raking light: nothing drawn makes such an impression. Less than the price of a repeat beside.
+            $cost += !empty($for['food']) && isset($look['manner']) && empty(self::MANNER[$look['manner']]['photo']) ? 25.0 : 0.0;
             foreach (array_reverse($recent) as $i => $former) {
                 $same = 0;
                 foreach (self::AXES as $axis) {
-                    if (($former[$axis] ?? null) !== $look[$axis] || count($fit[$axis]) === 1) {
+                    if (!isset($look[$axis]) || ($former[$axis] ?? null) !== $look[$axis] || count($fit[$axis]) === 1) {
                         continue;
                     }
                     $same++;
@@ -201,14 +259,15 @@ final class SiteLook
             }
             foreach ($avoid as $former) {
                 foreach (self::AXES as $axis) {
-                    $cost += ($former[$axis] ?? null) === $look[$axis] && count($fit[$axis]) > 1 ? 300 : 0;
+                    $cost += isset($look[$axis]) && ($former[$axis] ?? null) === $look[$axis] && count($fit[$axis]) > 1 ? 300 : 0;
                 }
             }
             if ($cost < $price) {
                 [$best, $price] = [$look, $cost];
             }
         }
-        return $best;
+        // null — asked and not needed; a look made before there were pictures has no such keys and gets none by itself.
+        return $best + (array_key_exists('made', $for) ? ['manner' => null, 'drawing' => null] : []);
     }
 
     /** The choice for a project, kept among the last ones; the caller is in a transaction. A new choice of the project takes the place of its former one. */
@@ -237,14 +296,24 @@ final class SiteLook
         });
     }
 
-    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape]. */
+    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape], manner — [code, photo, say, prompt — the line of every request for a picture],
+     * drawing — [code, floor]; the last two only when there is one. */
     public static function words(array $look): array
     {
         $fonts = self::FONTS[$look['fonts']];
         return ['hero' => ['code' => $look['hero'], 'shape' => self::HERO[$look['hero']]['shape'], 'say' => self::HERO[$look['hero']]['say']],
             'fonts' => ['heading' => $fonts[0], 'text' => $fonts[1], 'css' => '//fonts.googleapis.com/css2?family=' . $fonts[3] . '&display=swap'],
             'palette' => ['say' => self::PALETTE[$look['palette']]['say'], 'dark' => self::PALETTE[$look['palette']]['dark']],
-            'order' => self::ORDER[$look['order']], 'footer' => self::FOOTER[$look['footer']], 'motion' => self::MOTION[$look['motion']]];
+            'order' => self::ORDER[$look['order']], 'footer' => self::FOOTER[$look['footer']], 'motion' => self::MOTION[$look['motion']]]
+            + (isset($look['manner']) ? ['manner' => ['code' => $look['manner'], 'photo' => !empty(self::MANNER[$look['manner']]['photo']), 'say' => self::MANNER[$look['manner']]['title'] . ': ' . self::MANNER[$look['manner']]['say'],
+                'prompt' => self::MANNER[$look['manner']]['prompt'] . '. ' . self::NEVER]] : [])
+            + (isset($look['drawing']) ? ['drawing' => ['code' => $look['drawing'], 'floor' => self::DRAWING[$look['drawing']]['floor'], 'say' => self::DRAWING[$look['drawing']]['say']]] : []);
+    }
+
+    /** @return array<string, string> code => title: a manner may be named by the person */
+    public static function manners(): array
+    {
+        return array_map(static fn(array $m): string => $m['title'], self::MANNER);
     }
 
     /** A short name for the card. */
@@ -253,7 +322,7 @@ final class SiteLook
         return match ($axis) {
             'fonts' => self::FONTS[$value][0] . (self::FONTS[$value][0] === self::FONTS[$value][1] ? '' : ' и ' . self::FONTS[$value][1]),
             'hero' => self::HERO[$value]['say'], 'palette' => self::PALETTE[$value]['say'],
-            'order' => self::ORDER[$value], 'footer' => self::FOOTER[$value], default => self::MOTION[$value],
+            'order' => self::ORDER[$value], 'footer' => self::FOOTER[$value], 'manner' => self::MANNER[$value]['title'], 'drawing' => self::DRAWING[$value]['title'], default => self::MOTION[$value],
         };
     }
 }

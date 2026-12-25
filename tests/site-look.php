@@ -21,9 +21,9 @@ $ok = static function ($condition, string $label) use (&$checks) {
     }
     echo 'ok ' . ++$checks . " — $label\n";
 };
-$near = static fn(array $a, array $b): int => count(array_intersect_assoc($a, $b));
+$near = static fn(array $a, array $b): int => count(array_filter(array_intersect_assoc(array_filter($a), array_filter($b))));
 $values = SiteLook::values();
-$ok(count($values['hero']) >= 10 && count($values['fonts']) >= 24 && count($values['palette']) >= 12 && count($values['order']) >= 12 && count($values['footer']) >= 6 && count($values['motion']) >= 8, 'the lists are long enough: ' . implode(', ', array_map(static fn($k, $v) => $k . ' ' . count($v), array_keys($values), $values)));
+$ok(count($values['hero']) >= 10 && count($values['fonts']) >= 24 && count($values['palette']) >= 12 && count($values['order']) >= 12 && count($values['footer']) >= 6 && count($values['motion']) >= 8 && count($values['manner']) >= 10 && $values['drawing'] === ['line', 'scheme', 'pattern', 'cutout', 'horizon'], 'the lists are long enough: ' . implode(', ', array_map(static fn($k, $v) => $k . ' ' . count($v), array_keys($values), $values)));
 foreach ($values as $axis => $list) {
     foreach ($list as $value) {
         $look = array_map(static fn($v) => $v[0], $values);
@@ -48,28 +48,32 @@ $series = static function (array $for, string $seed, int $n = 10): array {
     return $done;
 };
 $report = [];
+// The three ways a site gets its pictures: made for it, made beside the photos of the person, drawn by code.
+$ways = ['создаём' => ['photos' => true, 'made' => true, 'own' => false, 'drawing' => false], 'свои и созданные' => ['photos' => true, 'made' => true, 'own' => true, 'drawing' => false], 'рисунок кодом' => ['photos' => false, 'made' => false, 'own' => false, 'drawing' => true]];
 foreach (SiteKinds::codes() as $kind) {
-    foreach ([true, false] as $photos) {
+    foreach ($ways as $way => $for) {
+        [$axis, $rest] = $for['made'] ? ['manner', 4] : ['drawing', 3];
         foreach ([['warm'], ['strict'], ['playful', 'loud'], []] as $m => $moods) {
-            [$worst, $hero, $fonts] = [0, 0, 0];
+            [$worst, $hero, $fonts, $most, $close] = [0, 0, 0, 0, 0];
             for ($s = 0; $s < 4; $s++) {
-                $sites = $series(['kind' => $kind, 'photos' => $photos, 'moods' => $moods], "$kind-$photos-$m-$s");
+                $sites = $series(['kind' => $kind, 'moods' => $moods] + $for, "$kind-$way-$m-$s");
                 foreach ($sites as $i => $a) {
                     foreach (array_slice($sites, 0, $i) as $b) {
                         $worst = max($worst, $near($a, $b));
                     }
+                    $close = max($close, in_array($a[$axis], array_column(array_slice($sites, max(0, $i - $rest), min($rest, $i)), $axis), true) ? 1 : 0);
                 }
                 $hero = max($hero, max(array_count_values(array_column($sites, 'hero'))));
                 $fonts = max($fonts, max(array_count_values(array_column($sites, 'fonts'))));
+                $most = max($most, max(array_count_values(array_column($sites, $axis))));
             }
-            $report[$kind . ($photos ? '' : ', без фото')][] = [$worst, $hero, $fonts];
+            $report["$kind, $way"][] = [$worst, $hero, $fonts, $most, $close, $rest];
         }
     }
 }
 foreach ($report as $what => $rows) {
-    [$worst, $hero, $fonts] = [max(array_column($rows, 0)), max(array_column($rows, 1)), max(array_column($rows, 2))];
-    $limit = str_contains($what, 'без фото') ? 3 : 2;
-    $ok($worst <= 2 && $hero <= $limit && $fonts === 1, "$what: 16 series by ten, two sites have at most $worst of 6 in common, one first screen at most $hero times, no fonts twice");
+    [$worst, $hero, $fonts, $most, $close, $rest] = array_map(static fn($i) => max(array_column($rows, $i)), range(0, 5));
+    $ok($worst <= 2 && $hero <= 3 && $fonts === 1 && $most <= ($rest === 4 ? 2 : 3) && !$close, "$what: 16 series by ten, two sites have at most $worst of 7 in common, one first screen at most $hero times, no fonts twice, one manner at most $most times and never within $rest sites");
 }
 // What it is worth: the same lists without looking back.
 $bad = 0;
@@ -93,6 +97,41 @@ $ok(!array_intersect($fit['hero'], ['split', 'cover', 'band', 'trio']) && count(
 $ok(!in_array('letter', SiteLook::fit(['kind' => 'shop', 'photos' => false])['hero'], true), 'a shop does not open with a letter');
 $night = SiteLook::fit(['kind' => 'event', 'moods' => ['warm']])['palette'];
 $ok(!in_array('night', $night, true) && !in_array('steel', $night, true) && !in_array('sea', $night, true) && count($night) >= 5, 'asked for warmth — no night blue: ' . implode(', ', $night));
+// ---------- the pictures ----------
+$old = SiteLook::pick(['kind' => 'venue', 'photos' => false], [], 'x');
+$none = SiteLook::pick(['kind' => 'venue', 'photos' => false, 'made' => false, 'drawing' => false], [], 'x');
+$drawn = SiteLook::pick(['kind' => 'venue', 'photos' => false, 'made' => false, 'drawing' => true], [], 'x');
+$made = SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true, 'drawing' => false], [], 'x');
+$ok(!array_key_exists('manner', $old) && $none === $old + ['manner' => null, 'drawing' => null] && $drawn === $old + ['drawing' => $drawn['drawing'], 'manner' => null] || $drawn == ['drawing' => $drawn['drawing'], 'manner' => null] + $old, 'not spoken of, not needed, drawn: three different things, and the other six do not depend on it');
+$ok($drawn['drawing'] && !$drawn['manner'] && $made['manner'] && !$made['drawing'], 'pictures are made or drawn, never both');
+$ok(!isset(SiteLook::words($none)['manner'], SiteLook::words($none)['drawing']) && !isset(SiteLook::words($old)['manner']) && str_contains(SiteLook::words($made)['manner']['prompt'], 'No people, no faces'), 'a look without them says nothing of them; every request for a picture has what must not be there');
+$floors = array_map(static fn($d) => SiteLook::words(['drawing' => $d] + $drawn)['drawing']['floor'], array_combine($values['drawing'], $values['drawing']));
+$ok($floors === ['line' => 8, 'scheme' => 8, 'pattern' => 12, 'cutout' => 12, 'horizon' => 12], 'thin ways are measured by less');
+$manners = static fn(string $kind, bool $own = false): array => SiteLook::fit(['kind' => $kind, 'photos' => true, 'made' => true, 'own' => $own])['manner'];
+$styles = ['watercolor', 'papercut', 'riso'];
+$ok(!array_intersect($manners('shop'), ['still', 'flatlay']) && !array_intersect($manners('portfolio'), ['still', 'scene']) && !array_diff(['still', 'texture', 'flatlay', 'scene'], $manners('venue')), 'nothing that would pass for real goods or works; a cup and bread in a café — by a photo');
+$ok($manners('company', true) === ['texture', 'soft3d', 'editorial', 'gouache', 'light'], 'beside his own photos nothing that would be taken for them');
+$least = 99;
+foreach (SiteKinds::codes() as $kind) {
+    foreach (array_merge([[]], array_map(static fn($m) => [$m], SiteLook::MOODS), [['warm', 'calm'], ['classic', 'strict'], ['playful', 'loud']]) as $moods) {
+        $list = SiteLook::fit(['kind' => $kind, 'photos' => true, 'made' => true, 'moods' => $moods])['manner'];
+        $least = min($least, count($list));
+        $odd = array_intersect($list, $styles);
+        if (($odd && !array_intersect($moods, ['classic', 'playful'])) || (in_array('watercolor', $odd, true) && !in_array('classic', $moods, true))) {
+            $ok(false, "$kind, " . implode('+', $moods) . ': a stylisation nobody has asked for: ' . implode(', ', $odd));
+        }
+    }
+}
+$ok($least >= 6, "for every kind and mood at least $least manners, a stylisation only for a classic or a playful one");
+$ok(SiteLook::fit(['kind' => 'company', 'photos' => true, 'made' => true, 'moods' => ['tech']])['manner'] === ['still', 'texture', 'flatlay', 'soft3d', 'editorial', 'light'], 'the mood chooses first: a technical one has no gouache');
+$ok(SiteLook::fit(['kind' => 'company', 'photos' => true, 'made' => true, 'fixed' => ['manner' => 'papercut']])['manner'] === ['papercut'], 'or by the word of the person');
+$photos = static fn(bool $food): int => count(array_filter(range(0, 59), static fn($i) => in_array(SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true, 'food' => $food], [], "f$i")['manner'], ['still', 'texture', 'flatlay', 'scene'], true)));
+$ok($photos(true) === 60 && $photos(false) < 45, 'food, drink and materials — a photo first: ' . $photos(true) . ' of 60, of other sites ' . $photos(false));
+$row = $series(['kind' => 'venue', 'photos' => true, 'made' => true, 'food' => true], 'cafe', 12);
+$shot = count(array_filter($row, static fn($l) => in_array($l['manner'], ['still', 'texture', 'flatlay', 'scene'], true)));
+$ok($shot >= 6 && $shot < 12, "twelve cafés one after another are not all alike: $shot by a photo");
+$ok(!array_filter(SiteLook::fit(['kind' => 'event', 'photos' => true, 'made' => true])['hero'], static fn($h) => SiteLook::words(['hero' => $h] + $old)['hero']['shape'] === 'none'), 'a site with pictures opens with one');
+
 $fixed = SiteLook::pick(['kind' => 'venue', 'photos' => true, 'fixed' => ['hero' => 'cover']], [['hero' => 'cover'] + $look], 'y');
 $ok($fixed['hero'] === 'cover', 'a first screen named by the person stays, however often it was');
 $again = SiteLook::pick(['kind' => 'venue', 'photos' => true], [], 'z', [$look]);

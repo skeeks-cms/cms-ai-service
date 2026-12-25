@@ -94,6 +94,47 @@ try {
         return true;
     };
 
+    // ---------- the pictures ----------
+    // First with an executor of 1.12.0: neither in its brief nor in the look; and a site made by it gets no pictures by itself later.
+    [$p, $chat, $id, $start] = $begin('Кофейня', ['approval' => 'auto']);
+    $ok(!array_key_exists('pictures', $start['brief']) && !array_key_exists('pictureLimit', $start['brief']), 'an executor that makes no pictures for a site is not told of them');
+    $b = $tell($id, ['kind' => 'venue', 'build' => true, 'set' => $said(['about.what' => 'кофейня', 'contact.phone' => '84951112233', 'contact.address' => 'Липовая, 7', 'contact.hours' => 'с 8 до 22'])]);
+    $ok(count($b['brief']['look']) === 6 && !array_key_exists('pictures', $b['brief']) && $b['brief']['look']['hero']['shape'] === 'none' && !isset($rows($chat)['Картинки']), 'its look has six signs and a first screen without photos, as before');
+    $b = $tell($id, ['pictures' => 1, 'made' => true, 'set' => $said(['look.tone' => $b['brief']['look']['palette']['dark'] ? 'light' : 'dark'])]);
+    $ok(count($b['brief']['look']) === 6 && $b['brief']['pictures'] === null, 'a site made before is not asked for pictures when its colour is changed');
+    $bridge('agentFinish', $id, ['text' => 'x']);
+    $id = $again($chat, 'Сделай по-другому');
+    $ok($bridge('agentStart', $id, ['brief' => 2])['brief']['pictureLimit'] === 8, 'the new executor is told of them and of the guard of the generator');
+    $b = $tell($id, ['pictures' => 1, 'plain' => false, 'again' => true, 'build' => true]);
+    $look = $b['brief']['look'];
+    $card = $rows($chat)['Картинки'];
+    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && in_array($look['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'No people'), '«Сделай по-другому» gives pictures, and a first screen for one');
+    $ok(str_starts_with($card['value'], 'создаст помощник: ') && $card['by'] === 'chosen' && $card['edit'] === 'one' && $card['now'] === 'make' && $card['field'] === 'photos', 'the card tells that they will be made and in what manner: ' . $card['value']);
+    // The generator cannot work: the same brief, drawn by code; what does not need a picture stays.
+    $b = $tell($id, ['pictures' => 1, 'plain' => true]);
+    $ok($b['brief']['pictures'] === 'drawn' && isset($b['brief']['look']['drawing']) && !isset($b['brief']['look']['manner']) && $b['brief']['look']['hero']['shape'] === 'none' && $b['brief']['look']['fonts'] === $look['fonts'] && $b['brief']['look']['palette'] === $look['palette'], 'no generator — a drawing by code, the first screen for it, the fonts and the colour stay');
+    $b = $tell($id, ['pictures' => 1, 'plain' => false]);
+    $ok($b['brief']['pictures'] === 'made', 'it works again — pictures again');
+    SiteBrief::save($chat, ChatApi::chat($chat)['brief']['revision'], 'photos', 'none');
+    $b = $tell($id, []);
+    $ok($b['brief']['pictures'] === null && !isset($b['brief']['look']['manner'], $b['brief']['look']['drawing']) && $b['brief']['look']['hero']['shape'] === 'none' && $rows($chat)['Фото']['value'] === 'без картинок', '«без картинок» on the card: neither made nor drawn');
+    $b = $tell($id, ['pictures' => 1, 'set' => $said(['photos' => 'own'])]);
+    $ok($b['brief']['pictures'] === 'made' && !in_array($b['brief']['look']['manner']['code'], ['still', 'flatlay', 'scene'], true) && $b['brief']['pictureLimit'] === 2 && isset($rows($chat)['Созданные картинки'], $rows($chat)['Фото']), 'his own photos: at most two are made beside them, and none that would be taken for his');
+    $b = $tell($id, ['pictures' => 1, 'set' => $said(['look.manner' => 'papercut'])]);
+    $ok($b['brief']['look']['manner']['code'] === 'papercut' && $rows($chat)['Манера картинок']['value'] === 'бумажная аппликация' && $rows($chat)['Манера картинок']['edit'] === 'one' && !isset($rows($chat)['Созданные картинки']), 'a manner named by the person is taken, whatever suits the kind');
+    $b = $tell($id, ['pictures' => 1, 'clear' => ['look.manner']]);
+    $b = $tell($id, ['pictures' => 1, 'set' => $said(['look.drawing' => 'yes'])]);
+    $ok($b['brief']['pictures'] === 'drawn' && $rows($chat)['Рисунок']['by'] === 'said', 'plain graphics asked for — drawn by code');
+    $way = static function (array $said, bool $plain = false): ?string {
+        return SiteBrief::pictures(['kind' => 'venue', 'plain' => $plain, 'fields' => array_map(static fn($v) => ['v' => $v, 'from' => 'said', 'k' => 'venue'], $said)] + SiteBrief::blank());
+    };
+    $ok([$way([]), $way(['photos' => null]), $way(['photos' => 'own']), $way(['photos' => 'make']), $way(['photos' => 'none']), $way(['look.drawing' => 'yes'])] === ['made', 'made', 'made', 'made', null, 'drawn']
+        && [$way([], true), $way(['photos' => 'own'], true), $way(['photos' => 'none'], true), $way(['look.drawing' => 'none'], true)] === ['drawn', null, null, null], 'where the pictures come from, by his words and by the state of the generator; «фото нет» is no refusal');
+    $params['sitePictures'] = 1;
+    $ok($tell($id, ['pictures' => 1, 'plain' => false])['brief']['pictureLimit'] === 1, 'the guard is a setting');
+    unset($params['sitePictures']);
+    $bridge('agentFinish', $id, ['text' => 'x']);
+
     // ---------- a portfolio ----------
     [$p, $chat, $id] = $begin('Портфолио фотографа');
     $b = $tell($id, ['kind' => 'portfolio', 'set' => $said(['about.what' => 'фотограф', 'contact.email' => 'a@example.org']), 'decide' => true]);

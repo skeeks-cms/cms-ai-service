@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\SiteTalk;
+use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\models\CmsLead;
 use skeeks\cms\models\CmsLeadEmail;
 use skeeks\cms\models\CmsLeadPhone;
@@ -81,6 +82,10 @@ try {
     };
     $last = static fn(array $view): string => (string)(end($view['json']['talk']['messages'])['text'] ?? '');
     $day = static fn(): array => (SiteTalk::days(1)[0] ?? []);
+    // A guest is not at the expense of anybody: neither the units of a person nor the account of the studio for first sites (SiteBuild).
+    $paid = static fn(): array => array_map(static fn(string $sql) => $db->createCommand($sql)->queryScalar(), ['runs' => 'SELECT CONCAT(COUNT(*), ":", COALESCE(MAX(id), 0)) FROM {{%cms_ai_run}}', 'chats' => 'SELECT COUNT(*) FROM {{%cms_ai_chat}}',
+        'builds' => 'SELECT COUNT(*) FROM {{%cms_ai_site_build}}', 'briefs' => 'SELECT COUNT(*) FROM {{%cms_ai_site_brief}}', 'entries' => 'SELECT COUNT(*) FROM ' . UnitAccount::ENTRY, 'accounts' => 'SELECT CONCAT(COUNT(*), ":", COALESCE(SUM(balance), 0)) FROM ' . UnitAccount::ACCOUNT]);
+    $paidBefore = $paid();
     $clean();
     $fresh();
     $script();
@@ -110,6 +115,7 @@ try {
     $ok($first['status'] === 200 && !preg_match('/900|0000003|lena/', $sent) && str_contains($sent, '[телефон 1]') && str_contains($sent, '[почта 1]') && str_contains($sent, '[мессенджер 1]'), 'телефон, почта и мессенджер к модели не ушли, на их месте метки', $first);
     $order = json_decode($seen()['seen'][0]['messages'][1]['content'], true);
     $ok(count($order['missing']) === 1 && str_contains($order['missing'][0], 'kind'), 'сначала — что это за сайт', $order);
+    $ok(str_contains($seen()['seen'][0]['messages'][0]['content'], 'картинки в цветах сайта создаст помощник'), 'нет своих фото — картинки создаст помощник, а не сайт без картинок');
     $ok(str_contains($sent, '19 990') && !preg_match('/tools|SkeekS AI|cms_/', $sent), 'модели даны условия с сайта, инструментов и слов о CRM нет');
     $ok($last($first) === "Записано. Где вы и когда открыты? Ваш телефон $phone." && $row($first, 'contact.phone') === $phone && $row($first, 'contact.messenger') === '@lena_zerno' && $first['json']['talk']['options'] === ['Расскажу'], 'человеку метки не видны: в реплике и списке настоящее', $first);
     $ok($first['json']['talk']['ready'] === false && $first['json']['talk']['missing'] && $first['json']['talk']['phone'] === $phone, 'чего не хватает, решила программа');
@@ -402,6 +408,7 @@ try {
     $ok(str_contains($lines, 'talk.end') && !preg_match('/СЛОВОГОСТЯ|ТАЙНА|900/u', $lines), 'журнал исполнителя: итог есть, слов нет', $lines);
     $log = implode("\n", array_map('file_get_contents', array_filter(glob('/app/{runtime,frontend/runtime,logs}/{*.log,logs/*.log}', GLOB_BRACE) ?: [], 'is_file')));
     $ok(!str_contains($log, 'СЛОВОГОСТЯ'), 'журнал CRM: слов нет');
+    $ok($paid() === $paidBefore, 'ни поручений, ни юнитов, ни бесплатных сборок: счёт студии и счета людей не тронуты', [$paidBefore, $paid()]);
     echo "OK: $checks checks\n";
 } catch (Throwable $e) {
     echo $e->getMessage(), "\n", $e->getFile() . ':' . $e->getLine(), "\n";

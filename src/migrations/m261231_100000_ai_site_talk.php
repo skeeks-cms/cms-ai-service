@@ -6,7 +6,7 @@ use yii\db\Migration;
  * Talks with guests of skeeks-site.ru (SiteTalk): the talk itself, encrypted with a key only the guest has and removed in a day; numbers of a
  * day without a word of anybody; the switch. The down loses talks that are going on, deals made of them stay.
  */
-class m261230_100000_ai_site_talk extends Migration
+class m261231_100000_ai_site_talk extends Migration
 {
     public function safeUp()
     {

@@ -42,8 +42,15 @@ final class RunBridge
     private static function notes(array $run, array &$state): array
     {
         $notes = ChatApi::undelivered($run);
-        if ($notes) {
+        if ($notes && ($run['free'] ?? null) === SiteBuild::BUILD) {
+            // Nothing is added to a build the studio pays for but a line of its own brief: what the person has written starts his next run.
+            $ours = array_map(static fn($data) => (int)(json_decode((string)$data, true)['brief'] ?? 0), (new Query())->from(ChatApi::EVENT)->where(['run_id' => $run['id'], 'type' => 'steer'])->select('data')->column());
+            $notes = array_values(array_filter($notes, static fn(array $n) => in_array((int)$n['id'], $ours, true)));
+            $state['given'] = array_merge($state['given'] ?? [], array_map('intval', array_column($notes, 'id')));
+        } elseif ($notes) {
             $state['delivered'] = (int)end($notes)['id'];
+        }
+        if ($notes) {
             Yii::$app->db->createCommand()->update(ChatApi::RUN, ['state' => json_encode($state, JSON_THROW_ON_ERROR)], ['id' => $run['id']])->execute();
         }
         return array_column($notes, 'text');
@@ -332,7 +339,7 @@ final class RunBridge
                     return ['revert' => Reverts::items($run), 'cancel' => $cancel];
                 }
                 $site = RunTargets::issued((int)$run['id']);
-                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat) : null;
+                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2) : null;
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
@@ -359,6 +366,8 @@ final class RunBridge
                     'memory' => MemoryProposal::offered($chat) ? ['limit' => ProjectRulesStore::MAX_LENGTH] : null,
                     // Who has written the order: the executor speaks of «сотрудник» or of the client by it (skeeks-ai-runner).
                     'audience' => Space::of($run) !== null ? 'client' : 'employee',
+                    // The studio pays for it (SiteBuild): nothing but the site comes out of such a run.
+                    'free' => SiteBuild::forRun($run, $chat),
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentSkillFile':
                 // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.
