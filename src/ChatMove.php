@@ -134,7 +134,7 @@ final class ChatMove
                 RunActions::moved($id, $from, $to);
                 // Both proposals were for the former project; the account is taken anew with the next run; another project asks
                 // before every change, whatever site it has (Approval).
-                $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $to, 'move_project_id' => null, 'transfer_proposal' => null, 'memory_proposal' => null, 'account_id' => null, 'approval' => null, 'approval_record' => null]
+                $db->createCommand()->update(ChatApi::CHAT, ['ai_project_id' => $to, 'move_project_id' => null, 'transfer_proposal' => null, 'memory_proposal' => null, 'account_id' => null, 'approval' => null, 'approval_record' => null, 'approval_run' => null]
                     + Workspace::draftFields($draft), ['id' => $id])->execute();
             });
             return self::fresh($id);

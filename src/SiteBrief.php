@@ -1,0 +1,552 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use Yii;
+use yii\db\Query;
+use yii\web\BadRequestHttpException;
+use yii\web\ConflictHttpException;
+use yii\web\HttpException;
+
+/**
+ * The brief of a project's site (docs/site-brief.md): data by a scheme that the assistant gathers in the talk, not a text. It belongs to the
+ * project, lives through chats and edits and is the base of the site: the model lays out by it, the check of the executor compares with it.
+ *
+ *     data: {kind, words, fields: {"contact.phone": {v, from, k, note?}}, asked: [fields], decide, look: {hero, fonts, …}, former: [looks], state, off: [rules]}
+ *
+ * from — said (the person's words, his files, the contacts of his site), seen (a sample he has named) or chosen; a weaker one never takes the
+ * place of a stronger. k — the kind of site it was given for: what is out of place for another kind is hidden, never lost. That the person has
+ * really said it is checked by the executor, who has his words and files; here its report is taken in and the rules are applied.
+ *
+ * The first half is pure (a guest's brief of skeeks-site.ru has no project), the second keeps the brief: who may change the project may change
+ * it. Nothing of it goes beyond the chats of its project.
+ */
+final class SiteBrief
+{
+    public const TABLE = '{{%cms_ai_site_brief}}';
+    public const FROM = ['chosen' => 1, 'seen' => 2, 'said' => 3];
+    /** From this many goods on (params cmsAi.siteShopGoods) a shop is for the Platform. */
+    public const SHOP_GOODS = 30;
+    /** A deleted project without files in the trash: its brief is kept this long, for the way back. */
+    private const KEEP_DAYS = 30;
+    private const ITEMS = 60;
+    private const ITEM = ['title' => 200, 'text' => 1500, 'price' => 60, 'year' => 40, 'role' => 160, 'place' => 200, 'time' => 60, 'source' => 200, 'file' => 300, 'link' => 500];
+    private const HIDDEN_MARKS = '/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}\x{200B}\x{200E}\x{200F}\x{2028}-\x{202E}\x{2060}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]/u';
+
+    public const ACTIONS = ['write' => 'написать', 'call' => 'позвонить', 'book' => 'записаться', 'come' => 'прийти', 'request' => 'оставить заявку', 'order' => 'заказать', 'answer' => 'ответить на приглашение', 'look' => 'посмотреть'];
+    /** Needs of a shop a quick site does not have. */
+    public const PLATFORM = ['cart' => 'корзина', 'payment' => 'оплата на сайте', 'stock' => 'остатки', 'import' => 'выгрузка из учётной системы', 'variants' => 'варианты товара', 'many' => 'много товаров'];
+    /** Rules of the check the person has put aside by his word. */
+    public const RULES = ['fonts', 'motion', 'hero', 'heading', 'own'];
+
+    /** field => [title for the card, kind of the value, limit or the list of values]; personal ones are seen by everybody on the site. */
+    private const FIELDS = [
+        'about.what' => ['О чём', 'text', 600], 'about.name' => ['Имя или название', 'text', 200], 'about.audience' => ['Для кого', 'text', 400], 'about.different' => ['Чем отличается', 'text', 600],
+        'goal.action' => ['Главное действие', 'one', self::ACTIONS], 'goal.words' => ['Главное действие', 'text', 200],
+        'contact.phone' => ['Телефон', 'text', 60], 'contact.email' => ['Почта', 'text', 120], 'contact.messenger' => ['Мессенджер', 'text', 200], 'contact.address' => ['Адрес', 'text', 300], 'contact.hours' => ['Часы', 'text', 300],
+        'content.experience' => ['Опыт', 'items'], 'content.skills' => ['Навыки', 'items'], 'content.education' => ['Образование', 'items'], 'content.works' => ['Работы', 'items'],
+        'content.services' => ['Услуги', 'items'], 'content.goods' => ['Товары и меню', 'items'], 'content.program' => ['Программа', 'items'], 'content.date' => ['Дата', 'text', 200],
+        'content.reviews' => ['Отзывы', 'items'], 'content.faq' => ['Вопросы', 'items'], 'content.facts' => ['Факты', 'items'],
+        'logo' => ['Логотип', 'one', ['file' => 'есть файл', 'mark' => 'сделать знак', 'type' => 'название шрифтом']], 'logo.file' => ['Файл логотипа', 'text', 300],
+        'photos' => ['Фото', 'one', ['own' => 'свои', 'make' => 'создать', 'none' => 'без фото']],
+        'look.tone' => ['Светлый или тёмный', 'one', ['light' => 'светлый', 'dark' => 'тёмный']], 'look.colors' => ['Цвета', 'text', 200],
+        'look.hue' => ['Направление цвета', 'one', ['neutral' => 'нейтральный', 'green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый']],
+        'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое']],
+        'look.density' => ['Плотность', 'one', ['airy' => 'много воздуха', 'dense' => 'плотно']], 'look.avoid' => ['Чего не хочется', 'text', 300], 'look.samples' => ['Образцы', 'list', 300],
+        'look.font' => ['Шрифт', 'text', 200], 'pages.list' => ['Страницы', 'list', 80], 'pages.own' => ['Свой приём', 'text', 400], 'pages.heading' => ['Мысль заголовка', 'text', 300], 'pages.drop' => ['Старые разделы', 'list', 80],
+        'shop.needs' => ['Нужно магазину', 'many', self::PLATFORM], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
+    ];
+    private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];
+    /** What may come from a sample: values of closed lists only, so nothing written on a stranger's page gets into the brief. */
+    private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
+    /** The order of the card, the first ones are always there when they are needed. */
+    private const CARD = ['about.what', 'about.name', 'content.date', 'contact.address', 'contact.hours', 'contact.phone', 'contact.email', 'contact.messenger', 'goal.action', 'content.experience', 'content.works', 'content.services',
+        'content.goods', 'content.program', 'photos', 'logo', 'look.colors', 'look.font', 'pages.list', 'pages.own', 'pages.drop'];
+
+    // ---------- the scheme ----------
+
+    public static function title(string $field): string
+    {
+        return mb_strtolower(self::FIELDS[$field][0] ?? $field);
+    }
+
+    /** @return string[] */
+    public static function fields(): array
+    {
+        return array_keys(self::FIELDS);
+    }
+
+    public static function blank(): array
+    {
+        return ['kind' => null, 'words' => '', 'needs' => [], 'skips' => [], 'fields' => [], 'asked' => [], 'decide' => false, 'look' => null, 'former' => [], 'state' => 'talk', 'off' => []];
+    }
+
+    /** A value by the scheme, or an exception with words for the one who has sent it. */
+    public static function value(string $field, $value)
+    {
+        [$title, $type, $more] = (self::FIELDS[$field] ?? throw new BadRequestHttpException('Нет поля «' . $field . '». Поля: ' . implode(', ', self::fields()) . '.')) + [2 => null];
+        $wrong = static fn(string $why): BadRequestHttpException => new BadRequestHttpException($field . ' («' . $title . '»): ' . $why);
+        $text = static function ($v, int $limit) use ($wrong): string {
+            $v = is_int($v) || is_float($v) ? (string)$v : $v;
+            if (!is_string($v) || !mb_check_encoding($v, 'UTF-8') || trim($v) === '') {
+                throw $wrong('нужен непустой текст.');
+            }
+            $v = trim((string)preg_replace(self::HIDDEN_MARKS, '', str_replace("\r\n", "\n", $v)));
+            if (mb_strlen($v) > $limit) {
+                throw $wrong('не длиннее ' . $limit . ' знаков.');
+            }
+            return $v;
+        };
+        switch ($type) {
+            case 'text':
+                return $text($value, $more);
+            case 'one':
+                return is_string($value) && isset($more[$value]) ? $value : throw $wrong('одно из: ' . implode(', ', array_keys($more)) . '.');
+            case 'many':
+                $value = is_string($value) ? [$value] : $value;
+                return is_array($value) && $value && !array_filter($value, static fn($v) => !is_string($v) || !isset($more[$v])) ? array_values(array_unique($value)) : throw $wrong('список из: ' . implode(', ', array_keys($more)) . '.');
+            case 'list':
+                $value = is_string($value) ? [$value] : $value;
+                return is_array($value) && $value && count($value) <= 20 ? array_values(array_map(static fn($v) => $text($v, $more), $value)) : throw $wrong('список до 20 строк.');
+        }
+        if (!is_array($value) || !$value || count($value) > self::ITEMS || !array_is_list($value)) {
+            throw $wrong('список от 1 до ' . self::ITEMS . ' строк.');
+        }
+        return array_map(static function ($item) use ($text, $wrong): array {
+            $item = is_string($item) ? ['title' => $item] : $item;
+            if (!is_array($item) || !isset($item['title'])) {
+                throw $wrong('у каждой строки — title, ещё можно ' . implode(', ', array_slice(array_keys(self::ITEM), 1)) . '.');
+            }
+            $kept = [];
+            foreach (self::ITEM as $key => $limit) {
+                if (isset($item[$key]) && $item[$key] !== '') {
+                    $kept[$key] = $text($item[$key], $limit);
+                }
+            }
+            return $kept;
+        }, $value);
+    }
+
+    /**
+     * Changes put into the brief: kind, words, needs, skips; set — [{field, value, from, note?}], value null of `said` — the person says there is none;
+     * clear — [fields]; ask — fields the assistant asks for now; decide — «решай сам»; off — rules of the check put aside, on — taken back; again — another look.
+     * Returns [the brief, words about what was not taken].
+     */
+    public static function merge(array $brief, array $change): array
+    {
+        $told = [];
+        $say = static function (callable $do) use (&$told): void {
+            try {
+                $do();
+            } catch (BadRequestHttpException $e) {
+                $told[] = $e->getMessage();
+            }
+        };
+        if (isset($change['kind'])) {
+            $say(static function () use (&$brief, $change): void {
+                if (!in_array($change['kind'], SiteKinds::codes(), true)) {
+                    throw new BadRequestHttpException('kind — одно из: ' . implode(', ', SiteKinds::codes()) . '.');
+                }
+                $brief['kind'] = $change['kind'];
+                $brief['words'] = is_string($change['words'] ?? null) ? mb_substr(trim($change['words']), 0, 100) : '';
+            });
+        }
+        foreach (['needs', 'skips'] as $list) {
+            if (is_array($change[$list] ?? null)) {
+                $brief[$list] = array_values(array_intersect(self::fields(), $change[$list]));
+            }
+        }
+        foreach (is_array($change['set'] ?? null) ? $change['set'] : [] as $one) {
+            $say(static function () use (&$brief, $one): void {
+                $field = is_array($one) && is_string($one['field'] ?? null) ? $one['field'] : throw new BadRequestHttpException('set — список {field, value, from}.');
+                $from = $one['from'] ?? null;
+                if (!isset(self::FROM[$from])) {
+                    throw new BadRequestHttpException($field . ': from — said, seen или chosen.');
+                }
+                if ($from === 'seen' && !in_array($field, self::SEEN, true)) {
+                    throw new BadRequestHttpException($field . ': с образца берутся только ' . implode(', ', self::SEEN) . '. Чужие тексты, фото, логотип и точные цвета не бери.');
+                }
+                $was = $brief['fields'][$field] ?? null;
+                if ($was && self::FROM[$was['from']] > self::FROM[$from]) {
+                    throw new BadRequestHttpException($field . ': уже есть «' . self::show($field, $was['v']) . '» — ' . ($was['from'] === 'said' ? 'так сказал человек' : 'так видно по образцу') . ', это главнее.');
+                }
+                $none = $from === 'said' && array_key_exists('value', $one) && $one['value'] === null;
+                isset(self::FIELDS[$field]) || self::value($field, null);
+                $brief['fields'][$field] = ['v' => $none ? null : self::value($field, $one['value'] ?? null), 'from' => $from, 'k' => $brief['kind']]
+                    + (is_string($one['note'] ?? null) && $one['note'] !== '' ? ['note' => mb_substr($one['note'], 0, 200)] : []);
+            });
+        }
+        foreach (is_array($change['clear'] ?? null) ? $change['clear'] : [] as $field) {
+            unset($brief['fields'][is_string($field) ? $field : '']);
+        }
+        if (!empty($change['decide'])) {
+            $brief['decide'] = true;
+        }
+        if (is_array($change['ask'] ?? null)) {
+            $asked = array_values(array_intersect(self::fields(), $change['ask']));
+            if (count($asked) > 2) {
+                $told[] = 'За раз — не больше двух вопросов. Оставь самые нужные.';
+            } elseif ($brief['kind'] !== null && ($odd = array_intersect($asked, self::rules($brief)['skip']))) {
+                $told[] = 'Для такого сайта не спрашивай: ' . implode(', ', array_map([self::class, 'title'], $odd)) . '.';
+            } else {
+                $brief['asked'] = array_values(array_unique(array_merge($brief['asked'], $asked)));
+            }
+        }
+        foreach (['off' => true, 'on' => false] as $key => $put) {
+            if (is_array($change[$key] ?? null)) {
+                $rules = array_intersect(self::RULES, $change[$key]);
+                $brief['off'] = array_values($put ? array_unique(array_merge($brief['off'], $rules)) : array_diff($brief['off'], $rules));
+            }
+        }
+        if (!empty($change['again']) && $brief['look']) {
+            $brief['former'][] = $brief['look'];
+            $brief['former'] = array_slice($brief['former'], -5);
+            $brief['look'] = null;
+        }
+        return [$brief, array_values(array_unique($told))];
+    }
+
+    public static function rules(array $brief): array
+    {
+        return SiteKinds::of($brief['kind'] ?? SiteKinds::OTHER, $brief['needs'], $brief['skips']);
+    }
+
+    /** Given for another kind and out of place for this one: kept, but neither shown nor put on the site. */
+    public static function hidden(array $brief, string $field): bool
+    {
+        $f = $brief['fields'][$field] ?? null;
+        return $f !== null && $brief['kind'] !== null && $f['k'] !== $brief['kind'] && in_array($field, self::rules($brief)['skip'], true);
+    }
+
+    /** Fields in force: field => [v, from, …]; those the person has said there is none of have v null. */
+    public static function current(array $brief): array
+    {
+        return array_filter($brief['fields'], static fn(string $field) => !self::hidden($brief, $field), ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * What is not there: blocking — the site is not made without it, [{fields, why, asked}]; absent — made without it and told in the end;
+     * useful — worth asking, if there is still a question to spare.
+     */
+    public static function missing(array $brief): array
+    {
+        $result = ['blocking' => [], 'absent' => [], 'useful' => []];
+        if ($brief['kind'] === null) {
+            return ['blocking' => [['fields' => ['kind'], 'why' => 'что это за сайт', 'asked' => false]]] + $result;
+        }
+        $now = self::current($brief);
+        $rules = self::rules($brief);
+        foreach ($rules['need'] as [$fields, $level, $why]) {
+            $have = array_filter($fields, static fn(string $f) => ($now[$f]['v'] ?? null) !== null);
+            if ($have) {
+                continue;
+            }
+            $asked = (bool)array_intersect($fields, $brief['asked']);
+            // «Нет» said by the person himself: enough for everything but what the site cannot be without.
+            $denied = (bool)array_filter($fields, static fn(string $f) => array_key_exists($f, $now) && $now[$f]['v'] === null);
+            $passed = $level !== 'must' && ($denied || ($level === 'ask' && $asked));
+            $result[$passed ? 'absent' : 'blocking'][] = ['fields' => $fields, 'why' => $why, 'asked' => $asked];
+        }
+        if ($brief['kind'] === 'shop' && ($now['shop.showcase']['v'] ?? null) !== 'yes' && ($needs = self::platform($brief))) {
+            $result['blocking'][] = ['fields' => ['shop.showcase'], 'why' => 'нужны ' . implode(', ', array_map(static fn($n) => self::PLATFORM[$n], $needs))
+                . ': этого на быстром сайте нет. Скажи это прямо, посоветуй SkeekS Платформу и спроси, подойдёт ли витрина с заказом по связи', 'asked' => in_array('shop.showcase', $brief['asked'], true)];
+        }
+        if (!$brief['decide']) {
+            $result['useful'] = array_values(array_filter($rules['useful'], static fn(string $f) => !array_key_exists($f, $now) && !in_array($f, $brief['asked'], true)));
+        }
+        return $result;
+    }
+
+    /** What the shop needs and a quick site has not. @return string[] */
+    public static function platform(array $brief): array
+    {
+        $needs = $brief['fields']['shop.needs']['v'] ?? [];
+        $limit = (int)(class_exists(Yii::class, false) && Yii::$app ? Yii::$app->params['cmsAi']['siteShopGoods'] ?? self::SHOP_GOODS : self::SHOP_GOODS);
+        if (count($brief['fields']['content.goods']['v'] ?? []) > $limit) {
+            $needs[] = 'many';
+        }
+        return array_values(array_unique($needs));
+    }
+
+    public static function ready(array $brief): bool
+    {
+        return !self::missing($brief)['blocking'];
+    }
+
+    /** What the look is chosen for (SiteLook::fit). */
+    public static function taste(array $brief): array
+    {
+        $now = self::current($brief);
+        $v = static fn(string $f) => $now[$f]['v'] ?? null;
+        return ['kind' => $brief['kind'], 'photos' => in_array($v('photos'), ['own', 'make'], true), 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+    }
+
+    public static function show(string $field, $value): string
+    {
+        [, $type, $more] = self::FIELDS[$field] + [2 => null];
+        if ($value === null) {
+            return 'нет';
+        }
+        return match ($type) {
+            'one' => $more[$value] ?? $value,
+            'many' => implode(', ', array_map(static fn($v) => $more[$v] ?? $v, $value)),
+            'list' => implode(', ', $value),
+            'items' => implode('; ', array_map(static fn(array $i) => $i['title'] . (isset($i['price']) ? ' — ' . $i['price'] : '') . (isset($i['year']) ? ', ' . $i['year'] : ''), $value)),
+            default => $value,
+        };
+    }
+
+    /**
+     * Rows of the card: field, title, value, by (said, seen, chosen), open — everybody will see it, note — worth checking, edit — text, one or null,
+     * options. What is needed and absent is a row without a value.
+     */
+    public static function card(array $brief): array
+    {
+        if ($brief['kind'] === null) {
+            return [];
+        }
+        $rules = self::rules($brief);
+        $now = self::current($brief);
+        $kinds = [];
+        foreach (SiteKinds::codes() as $code) {
+            $kinds[$code] = SiteKinds::of($code)['title'];
+        }
+        $rows = [['field' => 'kind', 'title' => 'Сайт', 'value' => $brief['kind'] === SiteKinds::OTHER && $brief['words'] !== '' ? $brief['words'] : $rules['title'], 'by' => 'said', 'edit' => 'one', 'now' => $brief['kind'], 'options' => $kinds]];
+        $missing = array_merge(self::missing($brief)['blocking'], self::missing($brief)['absent']);
+        foreach (self::CARD as $field) {
+            [$title, $type, $more] = self::FIELDS[$field] + [2 => null];
+            $f = $now[$field] ?? null;
+            if ($f === null) {
+                $first = array_filter($missing, static fn(array $m) => $m['fields'][0] === $field);
+                if ($first) {
+                    $rows[] = ['field' => $field, 'title' => $title, 'value' => null, 'by' => null, 'edit' => $type === 'text' ? 'text' : null];
+                } elseif ($field === 'goal.action' && empty($now['goal.words'])) {
+                    $rows[] = ['field' => $field, 'title' => $title, 'value' => self::ACTIONS[$rules['action']], 'by' => 'chosen', 'edit' => 'one', 'now' => $rules['action'], 'options' => $more];
+                }
+                continue;
+            }
+            $rows[] = ['field' => $field, 'title' => $title, 'value' => self::show($field, $f['v']), 'by' => $f['from'], 'edit' => in_array($type, ['text', 'one'], true) ? $type : null]
+                + ($type === 'one' ? ['now' => $f['v'], 'options' => $more] : [])
+                + ($rules['open'] && $f['v'] !== null && in_array($field, self::PERSONAL, true) ? ['open' => true] : []) + (isset($f['note']) ? ['note' => $f['note']] : []);
+        }
+        if ($brief['look']) {
+            foreach (['hero' => 'Первый экран', 'palette' => 'Цвет', 'fonts' => 'Шрифты', 'motion' => 'Движение'] as $axis => $title) {
+                if (($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
+                    continue;
+                }
+                $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
+            }
+        }
+        return $rows;
+    }
+
+    /** For the model: what is known, what is not, the rules of the kind and the look when it is chosen. No field that is hidden. */
+    public static function forModel(array $brief): array
+    {
+        $missing = self::missing($brief);
+        $say = static fn(array $m) => array_map(static fn(array $n) => ['fields' => $n['fields'], 'why' => $n['why']] + ($n['asked'] ? ['asked' => true] : []), $m);
+        $rules = $brief['kind'] === null ? null : self::rules($brief);
+        return ['kind' => $brief['kind'], 'words' => $brief['words'], 'fields' => array_map(static fn(array $f) => ['value' => $f['v'], 'from' => $f['from']] + (isset($f['note']) ? ['check' => $f['note']] : []), self::current($brief)),
+            'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
+            'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
+    }
+
+    // ---------- the brief of a project ----------
+
+    /** Is the brief gathered in this chat: an ordinary active project with a site. */
+    public static function offered(array $chat): bool
+    {
+        return MemoryProposal::offered($chat) && ProjectTargets::row((int)$chat['ai_project_id']) !== null;
+    }
+
+    /**
+     * Which way sites are made here: `brief` — by the brief and frontend-design, `kit` — the former one, by the samples (site_build, site_compose): switched on for the
+     * installation (params cmsAi.siteKit = 'kit'), or the assistant has changed this very site before there was a brief — what it has put together is
+     * edited the same way. The model never sees both.
+     */
+    public static function way(int $project): string
+    {
+        if ((Yii::$app->params['cmsAi']['siteKit'] ?? 'brief') === 'kit') {
+            return 'kit';
+        }
+        $target = ProjectTargets::row($project);
+        if (!$target || self::row($project) !== null) {
+            return 'brief';
+        }
+        $made = (new Query())->from(['a' => RunActions::TABLE])->innerJoin(['c' => ChatApi::CHAT], 'c.id = a.chat_id')
+            ->where(['c.ai_project_id' => $project, 'a.record' => $target['kind'] . ':' . $target['record_id'], 'a.state' => 'done'])->exists();
+        return $made ? 'kit' : 'brief';
+    }
+
+    private static function row(int $project, bool $lock = false): ?array
+    {
+        $row = Yii::$app->db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE ai_project_id = :p' . ($lock ? ' FOR UPDATE' : ''), [':p' => $project])->queryOne();
+        return $row ? ['data' => (json_decode((string)$row['data'], true) ?: []) + self::blank(), 'revision' => (int)$row['revision']] : null;
+    }
+
+    public static function get(int $project): array
+    {
+        return self::row($project)['data'] ?? self::blank();
+    }
+
+    /** One change under the lock of the project; $revision — of the card the person has seen, null — of the assistant's own. */
+    private static function change(int $project, ?int $revision, callable $do): array
+    {
+        return Yii::$app->db->transaction(static function () use ($project, $revision, $do): array {
+            Projects::hold($project);
+            $row = self::row($project, true);
+            if ($revision !== null && $revision !== ($row['revision'] ?? 0)) {
+                throw new ConflictHttpException('Бриф только что изменился. Посмотрите его ещё раз и повторите.');
+            }
+            [$brief, $told] = $do($row['data'] ?? self::blank());
+            $values = ['data' => json_encode($brief, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'revision' => ($row['revision'] ?? 0) + 1, 'updated_by' => (int)Yii::$app->user->id, 'updated_at' => time()];
+            $row ? Yii::$app->db->createCommand()->update(self::TABLE, $values, ['ai_project_id' => $project])->execute()
+                : Yii::$app->db->createCommand()->insert(self::TABLE, $values + ['ai_project_id' => $project, 'site_id' => (int)Projects::row($project)['site_id']])->execute();
+            return [$brief, $told];
+        });
+    }
+
+    /** The look for a brief that is ready: chosen once, kept until «по-другому» or until the person's word no longer agrees with it. */
+    private static function look(int $project, array $brief): array
+    {
+        $taste = self::taste($brief);
+        $fit = SiteLook::fit($taste);
+        $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
+        if (!$brief['look'] || $bad) {
+            // What still agrees stays: a word about the colour does not change the first screen.
+            $fixed = $brief['look'] ? array_diff_key($brief['look'], array_flip($bad)) : [];
+            $brief['look'] = SiteLook::choose((int)Projects::row($project)['site_id'], $project, ['fixed' => $fixed] + $taste, $brief['former']);
+        }
+        return $brief;
+    }
+
+    // ---------- the executor ----------
+
+    /** agentStart.brief: null — an older executor, no site, or the former way of making. `build` — the run was started by the button of the card. */
+    public static function forRun(array $run, array $chat): ?array
+    {
+        if (!self::offered($chat) || self::way((int)$chat['ai_project_id']) !== 'brief') {
+            return null;
+        }
+        $state = json_decode((string)$run['state'], true) ?: [];
+        return self::forModel(self::get((int)$chat['ai_project_id'])) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes()];
+    }
+
+    /**
+     * agentBrief: a change gathered by the assistant (merge), `build: true` — the site is going to be made: the look is chosen and nothing is
+     * missing, or it is said what is; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
+     */
+    public static function report(array $chat, array $data): array
+    {
+        $project = (int)$chat['ai_project_id'];
+        if (!self::offered($chat) || self::way($project) !== 'brief') {
+            throw new BadRequestHttpException();
+        }
+        if (!array_diff_key($data, ['op' => 1, 'id' => 1, 'run' => 1, 'lease' => 1])) {
+            // Nothing to change: the brief as it is now, the person may have corrected the card during the work.
+            return ['brief' => self::forModel(self::get($project)), 'told' => []];
+        }
+        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data): array {
+            [$brief, $told] = self::merge($brief, $data);
+            if (self::ready($brief) && (!empty($data['build']) || !empty($data['again']) || $brief['look'])) {
+                $brief = self::look($project, $brief);
+            }
+            if (!empty($data['build']) && self::ready($brief)) {
+                $brief['state'] = 'build';
+            } elseif (!empty($data['made']) && $brief['state'] === 'build') {
+                $brief['state'] = 'made';
+            }
+            return [$brief, $told];
+        });
+        // The window takes the card anew by this event.
+        ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
+        return ['brief' => self::forModel($brief), 'told' => $told];
+    }
+
+    // ---------- the window ----------
+
+    /** For the chat: rows, ready, missing — words of what is needed, state, revision, canSave; null — no brief is gathered yet or it is not for this chat. */
+    public static function view(array $chat): ?array
+    {
+        $row = self::offered($chat) ? self::row((int)$chat['ai_project_id']) : null;
+        if ($row === null || $row['data']['kind'] === null) {
+            return null;
+        }
+        $can = true;
+        try {
+            Projects::require((int)$chat['ai_project_id'], Projects::EDIT);
+        } catch (HttpException $e) {
+            $can = false;
+        }
+        $missing = self::missing($row['data']);
+        return ['rows' => self::card($row['data']), 'ready' => !$missing['blocking'], 'missing' => array_column($missing['blocking'], 'why'), 'state' => $row['data']['state'], 'revision' => $row['revision'], 'canSave' => $can,
+            'open' => self::rules($row['data'])['open'], 'working' => ChatApi::working((int)$chat['id'])];
+    }
+
+    /** A line of the card corrected by the person: his word, above everything. An empty text — there is none. During a run the assistant is told of it. */
+    public static function save(int $chatId, int $revision, string $field, $value): array
+    {
+        $chat = ChatApi::find($chatId);
+        $project = (int)$chat['ai_project_id'];
+        Projects::ofChat($chat, Projects::EDIT);
+        if (!self::offered($chat)) {
+            throw new ConflictHttpException('У проекта больше нет сайта.');
+        }
+        $value = is_string($value) && trim($value) === '' ? null : $value;
+        self::change($project, $revision, static function (array $brief) use ($project, $field, $value): array {
+            [$brief, $told] = self::merge($brief, $field === 'kind' ? ['kind' => $value] : ['set' => [['field' => $field, 'value' => $value, 'from' => 'said']]]);
+            if ($told) {
+                throw new BadRequestHttpException($told[0]);
+            }
+            return [$brief['look'] && self::ready($brief) ? self::look($project, $brief) : $brief, []];
+        });
+        $run = ChatApi::activeRun($chatId);
+        if ($run && !Reverts::is($run)) {
+            $brief = self::get($project);
+            ChatApi::steer($chatId, (int)$run['id'], 'Поправил бриф: ' . ($field === 'kind' ? 'вид сайта' : self::title($field)) . ' — ' . mb_substr($field === 'kind' ? SiteKinds::of($brief['kind'])['title'] : self::show($field, $brief['fields'][$field]['v']), 0, 1200));
+        }
+        return ['brief' => self::view(ChatApi::find($chatId))];
+    }
+
+    /** «Собрать сайт»: $each — «спрашивая о каждом шаге»; otherwise the changes of this one run are confirmed for the person (Approval::once). */
+    public static function build(int $chatId, int $revision, bool $each): array
+    {
+        $chat = ChatApi::find($chatId);
+        Projects::ofChat($chat, Projects::EDIT);
+        $row = self::offered($chat) ? self::row((int)$chat['ai_project_id']) : null;
+        if ($row === null || $row['revision'] !== $revision) {
+            throw new ConflictHttpException('Бриф только что изменился. Посмотрите его ещё раз и повторите.');
+        }
+        if (!self::ready($row['data'])) {
+            throw new ConflictHttpException('Для сборки не хватает: ' . implode('; ', array_column(self::missing($row['data'])['blocking'], 'why')) . '.');
+        }
+        // Pressed twice — one run; pressed again after a run that has failed — a new one.
+        $last = (int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId])->andWhere(['not in', 'status', ChatApi::ACTIVE])->max('id');
+        return ChatApi::send(['chatId' => $chatId, 'message' => 'Собери сайт по брифу.', 'model' => (string)(Space::isClient() ? '' : $chat['model']), 'effort' => (string)$chat['effort'],
+            'clientKey' => substr(hash('sha256', 'brief|' . $chatId . '|' . $revision . '|' . $last), 0, 40)], [], $each ? 'each' : 'auto');
+    }
+
+    // ---------- the end ----------
+
+    /** Briefs of projects that are gone for good: personal data does not outlive its project. @return int removed */
+    public static function sweep(): int
+    {
+        $entries = (new Query())->from(['t' => Workspace::TRASH])->where('t.ai_project_id = b.ai_project_id');
+        $gone = (new Query())->from(['b' => self::TABLE])->leftJoin(['p' => Projects::TABLE], 'p.id = b.ai_project_id')->where(['or', ['p.id' => null], ['and', ['p.state' => Projects::DELETED],
+            ['not exists', (clone $entries)->andWhere(['t.state' => 'trashed'])], ['or', ['exists', (clone $entries)->andWhere(['t.state' => 'purged'])], ['<', 'p.state_at', time() - self::KEEP_DAYS * 86400]]]])
+            ->select(['b.ai_project_id', 'b.site_id'])->all();
+        foreach ($gone as $row) {
+            self::forget((int)$row['site_id'], (int)$row['ai_project_id']);
+        }
+        return count($gone);
+    }
+
+    public static function forget(int $site, int $project): void
+    {
+        SiteLook::drop($site, $project);
+        Yii::$app->db->createCommand()->delete(self::TABLE, ['ai_project_id' => $project])->execute();
+    }
+}

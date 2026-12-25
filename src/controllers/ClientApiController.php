@@ -13,6 +13,7 @@ use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\DoorClosedException;
 use skeeks\cms\ai\service\MemoryProposal;
+use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\ProjectTargets;
 use skeeks\cms\ai\service\Reverts;
@@ -47,7 +48,7 @@ final class ClientApiController extends Controller
         // Chats.
         'sidebar' => ['GET', true], 'search' => ['GET', true], 'new' => ['GET', true], 'chat' => ['GET', true], 'events' => ['GET', true], 'usage' => ['GET', true], 'attachment' => ['GET', true],
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
-        'memory-save' => ['POST', true], 'memory-dismiss' => ['POST', true],
+        'memory-save' => ['POST', true], 'memory-dismiss' => ['POST', true], 'brief-save' => ['POST', true], 'brief-build' => ['POST', true],
         'revert-plan' => ['GET', true], 'revert' => ['POST', true], 'rename' => ['POST', true], 'pin' => ['POST', true], 'move' => ['POST', true], 'delete' => ['POST', true],
         // Files of a draft or a project.
         'files' => ['GET', true], 'file' => ['GET', true], 'archive' => ['GET', true], 'diff' => ['GET', true], 'file-upload' => ['POST', true], 'file-delete' => ['POST', true],
@@ -213,6 +214,10 @@ final class ClientApiController extends Controller
             case 'memory-dismiss':
                 MemoryProposal::dismiss($number('chatId'), $text('id'));
                 return $done;
+            case 'brief-save':
+                return SiteBrief::save($number('chatId'), $number('revision'), $text('field'), $data['value'] ?? null);
+            case 'brief-build':
+                return SiteBrief::build($number('chatId'), $number('revision'), ($data['each'] ?? null) === true);
             case 'approval':
                 return Approval::set($number('chatId'), $text('mode'));
             case 'revert':

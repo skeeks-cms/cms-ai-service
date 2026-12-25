@@ -38,6 +38,8 @@ final class RunUnits
     public const DEFAULTS = ['perMinute' => 40000, 'minimum' => 10000, 'perImage' => 100000, 'perBrowserCall' => 0];
     public const BASES = ['tokens', 'time', 'not_started', 'unsaved', 'unpriced'];
 
+    /** A confirmed action the executor does without the engine. */
+    private const PROGRAM = 'site_sections_off';
     private const MICRO = 1000000;
     private const PICO = 1000000000000;
     /** Tokens of one run beyond this are clamped (no integer overflow inside the transaction that closes a run). */
@@ -156,6 +158,10 @@ final class RunUnits
         if ((int)$run['model_calls'] === 0 && (int)$run['tool_calls'] === 0 && in_array($run['status'], ['failed', 'canceled'], true)) {
             return $result;
         }
+        // Done by the program alone after the button (site_sections_off of the executor): there was no model to pay for.
+        if (!empty($facts['program'])) {
+            return $result;
+        }
         $seconds = max(0, (int)($run['finished_at'] ?? $run['updated_at'] ?? time()) - (int)$started);
         $byTime = intdiv($seconds * $config['perMinute'] + 59, 60);
         return ['units' => max($config['minimum'], $byTime) + $extra, 'basis' => 'time', 'seconds' => $seconds] + $result;
@@ -176,6 +182,7 @@ final class RunUnits
                 ->andWhere(['between', 'created_at', (int)$run['created_at'], (int)$run['finished_at']])->exists());
         }
         return ['started' => $started === null || $started === false ? null : (int)$started, 'unsaved' => $unsaved,
+            'program' => (int)($run['model_calls'] ?? 0) === 0 && (json_decode((string)($run['confirmation'] ?? ''), true)['tool'] ?? null) === self::PROGRAM,
             'images' => max(0, (int)($run['images'] ?? 0)), 'browserCalls' => 0];
     }
 

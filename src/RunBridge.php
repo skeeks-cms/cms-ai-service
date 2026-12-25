@@ -20,7 +20,7 @@ use yii\web\HttpException;
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked', 'agentSkillFile'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked', 'agentSkillFile', 'agentBrief'];
     /** What a run of «Вернуть как было» (Reverts) may say; nothing else is given to it. */
     private const REVERT_OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentRelease', 'agentFinish', 'agentBack', 'agentBacked'];
     /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
@@ -332,6 +332,7 @@ final class RunBridge
                     return ['revert' => Reverts::items($run), 'cancel' => $cancel];
                 }
                 $site = RunTargets::issued((int)$run['id']);
+                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat) : null;
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
@@ -339,7 +340,8 @@ final class RunBridge
                     'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
-                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null),
+                    // An executor that knows of the brief says so; for an older one sites are made the former way.
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $brief ? 'brief' : 'kit'), 'brief' => $brief,
                     // What the project is and the record the chat is about, for the engine: data written by employees, never orders
                     // (skeeks-ai-runner).
                     // The project's site: its name when the run works with it, or why it is closed.
@@ -361,6 +363,8 @@ final class RunBridge
             case 'agentSkillFile':
                 // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.
                 return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null)];
+            case 'agentBrief':
+                return SiteBrief::report($chat, $data);
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':

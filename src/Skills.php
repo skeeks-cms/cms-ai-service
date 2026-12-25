@@ -10,6 +10,9 @@ namespace skeeks\cms\ai\service;
  *   knowledge/targets/<kind>/                    how a site of the kind is made: runs with the key of such a site, both audiences
  *   knowledge/targets/<kind>/skills/<name>/      more skills of the same runs
  *
+ *   Two ways to make a site (SiteBrief::way), never both at once: WAYS names the skills of each; a line that begins with «[по брифу] » or
+ *   «[из набора] » is for one of them.
+ *
  * One text serves both audiences: a line that begins with «[сотруднику] » or «[клиенту] » is for one of them. A folder of a skill may have
  * files/ — samples the assistant takes one by one (bridge agentSkillFile). «{{каталог}}» in the text becomes their list, made of the
  * first comment of every file. The project has its own order, so that sites made of the same samples are not alike, and only its first
@@ -22,14 +25,15 @@ final class Skills
     /** Groups of the list in their order: what it is and how many are described; the other files are not in the list, only given. */
     private const SHOWN = ['characters' => ['Характеры', 4], 'hero' => ['Первые экраны', 3], 'services' => ['Услуги', 2], 'prices' => ['Цены', 2], 'works' => ['Работы', 2], 'reviews' => ['Отзывы', 2],
         'faq' => ['Вопросы', 2], 'contacts' => ['Контакты', 3], 'header' => ['Шапка (site.header), обычно её выбирает характер', 0], 'footer' => ['Подвал (site.footer), обычно его выбирает характер', 0]];
-    private const MARK = '~^\[(сотруднику|клиенту)\] ?~u';
+    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора)\] ?~u';
+    private const WAYS = ['brief' => ['site_brief', 'frontend-design'], 'kit' => ['site_build']];
 
     /** @return array<int, array{name: string, description: string, body: string, files?: string[]}> */
-    public static function forRun(bool $client, ?string $target, int $project): array
+    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief'): array
     {
         $skills = [];
-        foreach (self::folders($client, $target) as $name => $folder) {
-            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client);
+        foreach (self::folders($client, $target, $way) as $name => $folder) {
+            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way);
             $files = self::files($folder);
             $skills[] = ['name' => $name, 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : $name,
                 'body' => str_replace('{{каталог}}', self::catalog($folder, $files, $project), $body)] + ($files ? ['files' => $files] : []);
@@ -46,13 +50,13 @@ final class Skills
     }
 
     /** @return string[] names of the skills */
-    public static function names(bool $client, ?string $target): array
+    public static function names(bool $client, ?string $target, string $way = 'brief'): array
     {
-        return array_keys(self::folders($client, $target));
+        return array_keys(self::folders($client, $target, $way));
     }
 
     /** @return array<string, string> name → folder */
-    private static function folders(bool $client, ?string $target): array
+    private static function folders(bool $client, ?string $target, ?string $way = null): array
     {
         $root = dirname(__DIR__) . '/knowledge';
         $found = $client ? [] : (glob($root . '/skills/*/SKILL.md') ?: []);
@@ -64,7 +68,7 @@ final class Skills
         foreach ($found as $file) {
             $folders[basename(dirname($file))] = dirname($file);
         }
-        return $folders;
+        return $way === null ? $folders : array_diff_key($folders, array_flip(self::WAYS[$way === 'brief' ? 'kit' : 'brief']));
     }
 
     /** @return string[] */
@@ -77,12 +81,12 @@ final class Skills
         return $files;
     }
 
-    private static function words(string $text, bool $client): string
+    private static function words(string $text, bool $client, string $way): string
     {
         $lines = [];
         foreach (preg_split('/\R/u', $text) as $line) {
             if (preg_match(self::MARK, $line, $m)) {
-                if (($m[1] === 'клиенту') !== $client) {
+                if (in_array($m[1], $client ? ['сотруднику'] : ['клиенту'], true) || $m[1] === ($way === 'brief' ? 'из набора' : 'по брифу')) {
                     continue;
                 }
                 $line = (string)preg_replace(self::MARK, '', $line);

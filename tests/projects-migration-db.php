@@ -106,10 +106,10 @@ try {
         $db->createCommand("CREATE TABLE `$table` LIKE `$standName`.`$table`")->execute();
     }
     $migrate('up');
-    // Above it: the record of a chat (m261223_100000), with its own part at the end, the targets (m261224_100000) and the modes of confirmation (m261225_100000), the limits of connections (m261227_120000) and the proposal for the memory (m261228_100000), all in migrations-db.php.
-    $migrate('down', [7]);
+    // Above it: the record of a chat (m261223_100000), with its own part at the end, the targets (m261224_100000) and the modes of confirmation (m261225_100000), the limits of connections (m261227_120000), the proposal for the memory (m261228_100000) and the brief of a site (m261229_100000), all in migrations-db.php.
+    $migrate('down', [8]);
     if ($db->getTableSchema('cms_ai_chat', true)->getColumn('ai_project_id') !== null) {
-        throw new RuntimeException('The migration of projects must be the seventh from the end of the package.');
+        throw new RuntimeException('The migration of projects must be the eighth from the end of the package.');
     }
 
     // ---------- the former data ----------

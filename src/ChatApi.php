@@ -107,7 +107,7 @@ final class ChatApi
             'units' => self::unitsState($scope['site_id'], null, $engine[0], $engine[1], $projectId),
             'approval' => Approval::view(null, $projectId), 'actions' => [],
             'project' => $project ? Projects::info($project) + ['links' => ProjectLinks::rows((int)$project['id']), 'target' => $target] : null, 'projectNotice' => null, 'moving' => false, 'movingTo' => null,
-            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'memoryProposal' => null, 'run' => null, 'events' => [], 'resume' => null, 'lastEventId' => 0]
+            'record' => $own ? (ProjectLinks::describe([$own])[0] ?? null) : null, 'history' => [], 'files' => [], 'pending' => null, 'proposal' => null, 'memoryProposal' => null, 'brief' => null, 'run' => null, 'events' => [], 'resume' => null, 'lastEventId' => 0]
             + self::modelHints($engines, $target) + Workspace::chatState(['workspace_changed' => null, 'workspace_state' => null], $project);
         return Space::isClient() ? ClientModels::state($state, null) : $state;
     }
@@ -257,6 +257,8 @@ final class ChatApi
             'proposal' => Workspace::publicProposal($chat),
             // A record for the project's memory waiting for «Сохранить» (MemoryProposal); nothing of it in a project closed to him.
             'memoryProposal' => $open ? MemoryProposal::view($chat) : null,
+            // The brief of the project's site (SiteBrief), once the assistant has begun it.
+            'brief' => $open ? SiteBrief::view($chat) : null,
             'run' => $run ? self::runSummary($run) : null,
             'events' => $events,
             'steps' => (object)$steps,
@@ -284,9 +286,12 @@ final class ChatApi
      * this chat is refused. His first
      * message in the personal profile makes the service and its free units (Gifts), after everything that can refuse the message itself.
      *
+     * $build — only SiteBrief::build: the order to make the site by its brief, `auto` — its changes are confirmed for the person until this run ends,
+     * `each` — every one is asked for.
+     *
      * @param array $files [['name' => string, 'bytes' => string]], or `path` — a local file instead of `bytes`
      */
-    public static function send(array $data, array $files): array
+    public static function send(array $data, array $files, ?string $build = null): array
     {
         $scope = self::scope();
         $text = trim((string)($data['message'] ?? ''));
@@ -361,7 +366,7 @@ final class ChatApi
         }
         $files = $stored;
         $db = Yii::$app->db;
-        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own) {
+        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own, $build) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
             if ($chatId) {
                 // Ownership first: a repeated key of another employee's chat reveals nothing.
@@ -432,6 +437,10 @@ final class ChatApi
             $db->createCommand()->update(self::CHAT, ['model' => $model !== '' ? $model : null, 'effort' => $effort !== '' ? $effort : null], ['id' => $chatId])->execute();
             $chat['model'] = $model !== '' ? $model : null;
             $chat['effort'] = $effort !== '' ? $effort : null;
+            $once = $build === 'auto' && !Approval::of($chat) ? Approval::allow($chat, $projectId) : null;
+            if ($once !== null) {
+                $chat = ['approval' => Approval::AUTO, 'approval_record' => $once, 'approval_run' => null] + $chat;
+            }
             $db->createCommand()->insert(self::MESSAGE, [
                 'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(), 'approval' => Approval::of($chat) ? Approval::AUTO : null,
             ])->execute();
@@ -447,7 +456,10 @@ final class ChatApi
                 $changes['title'] = mb_substr($text, 0, 100);
             }
             $db->createCommand()->update(self::CHAT, $changes, ['id' => $chatId])->execute();
-            return [self::createRun($chat, $messageId, $requestKey, null), true];
+            $runId = self::createRun($chat, $messageId, $requestKey, null);
+            $once !== null && Approval::once($chatId, $once, $runId);
+            $build !== null && $db->createCommand()->update(self::RUN, ['state' => json_encode(['brief' => $build], JSON_THROW_ON_ERROR)], ['id' => $runId])->execute();
+            return [$runId, true];
         // With accounting on, READ COMMITTED: the balance check, taken after the account lock, sees the runs another
         // request committed while this one waited (REPEATABLE READ would read them from a snapshot taken before).
         }, UnitGate::enabled() ? Transaction::READ_COMMITTED : null);
@@ -991,6 +1003,7 @@ final class ChatApi
             RunCredentials::revoke($token);
         }
         RunTargets::withdraw((int)$run['id']);
+        Approval::over($run);
         Yii::$app->db->createCommand()->update(self::RUN, [
             'status' => $status, 'credential' => null, 'updated_at' => time(), 'finished_at' => time(),
         ], ['id' => $run['id']])->execute();

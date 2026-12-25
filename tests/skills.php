@@ -20,8 +20,18 @@ $ok = static function ($condition, string $label) use (&$checks) {
     echo 'ok ' . ++$checks . " — $label\n";
 };
 $by = static fn(array $skills) => array_column($skills, null, 'name');
-$staff = $by(Skills::forRun(false, 'quick_site', 5));
-$client = $by(Skills::forRun(true, 'quick_site', 5));
+// Two ways to make a site: by the brief (the ordinary one) and by the samples.
+$brief = [$by(Skills::forRun(false, 'quick_site', 5)), $by(Skills::forRun(true, 'quick_site', 5))];
+$staff = $by(Skills::forRun(false, 'quick_site', 5, 'kit'));
+$client = $by(Skills::forRun(true, 'quick_site', 5, 'kit'));
+$ok(array_keys($brief[0]) === ['site-content', 'quick_site', 'frontend-design', 'site_brief'] && array_keys($brief[1]) === ['quick_site', 'frontend-design', 'site_brief'], 'by the brief: its skill and frontend-design, never the samples beside them');
+$text = implode("\n", array_merge(array_column($brief[0], 'body'), array_column($brief[1], 'body')));
+$ok(!preg_match('/site_compose|site_build|^\[[а-я ]+\] /mu', $text) && str_contains($brief[1]['quick_site']['body'], 'сначала навык site_brief') && !str_contains($staff['quick_site']['body'], 'site_brief'), 'each way reads only of itself, no marks are left');
+$own = $brief[1]['quick_site']['body'] . $brief[1]['site_brief']['body'];
+$ok(!preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex|gpt|kimi/iu', $own) && preg_match('/Без вопроса — одну/u', $own) && preg_match('/Без вопроса — до трёх/u', $brief[0]['site_brief']['body']), 'a client reads nothing of the studio in our own words');
+$folder = dirname(__DIR__) . '/knowledge/targets/quick_site/skills/frontend-design/';
+$ok(is_file($folder . 'LICENSE.txt') && str_contains((string)file_get_contents($folder . 'LICENSE.txt'), 'Apache License') && is_file($folder . 'NOTICE.md') && sha1(str_replace("\r\n", "\n", (string)file_get_contents($folder . 'SKILL.md'))) === '0104e02516f7149f19eceab54581762f53a4174c', 'frontend-design is as its authors wrote it, with the licence and where it is from');
+$ok(mb_strlen($brief[1]['site_brief']['body']) < 9500 && max(array_map(static fn($s) => mb_strlen($s['description']), $brief[1])) <= 260, 'the skill of the brief is short: ' . mb_strlen($brief[1]['site_brief']['body']));
 $all = implode("\n", array_merge(array_column($staff, 'body'), array_column($client, 'body'), array_column($client, 'description')));
 
 $ok(array_keys($staff) === ['site-content', 'quick_site', 'site_build'] && array_keys($client) === ['quick_site', 'site_build'], 'a site gives two skills; the skills of the studio only to an employee');
@@ -35,14 +45,14 @@ $ok(!preg_match('/openai|anthropic|claude|codex|gpt|kimi|moonshot|deepseek|gemin
 $ok(count($files) >= 36 && !array_filter($texts, static fn($t) => !is_string($t) || $t === '') && $files === $staff['site_build']['files'] && !isset($client['quick_site']['files']), count($files) . ' files, each is given by its name');
 $ok(count(array_filter(['../SKILL.md', 'hero/../base.css', '/etc/passwd', 'hero', '', null, ['base.css'], 'hero/arc.html%00', 'HERO/arc.html'], static fn($f) => Skills::file(true, 'quick_site', 'site_build', $f) !== null)) === 0
     && Skills::file(true, 'quick_site', 'site-content', 'base.css') === null && Skills::file(true, null, 'site_build', 'base.css') === null && Skills::file(true, 'quick_site', '../site_build', 'base.css') === null, 'nothing else is given: a path, another skill, a run without a site');
-$order = static function (int $project, string $group = 'hero/') use ($by) { preg_match_all('~^- `(' . $group . '[\w-]+)` — ~mu', strstr($by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], '### Характеры'), $m); return $m[1]; };
+$order = static function (int $project, string $group = 'hero/') use ($by) { preg_match_all('~^- `(' . $group . '[\w-]+)` — ~mu', strstr($by(Skills::forRun(true, 'quick_site', $project, 'kit'))['site_build']['body'], '### Характеры'), $m); return $m[1]; };
 $first = array_map(static fn($p) => $order($p)[0], range(1, 48));
 $look = array_map(static fn($p) => $order($p, '')[0], range(1, 48));
 $ok($order(5) === $order(5) && count(array_unique($first)) >= 7 && max(array_count_values($first)) < 16 && count(array_unique($look)) >= 7 && max(array_count_values($look)) < 16, 'the order of samples and characters is the project\'s own: the same for one, none is the first for all');
 $ok(count($order(5)) === 3, 'only three first screens are described to one project');
 $names = array_values(array_filter(array_map(static fn($f) => preg_match('~^(characters)/([\w-]+)\.css$|^([\w-]+/[\w-]+)\.html$~', $f, $m) ? ($m[3] ?? $m[2]) : null, $files)));
 $ok(!array_filter([1, 5, 48], static function ($p) use ($by, $names) {
-    $list = strstr($by(Skills::forRun(true, 'quick_site', $p))['site_build']['body'], '### Характеры');
+    $list = strstr($by(Skills::forRun(true, 'quick_site', $p, 'kit'))['site_build']['body'], '### Характеры');
     return array_filter($names, static fn($n) => substr_count($list, '`' . $n . '`') !== 1);
 }), count($names) . ' characters and blocks are named, each once');
 $ok(!array_filter($texts, static fn($t) => !preg_match('~^(?:<!--|/\*)\s*.{40,}?(?:-->|\*/)~su', $t)) && !array_filter($texts, static fn($t, $f) => str_ends_with($f, '.html') && !preg_match('~^<!--[^\n]*Кому: [^\n]*-->~u', $t), ARRAY_FILTER_USE_BOTH), 'every file says what it is and whom it suits');

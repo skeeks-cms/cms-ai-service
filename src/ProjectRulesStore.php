@@ -104,14 +104,14 @@ final class ProjectRulesStore
      * this package, never copied to the executor) and the project's current rules and skills. $target — the kind of the site the
      * run works with: its skills (knowledge/targets/<kind>) come only to such runs, their files are asked for one by one (skillFile).
      * A client's project gets the client's own rules (knowledge/client) and the words for a client (Skills): nothing of the studio's
-     * rules, the CRM or its people.
+     * rules, the CRM or its people. $way — how sites are made here (SiteBrief::way).
      */
-    public static function forRun(int $project, ?string $target = null): array
+    public static function forRun(int $project, ?string $target = null, string $way = 'brief'): array
     {
         $row = Projects::row($project);
         $client = Space::of($row) !== null;
         $own = ($row['kind'] ?? null) === Projects::PROJECT ? self::get($project) : self::blank();
-        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project),
+        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project, $way),
             'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 
@@ -125,7 +125,7 @@ final class ProjectRulesStore
     public static function shared(?string $target = null): array
     {
         $client = Space::isClient();
-        return ['rules' => self::rules($client), 'skills' => array_map(static fn(string $name) => 'skeeks/' . $name, Skills::names($client, $target))];
+        return ['rules' => self::rules($client), 'skills' => array_map(static fn(string $name) => 'skeeks/' . $name, Skills::names($client, $target, (Yii::$app->params['cmsAi']['siteKit'] ?? 'brief') === 'kit' ? 'kit' : 'brief'))];
     }
 
     /** A file of a skill for a run of the project (bridge agentSkillFile): only of the skills the run has. */

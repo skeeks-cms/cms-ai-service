@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace skeeks\cms\ai\service;
 
 use Yii;
+use yii\db\Query;
 use yii\web\BadRequestHttpException;
 use yii\web\ConflictHttpException;
 
@@ -35,6 +36,10 @@ final class Approval
         if (($chat['approval'] ?? null) !== self::AUTO || !self::enabled()) {
             return false;
         }
+        // Given for one run («Собрать сайт» of the brief): over with it, however it has ended.
+        if (!empty($chat['approval_run']) && !(new Query())->from(ChatApi::RUN)->where(['id' => $chat['approval_run'], 'status' => ChatApi::ACTIVE])->exists()) {
+            return false;
+        }
         $row = ProjectTargets::row((int)$chat['ai_project_id']);
         return $row && $row['kind'] . ':' . $row['record_id'] === $chat['approval_record'];
     }
@@ -60,7 +65,9 @@ final class Approval
             return null;
         }
         return ['mode' => $auto ? self::AUTO : self::ASK, 'site' => $state['info'] ? ['name' => $state['info']['name'], 'url' => $state['info']['url']] : null,
-            'closed' => $state['closed'], 'refusal' => $auto ? null : self::refusal($chat, $state)];
+            'closed' => $state['closed'], 'refusal' => $auto ? null : self::refusal($chat, $state)]
+            // Given for the run going now, not chosen for the chat.
+            + ($auto && !empty($chat['approval_run']) ? ['once' => true] : []);
     }
 
     /** The owner of the chat chooses. Back to asking — always; the next change of a run going now will already ask. */
@@ -81,7 +88,7 @@ final class Approval
                 self::write($chatId, null);
                 return;
             }
-            if (self::of($chat)) {
+            if (self::of($chat) && empty($chat['approval_run'])) {
                 return;
             }
             ChatMove::ensureSettled($chat);
@@ -127,11 +134,22 @@ final class Approval
     /** The project has lost its site: its chats ask again. Another site needs a choice of its own. */
     public static function dropProject(int $project): void
     {
-        Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => null, 'approval_record' => null], ['and', ['ai_project_id' => $project], ['not', ['approval' => null]]])->execute();
+        Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => null, 'approval_record' => null, 'approval_run' => null], ['and', ['ai_project_id' => $project], ['not', ['approval' => null]]])->execute();
     }
 
-    private static function write(int $chatId, ?string $record): void
+    /** @internal the mode for one run of a chat that asks (SiteBrief::build); of() ends it with the run, over() takes the mark away. */
+    public static function once(int $chatId, string $record, int $run): void
     {
-        Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => $record === null ? null : self::AUTO, 'approval_record' => $record], ['id' => $chatId])->execute();
+        self::write($chatId, $record, $run);
+    }
+
+    public static function over(array $run): void
+    {
+        Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => null, 'approval_record' => null, 'approval_run' => null], ['id' => $run['chat_id'], 'approval_run' => $run['id']])->execute();
+    }
+
+    private static function write(int $chatId, ?string $record, ?int $run = null): void
+    {
+        Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => $record === null ? null : self::AUTO, 'approval_record' => $record, 'approval_run' => $run], ['id' => $chatId])->execute();
     }
 }

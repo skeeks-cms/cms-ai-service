@@ -1,0 +1,254 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use Yii;
+
+/**
+ * The look of a site chosen by the program (docs/site-brief.md, 3): the first screen, a pair of fonts, the direction of colour, the
+ * order of blocks, the footer and one motion. A model left to itself makes the same page for everybody; here the choice looks back at the
+ * last sites of the installation and keeps away from them. The model gets the result only, never what it was compared with.
+ *
+ * pick() is pure. choose() keeps the last looks in one row of the installation, held for the transaction: two sites made at once are not
+ * alike either. A look has no name of a project, and drop() takes away its number.
+ */
+final class SiteLook
+{
+    public const TABLE = '{{%cms_ai_site_look}}';
+    public const AXES = ['hero', 'fonts', 'palette', 'order', 'footer', 'motion'];
+    public const MOODS = ['calm', 'loud', 'strict', 'warm', 'classic', 'tech', 'playful'];
+    /** How many of the last sites are looked at, and for how many of them a value is not repeated while there is another. */
+    public const RECENT = 12;
+    private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2];
+    private const TRIES = 400;
+
+    /**
+     * shape — what the check measures: where the main picture is about the heading (skeeks-ai-runner, page-probe.mjs, shape):
+     * none, right, left, cover, below, above, row, over. photo: true — only with pictures, false — made for a page without them. not — kinds it is out of place for.
+     */
+    private const HERO = [
+        'split' => ['shape' => 'right', 'photo' => true, 'say' => 'заголовок и действие слева, фото справа в край экрана, доли неравные: 2 к 3'],
+        'mirror' => ['shape' => 'left', 'photo' => true, 'say' => 'высокое фото слева в край экрана, текст справа внизу, над ним воздух'],
+        'cover' => ['shape' => 'cover', 'photo' => true, 'say' => 'фото на весь первый экран, заголовок поверх него на спокойном месте, под буквами мягкое затемнение'],
+        'band' => ['shape' => 'below', 'photo' => true, 'say' => 'заголовок во всю ширину одной-двумя строками, под ним низкая широкая полоса фото от края до края'],
+        'stage' => ['shape' => 'below', 'photo' => true, 'say' => 'всё по центру: короткий заголовок, строка, действие, ниже одно фото уже текста экрана, как на сцене'],
+        'window' => ['shape' => 'above', 'photo' => true, 'say' => 'сверху широкое фото больше половины экрана, под ним заголовок крупно и действие в той же строке'],
+        'trio' => ['shape' => 'row', 'photo' => true, 'say' => 'заголовок сверху, под ним ряд из трёх высоких узких фото разной высоты'],
+        'poster' => ['shape' => 'over', 'photo' => true, 'say' => 'афиша: огромный заголовок наезжает на край фото, часть букв на фото, часть на фоне'],
+        'letters' => ['shape' => 'none', 'photo' => false, 'say' => 'только буквы: одна мысль огромным кеглем на весь экран, действие внизу; фото начинаются со второго экрана'],
+        'thing' => ['shape' => 'none', 'photo' => false, 'say' => 'сразу само содержание: короткий заголовок и под ним строки главного списка — работы, цены, программа или опыт'],
+        'halves' => ['shape' => 'none', 'photo' => false, 'say' => 'два цветных поля: в большом заголовок, в узком — то, что нужно прямо сейчас: как связаться, где, когда'],
+        'letter' => ['shape' => 'none', 'photo' => false, 'say' => 'письмо: узкая колонка живого текста крупным кеглем, заголовок — его первая фраза, подпись внизу', 'not' => ['shop']],
+        'table' => ['shape' => 'none', 'photo' => false, 'say' => 'заголовок и крупная таблица фактов рядом: строка — вопрос посетителя, ответ большими буквами'],
+    ];
+
+    /** [heading, text, moods, css2 families]: Google Fonts with Cyrillic; every address is checked by tests/site-look.php --net. */
+    private const FONTS = [
+        'unbounded-golos' => ['Unbounded', 'Golos Text', ['loud', 'tech', 'playful'], 'Unbounded:wght@400;700&family=Golos+Text:wght@400;600'],
+        'oswald-ptserif' => ['Oswald', 'PT Serif', ['strict', 'loud'], 'Oswald:wght@400;600&family=PT+Serif:wght@400;700'],
+        'playfair-commissioner' => ['Playfair Display', 'Commissioner', ['classic', 'warm'], 'Playfair+Display:wght@400;700&family=Commissioner:wght@400;600'],
+        'cormorant-jost' => ['Cormorant', 'Jost', ['classic', 'calm'], 'Cormorant:wght@400;600&family=Jost:wght@400;600'],
+        'prata-manrope' => ['Prata', 'Manrope', ['classic', 'calm'], 'Prata&family=Manrope:wght@400;700'],
+        'yeseva-onest' => ['Yeseva One', 'Onest', ['warm', 'loud'], 'Yeseva+One&family=Onest:wght@400;600'],
+        'literata-literata' => ['Literata', 'Literata', ['calm', 'classic'], 'Literata:wght@400;700'],
+        'alegreya-alegreyasans' => ['Alegreya', 'Alegreya Sans', ['warm', 'classic'], 'Alegreya:wght@400;700&family=Alegreya+Sans:wght@400;700'],
+        'vollkorn-rubik' => ['Vollkorn', 'Rubik', ['warm'], 'Vollkorn:wght@400;700&family=Rubik:wght@400;600'],
+        'spectral-ibmsans' => ['Spectral', 'IBM Plex Sans', ['calm', 'strict'], 'Spectral:wght@400;600&family=IBM+Plex+Sans:wght@400;600'],
+        'oldstandard-ptsans' => ['Old Standard TT', 'PT Sans', ['classic', 'strict'], 'Old+Standard+TT:wght@400;700&family=PT+Sans:wght@400;700'],
+        'bitter-sofia' => ['Bitter', 'Sofia Sans', ['strict', 'warm'], 'Bitter:wght@400;700&family=Sofia+Sans:wght@400;600'],
+        'piazzolla-golos' => ['Piazzolla', 'Golos Text', ['classic', 'loud'], 'Piazzolla:wght@400;700&family=Golos+Text:wght@400;600'],
+        'podkova-raleway' => ['Podkova', 'Raleway', ['warm', 'playful'], 'Podkova:wght@400;700&family=Raleway:wght@400;600'],
+        'forum-commissioner' => ['Forum', 'Commissioner', ['calm', 'classic'], 'Forum&family=Commissioner:wght@400;600'],
+        'philosopher-ysabeau' => ['Philosopher', 'Ysabeau', ['calm', 'warm'], 'Philosopher:wght@400;700&family=Ysabeau:wght@400;600'],
+        'russo-exo' => ['Russo One', 'Exo 2', ['tech', 'loud'], 'Russo+One&family=Exo+2:wght@400;600'],
+        'dela-manrope' => ['Dela Gothic One', 'Manrope', ['loud', 'playful'], 'Dela+Gothic+One&family=Manrope:wght@400;700'],
+        'rubik-rubik' => ['Rubik', 'Rubik', ['playful', 'tech'], 'Rubik:wght@400;800'],
+        'geologica-literata' => ['Geologica', 'Literata', ['calm', 'tech'], 'Geologica:wght@300;700&family=Literata:wght@400;700'],
+        'sofiacond-ptserif' => ['Sofia Sans Extra Condensed', 'PT Serif', ['strict', 'loud'], 'Sofia+Sans+Extra+Condensed:wght@500;800&family=PT+Serif:wght@400;700'],
+        'firacond-spectral' => ['Fira Sans Condensed', 'Spectral', ['strict', 'tech'], 'Fira+Sans+Condensed:wght@500;700&family=Spectral:wght@400;600'],
+        'robotoslab-inter' => ['Roboto Slab', 'Inter Tight', ['strict', 'tech'], 'Roboto+Slab:wght@400;700&family=Inter+Tight:wght@400;600'],
+        'tenor-ptsans' => ['Tenor Sans', 'PT Sans', ['calm', 'classic'], 'Tenor+Sans&family=PT+Sans:wght@400;700'],
+        'oranienbaum-onest' => ['Oranienbaum', 'Onest', ['classic', 'loud'], 'Oranienbaum&family=Onest:wght@400;600'],
+        'comfortaa-nunito' => ['Comfortaa', 'Balsamiq Sans', ['playful', 'warm'], 'Comfortaa:wght@400;700&family=Balsamiq+Sans:wght@400;700'],
+        'alumni-commissioner' => ['Alumni Sans', 'Commissioner', ['strict', 'loud'], 'Alumni+Sans:wght@400;700&family=Commissioner:wght@400;600'],
+        'tektur-golos' => ['Tektur', 'Golos Text', ['tech'], 'Tektur:wght@400;700&family=Golos+Text:wght@400;600'],
+        'serif4-montserrat' => ['Source Serif 4', 'Montserrat', ['calm', 'strict'], 'Source+Serif+4:wght@400;700&family=Montserrat:wght@400;600'],
+        'gabriela-jost' => ['Gabriela', 'Jost', ['warm', 'playful'], 'Gabriela&family=Jost:wght@400;600'],
+    ];
+
+    /** dark — the tone of the ground; hue — the direction a sample may point to. */
+    private const PALETTE = [
+        'paper-ink' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['calm', 'strict', 'classic'], 'say' => 'холодная белая бумага, почти чёрные чернила, один насыщенный цвет только на действии'],
+        'fir' => ['dark' => true, 'hue' => 'green', 'moods' => ['calm', 'warm'], 'say' => 'глубокая хвоя фоном, светлый текст, цвет лишайника на действии'],
+        'cobalt' => ['dark' => false, 'hue' => 'blue', 'moods' => ['tech', 'loud', 'strict'], 'say' => 'чистый кобальт большими полями рядом с белым, без градиентов'],
+        'berry' => ['dark' => false, 'hue' => 'red', 'moods' => ['warm', 'playful', 'classic'], 'say' => 'спелая ягода и бледно-розовый, тёмный текст с вишнёвым оттенком'],
+        'sunflower' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['loud', 'playful'], 'say' => 'жёлтое поле во весь экран и чёрный текст, белое только внутри блоков'],
+        'night' => ['dark' => true, 'hue' => 'blue', 'moods' => ['strict', 'tech', 'calm'], 'say' => 'ночной синий фон, серо-голубой текст, тёплый огонёк на действии'],
+        'clay' => ['dark' => false, 'hue' => 'orange', 'moods' => ['warm', 'classic'], 'say' => 'обожжённая глина полем, светлый песок, текст цвета мокрой земли'],
+        'mint' => ['dark' => false, 'hue' => 'green', 'moods' => ['calm', 'playful', 'tech'], 'say' => 'светлая мята и тёмная бутылочная зелень, без бежевого'],
+        'plum' => ['dark' => true, 'hue' => 'violet', 'moods' => ['classic', 'loud'], 'say' => 'тёмная слива фоном, сливочный текст, горчица точками'],
+        'steel' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['strict', 'tech'], 'say' => 'светлая сталь, графит, сигнальный оранжевый только там, где нажимают'],
+        'lilac' => ['dark' => false, 'hue' => 'violet', 'moods' => ['playful', 'calm'], 'say' => 'бледная сирень и густой фиолетовый текст, лимонный на действии'],
+        'coal' => ['dark' => true, 'hue' => 'neutral', 'moods' => ['loud', 'strict'], 'say' => 'тёплый уголь, белый текст, одно большое цветное поле из предмета сайта'],
+        'sea' => ['dark' => false, 'hue' => 'blue', 'moods' => ['calm', 'warm'], 'say' => 'морская вода и мокрый песок, действие — цвета буя'],
+        'tomato' => ['dark' => false, 'hue' => 'red', 'moods' => ['loud', 'playful', 'warm'], 'say' => 'томатный красный полями, белый и тёмно-зелёный, без кремового'],
+    ];
+
+    private const ORDER = [
+        'stream' => 'одна колонка по центру, блоки разной высоты, между ними много воздуха',
+        'fields' => 'поля во всю ширину сменяют цвет, внутри каждого своя сетка',
+        'rail' => 'узкая левая колонка с названиями блоков, содержание справа, линия общая на всю страницу',
+        'shift' => 'блоки по очереди сдвинуты к левому и правому краю, ширина у каждого своя',
+        'mosaic' => 'главный блок — плитки разного размера впритык, остальное строками',
+        'ledger' => 'строки во всю ширину: слева название, справа ответ; фото — отдельной широкой полосой',
+        'big-small' => 'один огромный блок, потом два мелких рядом, и так до конца',
+        'sticky' => 'заголовок блока прилипает слева, пока справа идёт его содержание',
+        'deck' => 'каждый блок — почти целый экран с одной мыслью',
+        'magazine' => 'две неравные колонки: основной текст и заметки на полях с фото и фактами',
+        'proof-first' => 'сразу после первого экрана самое убедительное: работы, цены или программа, рассказ — в конце',
+        'question' => 'блоки — вопросы посетителя его словами, ответ сразу под вопросом, каждый в своём строении',
+    ];
+    private const FOOTER = [
+        'name' => 'огромное имя во всю ширину, над ним одна строка связи',
+        'line' => 'одна тонкая строка: имя, связь, документы',
+        'action' => 'подвал — это последнее действие: крупная кнопка или номер, мелкие строки под ней',
+        'map' => 'слева всё, чтобы найти или написать, справа список страниц',
+        'note' => 'короткая фраза от человека или места и подпись, ниже документы',
+        'colour' => 'цветное поле другого тона, в нём две колонки разной ширины',
+        'edge' => 'содержимое прижато к правому краю, левая часть пустая и цветная',
+    ];
+    private const MOTION = [
+        'curtain' => 'при открытии первый экран раскрывается цветной шторкой',
+        'draw' => 'линия или контур предмета рисуется при открытии (SVG, stroke-dashoffset)',
+        'lift' => 'фото или главный блок выезжает снизу из-за линии, текст уже стоит',
+        'words' => 'слова заголовка встают на место по очереди, быстро',
+        'zoom' => 'фото первого экрана медленно приближается один раз',
+        'colour' => 'фон первого экрана переходит из одного цвета палитры в другой',
+        'slide' => 'строка с фактами проезжает один раз и останавливается',
+        'mask' => 'фото открывается формой из предмета сайта: круг, арка, срез (clip-path)',
+        'count' => 'важная строка — время, цена или дата — перелистывается до настоящего значения',
+    ];
+
+    /** @return array<string, string[]> the values of every axis */
+    public static function values(): array
+    {
+        return ['hero' => array_keys(self::HERO), 'fonts' => array_keys(self::FONTS), 'palette' => array_keys(self::PALETTE), 'order' => array_keys(self::ORDER), 'footer' => array_keys(self::FOOTER), 'motion' => array_keys(self::MOTION)];
+    }
+
+    /**
+     * Values of every axis that suit the site. $for: kind, photos (bool), tone (light, dark, ''), hue, moods, avoid — words the person does not want,
+     * fixed — [axis => value] said by the person, motion (bool).
+     *
+     * @return array<string, string[]>
+     */
+    public static function fit(array $for): array
+    {
+        $fit = self::values();
+        $fit['hero'] = array_keys(array_filter(self::HERO, static fn(array $h) => (!$h['photo'] || !empty($for['photos'])) && !in_array($for['kind'] ?? '', $h['not'] ?? [], true)));
+        $tone = $for['tone'] ?? '';
+        $palettes = array_filter(self::PALETTE, static fn(array $p) => $tone === '' || $p['dark'] === ($tone === 'dark'));
+        $hue = array_filter($palettes, static fn(array $p) => ($for['hue'] ?? '') === $p['hue']);
+        $fit['palette'] = array_keys($hue ?: $palettes);
+        if (empty($for['photos'])) {
+            $fit['motion'] = array_values(array_diff($fit['motion'], ['zoom', 'mask']));
+        }
+        if (!empty($for['moods'])) {
+            $fonts = array_keys(array_filter(self::FONTS, static fn(array $f) => array_intersect($f[2], $for['moods'])));
+            // Too few to go round ten sites of one trade: the rest are let in.
+            $fit['fonts'] = count($fonts) >= 12 ? $fonts : $fit['fonts'];
+        }
+        foreach ($for['fixed'] ?? [] as $axis => $value) {
+            $fit[$axis] = [$value];
+        }
+        return $fit;
+    }
+
+    /**
+     * The least alike to the last looks, the latest first counts more. $avoid — looks of this very site it has had («сделай по-другому»):
+     * none of their values is taken while there is another.
+     *
+     * @param array[] $recent looks, the latest last
+     */
+    public static function pick(array $for, array $recent, string $seed, array $avoid = []): array
+    {
+        $fit = self::fit($for);
+        $recent = array_slice($recent, -self::RECENT);
+        $moods = $for['moods'] ?? [];
+        $best = null;
+        $price = INF;
+        for ($try = 0; $try < self::TRIES; $try++) {
+            $look = [];
+            foreach ($fit as $axis => $values) {
+                $look[$axis] = $values[hexdec(substr(sha1($seed . '|' . $try . '|' . $axis), 0, 7)) % count($values)];
+            }
+            $cost = $moods && !array_intersect(self::PALETTE[$look['palette']]['moods'], $moods) ? 4.0 : 0.0;
+            foreach (array_reverse($recent) as $i => $former) {
+                $same = 0;
+                foreach (self::AXES as $axis) {
+                    if (($former[$axis] ?? null) !== $look[$axis] || count($fit[$axis]) === 1) {
+                        continue;
+                    }
+                    $same++;
+                    $cost += $i < self::REST[$axis] ? 40 : 2 / ($i + 1);
+                }
+                $cost += $same * $same + ($same > 2 ? 200 : 0);
+            }
+            foreach ($avoid as $former) {
+                foreach (self::AXES as $axis) {
+                    $cost += ($former[$axis] ?? null) === $look[$axis] && count($fit[$axis]) > 1 ? 300 : 0;
+                }
+            }
+            if ($cost < $price) {
+                [$best, $price] = [$look, $cost];
+            }
+        }
+        return $best;
+    }
+
+    /** The choice for a project, kept among the last ones; the caller is in a transaction. A new choice of the project takes the place of its former one. */
+    public static function choose(int $site, int $project, array $for, array $avoid): array
+    {
+        $db = Yii::$app->db;
+        $db->createCommand('INSERT IGNORE INTO ' . self::TABLE . ' (site_id, recent) VALUES (:s, \'[]\')', [':s' => $site])->execute();
+        // A locking read: it sees what the one before has written, whatever the snapshot of this transaction is.
+        $recent = json_decode((string)$db->createCommand('SELECT recent FROM ' . self::TABLE . ' WHERE site_id = :s FOR UPDATE', [':s' => $site])->queryScalar(), true) ?: [];
+        $others = array_values(array_filter($recent, static fn(array $r) => ($r['project'] ?? null) !== $project));
+        $look = self::pick($for, array_column($others, 'look'), $project . '|' . count($avoid), $avoid);
+        $others[] = ['project' => $project, 'look' => $look];
+        $db->createCommand()->update(self::TABLE, ['recent' => json_encode(array_slice($others, -2 * self::RECENT), JSON_THROW_ON_ERROR)], ['site_id' => $site])->execute();
+        return $look;
+    }
+
+    /** A project removed for good: its look stays among the last ones without its number. */
+    public static function drop(int $site, int $project): void
+    {
+        $db = Yii::$app->db;
+        $db->transaction(static function () use ($db, $site, $project): void {
+            $json = $db->createCommand('SELECT recent FROM ' . self::TABLE . ' WHERE site_id = :s FOR UPDATE', [':s' => $site])->queryScalar();
+            $recent = array_map(static fn(array $r) => ($r['project'] ?? null) === $project ? ['project' => null] + $r : $r, json_decode((string)$json, true) ?: []);
+            $json !== false && $db->createCommand()->update(self::TABLE, ['recent' => json_encode($recent, JSON_THROW_ON_ERROR)], ['site_id' => $site])->execute();
+        });
+    }
+
+    /** The look in words for the model and in facts for the check: [axis => words], fonts — [heading, text, css], hero — [code, shape]. */
+    public static function words(array $look): array
+    {
+        $fonts = self::FONTS[$look['fonts']];
+        return ['hero' => ['code' => $look['hero'], 'shape' => self::HERO[$look['hero']]['shape'], 'say' => self::HERO[$look['hero']]['say']],
+            'fonts' => ['heading' => $fonts[0], 'text' => $fonts[1], 'css' => '//fonts.googleapis.com/css2?family=' . $fonts[3] . '&display=swap'],
+            'palette' => ['say' => self::PALETTE[$look['palette']]['say'], 'dark' => self::PALETTE[$look['palette']]['dark']],
+            'order' => self::ORDER[$look['order']], 'footer' => self::FOOTER[$look['footer']], 'motion' => self::MOTION[$look['motion']]];
+    }
+
+    /** A short name for the card. */
+    public static function title(string $axis, string $value): string
+    {
+        return match ($axis) {
+            'fonts' => self::FONTS[$value][0] . (self::FONTS[$value][0] === self::FONTS[$value][1] ? '' : ' и ' . self::FONTS[$value][1]),
+            'hero' => self::HERO[$value]['say'], 'palette' => self::PALETTE[$value]['say'],
+            'order' => self::ORDER[$value], 'footer' => self::FOOTER[$value], default => self::MOTION[$value],
+        };
+    }
+}
