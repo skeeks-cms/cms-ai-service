@@ -75,6 +75,12 @@ $bridge = static function (string $op, int $id, array $fields = []) use ($db): a
     ChatApi::lock((int)$r['chat_id']);
     return RunBridge::handle($op, (new Query())->from(ChatApi::CHAT)->where(['id' => $r['chat_id']])->one(), $fields + ['run' => $id, 'lease' => str_repeat('p', 40)]);
 };
+/** The operation of the client's API with a body, past the key and the profile, which other suites check. */
+$post = static function (string $op, array $data): array {
+    Yii::$app->request->setRawBody(json_encode($data));
+    $method = new ReflectionMethod(skeeks\cms\ai\service\controllers\ClientApiController::class, 'change');
+    return $method->invoke(new skeeks\cms\ai\service\controllers\ClientApiController('x', Yii::$app), $op);
+};
 $exit = 0;
 try {
     $openType();
@@ -285,6 +291,36 @@ try {
     } else {
         throw new RuntimeException('FAILED: the step was not proposed: ' . (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $c7])->orderBy(['id' => SORT_DESC])->select('text')->scalar());
     }
+
+    // «Подтвердить и дальше не спрашивать»: the rest of this build only.
+    $rest = $client(0);
+    [$cr] = $gather($rest);
+    $propose = static function (int $run, string $tool = 'cms_tree_update') use ($bridge, $rest): array {
+        $bridge('agentStart', $run, ['brief' => 2]);
+        $r = ChatApi::findRun($run);
+        ChatApi::finish($r, 'succeeded', 'Предлагаю', ['id' => 'p-' . bin2hex(random_bytes(8)), 'tool' => $tool, 'args' => ['id' => 1], 'messageId' => (int)$r['message_id'],
+            'target' => ['kind' => 'site', 'record' => 'quick_site:' . $rest['site'], 'url' => 'https://s' . $rest['site'] . '.sites.example', 'name' => 'Сайт']]);
+        return $r;
+    };
+    $b = $build($rest, $cr, true);
+    SiteBrief::report($row($cr), ['run' => (int)$b['id'], 'pictures' => 1, 'build' => true]);
+    $propose((int)$b['id']);
+    $state = ChatApi::chat($cr);
+    $ok($state['pending']['rest'] === true && $state['approval']['mode'] === 'ask', 'a step of a build offers not to ask any more');
+    $go = ChatApi::findRun((int)$post('confirm', ['chatId' => $cr, 'id' => $state['pending']['id'], 'rest' => true])['id']);
+    $ok($go['approval'] === 'auto' && $go['free'] === 'build' && $go['confirmation'] !== null && ChatApi::chat($cr)['approval'] !== null && ChatApi::chat($cr)['approval']['once'] === true, 'pressed: the action and the rest of the build in one run, at the same expense');
+    SiteBrief::report($row($cr), ['run' => $go['id'], 'pictures' => 1, 'made' => true]);
+    $end($go['id']);
+    $ok(ChatApi::chat($cr)['approval']['mode'] === 'ask' && $right($rest)['state'] === 'done', 'over with the build: the chat asks again');
+    $last = ['id' => 'p-last', 'tool' => 'site_sections_off', 'args' => ['ids' => [5]], 'messageId' => (int)$go['message_id'], 'target' => ['kind' => 'site', 'record' => 'quick_site:' . $rest['site'], 'name' => 'Сайт']];
+    $db->createCommand()->update(ChatApi::CHAT, ['pending' => json_encode($last)], ['id' => $cr])->execute();
+    $ok(ChatApi::chat($cr)['pending']['id'] === 'p-last' && !isset(ChatApi::chat($cr)['pending']['rest']), 'the last button of a site already made has nothing after it');
+    $db->createCommand()->update(ChatApi::CHAT, ['pending' => null], ['id' => $cr])->execute();
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => time() + 86400], ['id' => $rest['deal']])->execute();
+    UnitAccount::topup($account($rest['deal']), 900000, UnitAccount::formKey(), ['userId' => 1]);
+    $propose($say($rest, 'Поменяй заголовок', $cr)['id']);
+    $state = ChatApi::chat($cr);
+    $ok(!isset($state['pending']['rest']) && $code(fn() => $post('confirm', ['chatId' => $cr, 'id' => $state['pending']['id'], 'rest' => true])) === 409 && ChatApi::chat($cr)['pending'] !== null, 'an ordinary edit has no such button, and asked past the window it is refused: ' . $text);
 
     // Made by its brief before the studio paid for the first sites: no right was written down.
     $former = $client(900000);

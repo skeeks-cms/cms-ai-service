@@ -257,7 +257,7 @@ final class ChatApi
                 'kind' => $f['kind'] ?: 'file', 'inline' => Workspace::inline($f['mime'] ?: Workspace::mime($f['name']))] + (self::expired($f) ? ['expired' => true] : []),
                 (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
                     ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime', 'a.store_key', 'a.expires_at'])->orderBy('a.id')->all()),
-            'pending' => self::publicPending(json_decode($chat['pending'] ?? 'null', true)),
+            'pending' => self::publicPending($pending = json_decode($chat['pending'] ?? 'null', true), $pending && Approval::enabled() && ($pending['target']['kind'] ?? '') === 'site' && SiteBrief::steps((int)($pending['messageId'] ?? 0), (int)$chat['ai_project_id'])),
             'proposal' => Workspace::publicProposal($chat),
             // A record for the project's memory waiting for «Сохранить» (MemoryProposal); nothing of it in a project closed to him.
             'memoryProposal' => $open ? MemoryProposal::view($chat) : null,
@@ -490,11 +490,11 @@ final class ChatApi
     }
 
     /** Confirmation of the action shown in the chat; the executor gets it for this exact step. */
-    public static function confirm(int $chatId, string $pendingId): array
+    public static function confirm(int $chatId, string $pendingId, bool $rest = false): array
     {
         $db = Yii::$app->db;
         ChatMove::settle(self::find($chatId));
-        [$runId, $created] = $db->transaction(function () use ($chatId, $pendingId, $db) {
+        [$runId, $created] = $db->transaction(function () use ($chatId, $pendingId, $rest, $db) {
             self::find($chatId);
             self::lock($chatId);
             $requestKey = hash('sha256', 'confirm|' . $pendingId);
@@ -526,7 +526,17 @@ final class ChatApi
                 throw new ConflictHttpException('Поручение для этого действия не найдено.');
             }
             $db->createCommand()->update(self::CHAT, ['pending' => null, 'updated_at' => time()], ['id' => $chatId])->execute();
-            return [self::createRun($chat, (int)$message, $requestKey, $pending), true];
+            if (!$rest) {
+                return [self::createRun($chat, (int)$message, $requestKey, $pending), true];
+            }
+            // «…и дальше не спрашивать»: the rest of this very build is confirmed for the person, the chat goes on asking after it.
+            if (!Approval::enabled() || ($pending['target']['kind'] ?? '') !== 'site' || !SiteBrief::steps((int)$message, (int)$chat['ai_project_id'])) {
+                throw new ConflictHttpException('Не спрашивать дальше можно только во время сборки сайта. Подтвердите это действие отдельно.');
+            }
+            $record = (string)$pending['target']['record'];
+            $id = self::createRun(['approval' => Approval::AUTO, 'approval_record' => $record, 'approval_run' => null] + $chat, (int)$message, $requestKey, $pending);
+            Approval::once($chatId, $record, $id);
+            return [$id, true];
         });
         if ($created) {
             self::queue($runId);
@@ -1215,9 +1225,10 @@ final class ChatApi
     }
 
     /** The executor's internal fields stay on the server; the client needs the tool and arguments to show. */
-    private static function publicPending(?array $pending): ?array
+    private static function publicPending(?array $pending, bool $rest = false): ?array
     {
-        return $pending ? (is_string($pending['reason'] ?? null) ? ['reason' => $pending['reason']] : []) + ['id' => $pending['id'], 'tool' => $pending['tool'] ?? '', 'args' => $pending['args'] ?? [],
+        // rest — a step of a build: the window offers not to ask any more until it is over.
+        return $pending ? ($rest ? ['rest' => true] : []) + (is_string($pending['reason'] ?? null) ? ['reason' => $pending['reason']] : []) + ['id' => $pending['id'], 'tool' => $pending['tool'] ?? '', 'args' => $pending['args'] ?? [],
             // Where it will be done: «Действие на сайте …» or «Действие в CRM».
             'target' => array_intersect_key(($pending['target'] ?? []) + ['kind' => 'crm'], ['kind' => 1, 'name' => 1])] : null;
     }

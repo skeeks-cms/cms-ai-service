@@ -35,7 +35,11 @@ final class SiteBrief
 
     public const ACTIONS = ['write' => 'написать', 'call' => 'позвонить', 'book' => 'записаться', 'come' => 'прийти', 'request' => 'оставить заявку', 'order' => 'заказать', 'answer' => 'ответить на приглашение', 'look' => 'посмотреть'];
     /** Rules of the check the person has put aside by his word. */
-    public const RULES = ['fonts', 'motion', 'hero', 'heading', 'own'];
+    public const RULES = ['fonts', 'motion', 'hero', 'heading', 'own', 'scenes'];
+    /** «Нет» written in place of a value: there is none. */
+    private const NONE = '/^\s*(?:нет|нету|не\s+(?:надо|нужн\S*|будет|указыва\S*)|отсутству\S*|без\s+(?:телефона|почты|адреса|часов|мессенджера|имени|названия|логотипа)|[-–—]+)\s*[.!]?\s*$/iu';
+    /** More of them are too many for one site: the rest is told beside the others. */
+    private const SCENES = 8;
 
     /** field => [title for the card, kind of the value, limit or the list of values]; personal ones are seen by everybody on the site. */
     private const FIELDS = [
@@ -180,7 +184,7 @@ final class SiteBrief
                 if ($was && self::FROM[$was['from']] > self::FROM[$from]) {
                     throw new BadRequestHttpException($field . ': уже есть «' . self::show($field, $was['v']) . '» — ' . ($was['from'] === 'said' ? 'так сказал человек' : 'так видно по образцу') . ', это главнее.');
                 }
-                $none = $from === 'said' && array_key_exists('value', $one) && $one['value'] === null;
+                $none = $from === 'said' && array_key_exists('value', $one) && ($one['value'] === null || self::none($field, $one['value']));
                 isset(self::FIELDS[$field]) || self::value($field, null);
                 $brief['fields'][$field] = ['v' => $none ? null : self::value($field, $one['value'] ?? null), 'from' => $from, 'k' => $brief['kind']]
                     + (is_string($one['note'] ?? null) && $one['note'] !== '' ? ['note' => mb_substr($one['note'], 0, 200)] : []);
@@ -214,6 +218,27 @@ final class SiteBrief
             $brief['look'] = null;
         }
         return [$brief, array_values(array_unique($told))];
+    }
+
+    private static function none(string $field, $value): bool
+    {
+        return is_string($value) && (self::FIELDS[$field][1] ?? '') === 'text' && !str_starts_with($field, 'pages.') && preg_match(self::NONE, $value) === 1;
+    }
+
+    /**
+     * What the person has told of his thing alone and each of which is worth a section of its own: [{id, fact}]. The id is of the words, so it outlives a change of another
+     * line. The check of the executor looks for every one of them on the site.
+     */
+    public static function scenes(array $brief): array
+    {
+        $now = self::current($brief);
+        $facts = array_map(static fn(array $i): string => trim($i['title'] . (isset($i['text']) ? '. ' . $i['text'] : '')), $now['content.facts']['v'] ?? []);
+        isset($now['about.different']['v']) && $facts[] = $now['about.different']['v'];
+        $result = [];
+        foreach (array_unique($facts) as $fact) {
+            $result[] = ['id' => 'f' . substr(sha1($fact), 0, 5), 'fact' => $fact];
+        }
+        return array_slice($result, 0, self::SCENES);
     }
 
     public static function rules(array $brief): array
@@ -328,7 +353,7 @@ final class SiteBrief
     private static function pictureLimit(array $brief): int
     {
         $value = class_exists(Yii::class, false) && Yii::$app ? Yii::$app->params['cmsAi']['sitePictures'] ?? null : null;
-        $limit = is_numeric($value) ? max(0, min(30, (int)$value)) : 8;
+        $limit = is_numeric($value) ? max(0, min(30, (int)$value)) : 16;
         // His own photos come first: made ones only where there is nothing.
         return (self::current($brief)['photos']['v'] ?? null) === 'own' ? min($limit, 2) : $limit;
     }
@@ -381,6 +406,10 @@ final class SiteBrief
         foreach (self::CARD as $field) {
             [$title, $type, $more] = self::field($field);
             $f = $now[$field] ?? null;
+            if ($f !== null && $f['v'] === null && !array_filter($missing, static fn(array $m) => in_array($field, $m['fields'], true))) {
+                // «Нет» about something the site can do without is no line of the card.
+                continue;
+            }
             if ($field === 'look.drawing' && isset($brief['look']['drawing'])) {
                 // One line for all of it: what is drawn and how, and the person may do without.
                 $rows[] = ['field' => $field, 'title' => $title, 'value' => implode(' — ', array_filter([$now['pages.drawing']['v'] ?? null, SiteLook::title('drawing', $brief['look']['drawing'])])), 'by' => $f['from'] ?? 'chosen', 'edit' => 'one', 'now' => 'yes', 'options' => $more];
@@ -424,7 +453,7 @@ final class SiteBrief
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
-            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
     }
 
     // ---------- the brief of a project ----------
@@ -457,7 +486,15 @@ final class SiteBrief
     private static function row(int $project, bool $lock = false): ?array
     {
         $row = Yii::$app->db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE ai_project_id = :p' . ($lock ? ' FOR UPDATE' : ''), [':p' => $project])->queryOne();
-        return $row ? ['data' => (json_decode((string)$row['data'], true) ?: []) + self::blank(), 'revision' => (int)$row['revision']] : null;
+        if (!$row) {
+            return null;
+        }
+        $data = (json_decode((string)$row['data'], true) ?: []) + self::blank();
+        foreach ($data['fields'] as $field => $f) {
+            // Written down before «нет» was understood.
+            $data['fields'][$field] = $f['from'] === 'said' && self::none((string)$field, $f['v']) ? ['v' => null] + $f : $f;
+        }
+        return ['data' => $data, 'revision' => (int)$row['revision']];
     }
 
     public static function get(int $project): array
@@ -523,7 +560,7 @@ final class SiteBrief
     private static function known(array $brief, bool $pictures): array
     {
         if (!$pictures) {
-            unset($brief['pictures'], $brief['pictureLimit'], $brief['look']['manner'], $brief['look']['drawing']);
+            unset($brief['pictures'], $brief['pictureLimit'], $brief['scenes'], $brief['look']['manner'], $brief['look']['drawing']);
         }
         return $brief;
     }
@@ -638,6 +675,20 @@ final class SiteBrief
     public static function made(int $project): void
     {
         self::change($project, null, static fn(array $brief): array => [['state' => 'made', 'built' => true] + $brief, []]);
+    }
+
+    /** Is it a step of a build where every change is asked for: then the rest of it may be confirmed at once (ChatApi::confirm). */
+    public static function steps(int $messageId, int $project): bool
+    {
+        if (self::get($project)['state'] !== 'build') {
+            return false;
+        }
+        foreach ((new Query())->from(ChatApi::RUN)->where(['message_id' => $messageId])->select('state')->column() as $state) {
+            if ((json_decode((string)$state, true)['brief'] ?? null) === 'each') {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ---------- the end ----------

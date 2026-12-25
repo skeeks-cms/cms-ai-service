@@ -222,7 +222,7 @@ final class ClientApiController extends Controller
             case 'cancel':
                 return ChatApi::cancel($number('chatId'), $number('runId'));
             case 'confirm':
-                return ChatApi::confirm($number('chatId'), $text('id'));
+                return ChatApi::confirm($number('chatId'), $text('id'), ($data['rest'] ?? null) === true);
             case 'reject':
                 ChatApi::reject($number('chatId'), $text('id'));
                 return $done;

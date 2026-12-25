@@ -34,7 +34,7 @@ try {
         }
     }
     $auth->invalidateCache();
-    foreach (range(1, 12) as $i) {
+    foreach (range(1, 15) as $i) {
         TestSiteTarget::$sites[$i] = ['code' => "s$i", 'name' => "Сайт $i", 'url' => "https://s$i.example", 'address' => "https://s$i.sites.example", 'users' => [1, $olga]];
     }
     TestSiteTarget::$judge = static fn(array $a, array $c): array => ['decision' => ($a['args']['publish'] ?? null) === false ? 'ask' : 'do', 'title' => 'Раздел', 'object' => 'tree'];
@@ -104,7 +104,7 @@ try {
     $ok(count($b['brief']['look']) === 6 && $b['brief']['pictures'] === null, 'a site made before is not asked for pictures when its colour is changed');
     $bridge('agentFinish', $id, ['text' => 'x']);
     $id = $again($chat, 'Сделай по-другому');
-    $ok($bridge('agentStart', $id, ['brief' => 2])['brief']['pictureLimit'] === 8, 'the new executor is told of them and of the guard of the generator');
+    $ok($bridge('agentStart', $id, ['brief' => 2])['brief']['pictureLimit'] === 16, 'the new executor is told of them and of the guard of the generator');
     $b = $tell($id, ['pictures' => 1, 'plain' => false, 'again' => true, 'build' => true]);
     $look = $b['brief']['look'];
     $card = $rows($chat)['Картинки'];
@@ -133,6 +133,25 @@ try {
     $params['sitePictures'] = 1;
     $ok($tell($id, ['pictures' => 1, 'plain' => false])['brief']['pictureLimit'] === 1, 'the guard is a setting');
     unset($params['sitePictures']);
+    $bridge('agentFinish', $id, ['text' => 'x']);
+
+    // ---------- what only he has told ----------
+    [$p, $chat, $id] = $begin('Кофейня в кассе');
+    $facts = [['title' => 'Окошко кассира сохранили, выдаём через него кофе'], ['title' => 'Обжариваем зерно по вторникам']];
+    $b = $tell($id, ['kind' => 'venue', 'pictures' => 1, 'set' => $said(['about.what' => 'кофейня', 'about.different' => 'Мы в бывшей железнодорожной кассе', 'content.facts' => $facts, 'contact.email' => 'a@example.org', 'contact.phone' => 'нет', 'contact.address' => 'Не указывать.', 'contact.hours' => 'с 8 до 22'])]);
+    $scenes = $b['brief']['scenes'];
+    $ok(array_column($scenes, 'fact') === ['Окошко кассира сохранили, выдаём через него кофе', 'Обжариваем зерно по вторникам', 'Мы в бывшей железнодорожной кассе'] && count(array_unique(array_column($scenes, 'id'))) === 3, 'each fact of his is a scene');
+    $more = $tell($id, ['pictures' => 1, 'set' => $said(['content.facts' => array_merge([['title' => 'Утром забегают перед электричкой']], $facts)])])['brief']['scenes'];
+    $ok(array_slice($more, 1) === $scenes, 'a new line does not change the names of the others');
+    $many = $tell($id, ['pictures' => 1, 'set' => $said(['content.facts' => array_map(static fn($i) => ['title' => "Факт номер $i"], range(1, 12))])])['brief']['scenes'];
+    $ok(count($many) === 8, 'eight at most');
+    $ok(!isset($tell($id, ['set' => $said(['content.facts' => $facts])])['brief']['scenes']), 'an older executor is not told of them');
+    $ok(array_key_exists('contact.phone', $b['brief']['fields']) && $b['brief']['fields']['contact.phone']['value'] === null && $b['brief']['fields']['contact.address']['value'] === null && $b['brief']['ready'] && !isset($rows($chat)['Телефон']), '«нет» is that there is none, not a phone; no line of the card about it');
+    $ok(isset($rows($chat)['Адрес']) && $rows($chat)['Адрес']['value'] === 'нет', 'what a venue would need is still told on the card');
+    $b = $tell($id, ['set' => $said(['about.name' => 'Нет кофе без сахара', 'contact.hours' => 'нет'])]);
+    $ok($b['brief']['fields']['about.name']['value'] === 'Нет кофе без сахара' && $b['brief']['fields']['contact.hours']['value'] === null, 'a phrase with this word in it is a phrase');
+    $db->createCommand()->update(SiteBrief::TABLE, ['data' => json_encode(['fields' => ['contact.phone' => ['v' => 'нет', 'from' => 'said', 'k' => 'venue']] + SiteBrief::get($p)['fields']] + SiteBrief::get($p))], ['ai_project_id' => $p])->execute();
+    $ok(SiteBrief::get($p)['fields']['contact.phone']['v'] === null, 'written down before it was understood — read as it should be');
     $bridge('agentFinish', $id, ['text' => 'x']);
 
     // ---------- a portfolio ----------
