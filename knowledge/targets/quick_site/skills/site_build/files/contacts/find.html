@@ -4,11 +4,13 @@
 .cf img{width:100%;aspect-ratio:5/4;object-fit:cover;border-radius:var(--card)}
 .cf address{font-style:normal;margin:18px 0 22px;font-size:clamp(20px,1.7vw,27px);line-height:1.35}
 .cf li{padding:12px 0;border-top:1px solid var(--line)}
+.cf .chats{display:flex;flex-wrap:wrap;gap:4px 26px;margin-top:14px}
 .cf .btn{margin-top:26px}
 @media (max-width:820px){.cf .in{grid-template-columns:minmax(0,1fr)}}
+.cf .in:not(:has(>img)){grid-template-columns:minmax(0,1fr)}.cf .in:not(:has(>img))>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:12px clamp(28px,6vw,110px);align-items:start}.cf .in:not(:has(>img)) h2{grid-column:1/-1}.cf .in:not(:has(>img)) .btn{justify-self:start}
 .cf h2{--col:0.36}
 </style>
 <section class="sec cf"><div class="in">
-  <img src="{{photo.src!@photo: фото входа или места}}" width="1200" height="960" loading="lazy" alt="{{photo.alt!120: что на фото}}">
-  <div><h2>{{title!44: как вас найти}}</h2><address>{{address!110: адрес}}<!--? hours --><br>{{hours 80: часы работы}}<!--/ hours --></address><ul><!--* ways 0-5 --><li>{{text!90: от метро, на машине, какая дверь}}</li><!--/ ways --></ul><a class="btn" href="tel:{{phone!@tel: телефон с кодом}}">{{call!32: что написать на кнопке звонка}}</a></div>
+  <!--? photo --><img src="{{photo.src!@photo: фото входа или места}}" width="1200" height="960" loading="lazy" alt="{{photo.alt!120: что на фото}}"><!--/ photo -->
+  <div><h2>{{title!44: как вас найти}}</h2><address>{{address!110: адрес}}<!--? hours --><br>{{hours 80: часы работы}}<!--/ hours --></address><ul><!--* ways 0-5 --><li>{{text!90: от метро, на машине, какая дверь}}</li><!--/ ways --></ul><a class="btn" href="tel:{{phone!@tel: телефон с кодом}}">{{call!32: что написать на кнопке звонка}}</a><!--? chats --><p class="chats"><!--* chats 0-4 --><a class="link" href="{{href!@link: адрес мессенджера}}">{{text!14: его название}}</a><!--/ chats --></p><!--/ chats --></div>
 </div></section>

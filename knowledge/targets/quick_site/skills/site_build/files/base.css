@@ -13,7 +13,7 @@
 .pg,.pg *,.pg *::before,.pg *::after{box-sizing:border-box}
 .pg :is(h1,h2,h3,h4,p,ul,ol,li,dl,dt,dd,figure,figcaption,blockquote){margin:0;padding:0;color:inherit;list-style:none;font-size:inherit;border:0;background:none}
 .pg :is(h1,h2,h3){font-family:var(--display);font-weight:var(--weight);letter-spacing:var(--track);line-height:1.06;text-wrap:balance;overflow-wrap:break-word;text-transform:none}
-.pg :is(h1,h2,h3,legend){font-size:min(var(--h),calc(min(100vw,1480px)*var(--col,.86)/(var(--long,1)*var(--em,.62))))}   /* длинное слово помещается целиком: --long — букв в нём, --col — доля экрана у заголовка */
+.pg :is(h1,h2,h3,legend){font-size:max(16px,min(var(--h),calc(min(100vw,1480px)*var(--col,.86)/(var(--long,1)*var(--em,.62)))))}   /* длинное слово помещается целиком: --long — букв в нём, --col — доля экрана у заголовка */
 .pg h1{--h:clamp(38px,6.4vw,104px)}
 .pg h2{--h:clamp(30px,4.2vw,64px)}
 .pg h3{--h:clamp(20px,1.7vw,28px);line-height:1.2}

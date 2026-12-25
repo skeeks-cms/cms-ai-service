@@ -7,7 +7,9 @@ footer: plain
 blocks: prices/pair, reviews/letter, faq/fold, contacts/request */
 .pg{--em:0.64;--bg:#fff;--ink:#10312b;--muted:#48635c;--soft:#e3ece5;--accent:#d3ee6a;--on-accent:#10312b;--mark:#1d5c4d;--display:"Literata",serif;--text:"Onest",sans-serif;--weight:500;--track:-.03em;--r:4px}
 .pg .ask{--tone:#10312b;--line:rgb(255 255 255/.3);color:#fff}
-.pg .ask h1{--h:clamp(38px,5.6vw,92px)}
+.pg .ask h1{--h:clamp(38px,5vw,80px);--col:.46}
+.pg .ask .in{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+@media (max-width:900px){.pg .ask .in{grid-template-columns:minmax(0,1fr)}}
 .pg .ask:has(details:nth-of-type(2)[open]){--tone:#17323f}
 .pg .ask:has(details:nth-of-type(3)[open]){--tone:#3a2a3c}
 .pg .ask:has(details:nth-of-type(4)[open]){--tone:#42291f}
@@ -20,3 +22,4 @@ blocks: prices/pair, reviews/letter, faq/fold, contacts/request */
 .pg .cr{background:var(--ink);color:#fff;--line:rgb(255 255 255/.3)}
 .pg .cr .box{color:var(--ink)}
 .pg.fp{background:var(--bg)}
+.pg .way svg.go{stroke:var(--mark)}

@@ -13,3 +13,4 @@ blocks: services/lines, works/index, faq/open, contacts/big */
 .pg .fo{background:var(--soft)}
 .pg .cb{background:var(--bg);color:var(--accent)}
 .pg.fp{background:var(--ink);color:var(--bg);--muted:#c3c5c9;--line:rgb(232 228 220/.3)}
+.pg .rub{font-family:var(--text);font-size:.86em;font-weight:400;letter-spacing:0}

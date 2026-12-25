@@ -5,10 +5,11 @@
 .cb .tel:hover{text-decoration:underline;text-decoration-thickness:.05em}
 .cb h2{--h:clamp(22px,2.2vw,34px)}
 .cb dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:24px clamp(20px,4vw,64px);padding-top:26px;border-top:1px solid currentColor}
+.cb .chats{display:flex;flex-wrap:wrap;gap:6px 30px;margin-top:22px}
 .cb dt{font-weight:600;margin-bottom:4px}
 @media (max-width:760px){.cb dl{grid-template-columns:minmax(0,1fr)}}
 .cb dd a{display:inline-flex;align-items:center;min-height:44px}
 </style>
 <section class="sec cb"><div class="in"><h2>{{title!50: зачем звонить}}</h2><a class="tel" href="tel:{{phone!@tel: телефон с кодом}}">{{phone}}</a>
-  <dl><!--? address --><div><dt>Адрес</dt><dd>{{address 110: адрес}}</dd></div><!--/ address --><!--? hours --><div><dt>Часы</dt><dd>{{hours 80: часы работы}}</dd></div><!--/ hours --><!--? email --><div><dt>Почта</dt><dd><a href="mailto:{{email@email: почта}}">{{email}}</a></dd></div><!--/ email --></dl>
+  <dl><!--? address --><div><dt>Адрес</dt><dd>{{address 110: адрес}}</dd></div><!--/ address --><!--? hours --><div><dt>Часы</dt><dd>{{hours 80: часы работы}}</dd></div><!--/ hours --><!--? email --><div><dt>Почта</dt><dd><a href="mailto:{{email@email: почта}}">{{email}}</a></dd></div><!--/ email --></dl><!--? chats --><p class="chats"><!--* chats 0-4 --><a class="link" href="{{href!@link: адрес мессенджера}}">{{text!14: его название}}</a><!--/ chats --></p><!--/ chats -->
 </div></section>

@@ -1,8 +1,8 @@
-<!-- Шапка поверх фото первого экрана, без своей полосы. Кому: на КАЖДОЙ странице сверху тёмное фото высотой с экран («Занавес», тёмный «Было — стало»); иначе бери line или centre -->
+<!-- Шапка поверх фото первого экрана, без своей полосы. Кому: на КАЖДОЙ странице сверху тёмный фон или тёмное фото высотой с экран («Занавес», тёмный «Было — стало»); иначе бери line или centre -->
 <style>
 .ho{position:absolute!important;inset:0 0 auto;z-index:50;background:linear-gradient(rgb(0 0 0/.86),rgb(0 0 0/.6) 60%,transparent)!important;color:#fff!important;overflow:visible!important}
 .ho .in{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:clamp(72px,7vw,108px)}
-.ho .name{font:var(--weight) min(clamp(22px,1.9vw,30px),calc(min(100vw,1480px)*.58/(var(--long,1)*var(--em,.62))))/1 var(--display);text-decoration:none;padding-block:12px}
+.ho .name{font:var(--weight) max(16px,min(clamp(22px,1.9vw,30px),calc(min(100vw,1480px)*.58/(var(--long,1)*var(--em,.62)))))/1 var(--display);text-decoration:none;padding-block:12px}
 .ho nav{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:clamp(16px,2.4vw,40px)}
 .ho nav a{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
 .ho nav a:hover{text-decoration:underline}

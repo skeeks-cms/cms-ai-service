@@ -35,15 +35,21 @@ $ok(!preg_match('/openai|anthropic|claude|codex|gpt|kimi|moonshot|deepseek|gemin
 $ok(count($files) >= 36 && !array_filter($texts, static fn($t) => !is_string($t) || $t === '') && $files === $staff['site_build']['files'] && !isset($client['quick_site']['files']), count($files) . ' files, each is given by its name');
 $ok(count(array_filter(['../SKILL.md', 'hero/../base.css', '/etc/passwd', 'hero', '', null, ['base.css'], 'hero/arc.html%00', 'HERO/arc.html'], static fn($f) => Skills::file(true, 'quick_site', 'site_build', $f) !== null)) === 0
     && Skills::file(true, 'quick_site', 'site-content', 'base.css') === null && Skills::file(true, null, 'site_build', 'base.css') === null && Skills::file(true, 'quick_site', '../site_build', 'base.css') === null, 'nothing else is given: a path, another skill, a run without a site');
-$order = static function (int $project) use ($by) { preg_match_all('~^- `(hero/[\w-]+\.html)`~mu', $by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], $m); return $m[1]; };
+$order = static function (int $project, string $group = 'hero/') use ($by) { preg_match_all('~^- `(' . $group . '[\w-]+)` — ~mu', strstr($by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], '### Характеры'), $m); return $m[1]; };
 $first = array_map(static fn($p) => $order($p)[0], range(1, 48));
-$ok($order(5) === $order(5) && count(array_unique($first)) >= 7 && max(array_count_values($first)) < 16, 'the order of samples is the project\'s own: the same for one, no sample is the first for all');
-$ok($order(5) !== [] && count(array_unique($order(5))) === 3, 'only three first screens are described to one project');
-$listed = static function (int $project) use ($by) { preg_match_all('~`([\w-]+(?:/[\w-]+)?\.(?:html|css))`~u', strstr($by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], '### Файлы'), $m); return $m[1]; };
-$ok(!array_filter([1, 5, 48], static fn($p) => count($listed($p)) !== count($files) || array_diff($files, $listed($p))), 'the rest are named beside them, each file once');
-$ok(!array_filter($texts, static fn($t) => !preg_match('~^(?:<!--|/\*)\s*.{40,}?(?:-->|\*/)~su', $t)), 'every file says what it is and whom it suits');
+$look = array_map(static fn($p) => $order($p, '')[0], range(1, 48));
+$ok($order(5) === $order(5) && count(array_unique($first)) >= 7 && max(array_count_values($first)) < 16 && count(array_unique($look)) >= 7 && max(array_count_values($look)) < 16, 'the order of samples and characters is the project\'s own: the same for one, none is the first for all');
+$ok(count($order(5)) === 3, 'only three first screens are described to one project');
+$names = array_values(array_filter(array_map(static fn($f) => preg_match('~^(characters)/([\w-]+)\.css$|^([\w-]+/[\w-]+)\.html$~', $f, $m) ? ($m[3] ?? $m[2]) : null, $files)));
+$ok(!array_filter([1, 5, 48], static function ($p) use ($by, $names) {
+    $list = strstr($by(Skills::forRun(true, 'quick_site', $p))['site_build']['body'], '### Характеры');
+    return array_filter($names, static fn($n) => substr_count($list, '`' . $n . '`') !== 1);
+}), count($names) . ' characters and blocks are named, each once');
+$ok(!array_filter($texts, static fn($t) => !preg_match('~^(?:<!--|/\*)\s*.{40,}?(?:-->|\*/)~su', $t)) && !array_filter($texts, static fn($t, $f) => str_ends_with($f, '.html') && !preg_match('~^<!--[^\n]*Кому: [^\n]*-->~u', $t), ARRAY_FILTER_USE_BOTH), 'every file says what it is and whom it suits');
 $ok(!array_filter($texts, static fn($t, $f) => str_starts_with($f, 'hero/') && !preg_match('/@media \(prefers-reduced-motion:no-preference\)\{\s*\.[\w-]+ [^{]+\{animation:[\w-]+ [\d.]+s/', $t), ARRAY_FILTER_USE_BOTH), 'every first screen moves by itself when it is opened, not only after the scroll');
-$ok(max(array_map(static fn($s) => mb_strlen($s['description']), $client)) <= 230 && mb_strlen($client['site_build']['body']) < 14000, 'what every order carries is short: ' . array_sum(array_map(static fn($s) => mb_strlen($s['name'] . $s['description']) + 5, $client)) . ' characters');
+$characters = array_filter($texts, static fn($f) => str_starts_with($f, 'characters/'), ARRAY_FILTER_USE_KEY);
+$ok(count($characters) === 8 && !array_filter($characters, static fn($t) => array_filter(['fonts', 'families', 'hero', 'header', 'footer', 'blocks'], static fn($k) => !preg_match('/^' . $k . ': \S/m', $t)) || array_filter(['em', 'bg', 'ink', 'muted', 'soft', 'accent', 'on-accent', 'display', 'text'], static fn($v) => !str_contains($t, '--' . $v . ':'))), 'eight characters, each whole: fonts, colours, what suits it');
+$ok(max(array_map(static fn($s) => mb_strlen($s['description']), $client)) <= 230 && mb_strlen($client['site_build']['body']) < 14000, 'what every order carries is short, the text is ' . mb_strlen($client['site_build']['body']) . ': ' . array_sum(array_map(static fn($s) => mb_strlen($s['name'] . $s['description']) + 5, $client)) . ' characters');
 
 foreach ($texts as $file => $text) {
     $css = str_ends_with($file, '.css');
@@ -65,7 +71,7 @@ if (isset($argv[1])) {
     require $argv[1];
     $markup = new \skeeks\hosting\ai\SiteMarkup(['https://site.example']);
     foreach ($texts as $file => $text) {
-        $why = str_ends_with($file, '.css') ? $markup->css($text) : $markup->html($text);
+        $why = str_ends_with($file, '.css') ? $markup->css($text) : $markup->html((string)preg_replace(['/mailto:\{\{[^{}]+\}\}/', '/\{\{[^{}]+\}\}/'], ['mailto:a@b.ru', 'x'], $text));
         $ok($why === null, $file . ' is written to a site without a question' . ($why === null ? '' : ': ' . $why));
     }
 } else {

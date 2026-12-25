@@ -7,12 +7,13 @@ footer: name
 blocks: services/lines, prices/pair, faq/fold, contacts/big */
 .pg{--em:0.48;--bg:#ff6040;--ink:#1d0a05;--muted:#43140a;--soft:#ff8a70;--accent:#1d0a05;--on-accent:#ffe7df;--mark:#1d0a05;--display:"Sofia Sans Extra Condensed",sans-serif;--text:"Golos Text",sans-serif;--weight:800;--track:-.012em;--r:0px;--line:rgb(29 10 5/.55)}
 .pg :is(h1,h2,h3),.pg .trip,.pg .sl b,.pg .giant,.pg .name,.pg .sum{text-transform:uppercase}
+.pg h1{--h:clamp(56px,11vw,190px);line-height:.85}
 .pg h2{--h:clamp(48px,8.4vw,140px);line-height:.88}
 .pg .tab{background:var(--bg);color:var(--ink)}
 .pg .tab h1{--h:clamp(64px,13.5vw,232px);line-height:.8}
 .pg .tab h1{--col:.66}
 .pg .tab p{font-size:clamp(18px,1.5vw,24px)}
-.pg .tab .trip{grid-template-columns:minmax(0,.62fr) minmax(0,2fr) minmax(0,.7fr)}
+.pg .tab .trip{grid-template-columns:minmax(max-content,.62fr) minmax(0,2fr) minmax(max-content,.7fr)}
 .pg .tab .top{grid-template-columns:minmax(0,3.2fr) minmax(0,1fr)}
 .pg .tab .trip{font-size:clamp(34px,5.4vw,90px);line-height:.95;border-top:3px solid var(--ink)}
 .pg .tab .trip:last-of-type{border-bottom:3px solid var(--ink)}
@@ -29,3 +30,4 @@ blocks: services/lines, prices/pair, faq/fold, contacts/big */
 .pg .cb h2{--h:clamp(30px,4vw,64px)}
 .pg.fn{background:var(--bg);color:var(--ink)}
 @media (max-width:760px){.pg .tab .top{grid-template-columns:minmax(0,1fr)}.pg .tab .trip{grid-template-columns:minmax(0,1fr) auto}}
+.pg .rub{font-family:var(--text);font-size:.72em;font-weight:600;letter-spacing:0}

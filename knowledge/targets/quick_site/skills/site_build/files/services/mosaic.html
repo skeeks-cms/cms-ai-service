@@ -1,4 +1,4 @@
-<!-- Мозаика неравных плиток: главное — большим фото, остальное — цветом и словами. Кому: 4–5 разных по важности направлений. Не подходит: всё одинаково важно, нет хорошего фото -->
+<!-- Мозаика неравных плиток: главное — большим фото, остальное — цветом и словами. Кому: 3–5 разных по важности направлений. Фото не обязательно. Не подходит: всё одинаково важно -->
 <style>
 .sm .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:clamp(10px,1.1vw,18px);margin-top:clamp(28px,3.4vw,56px)}
 .sm article{position:relative;display:flex;flex-direction:column;justify-content:flex-end;min-height:clamp(230px,24vw,360px);padding:clamp(20px,2vw,34px);border-radius:var(--card);overflow:hidden;background:var(--soft)}
@@ -13,13 +13,15 @@
 .sm .m4{grid-column:span 4}.sm .m4:last-child{grid-column:1/-1}
 .sm .m5{grid-column:span 8;background:var(--ink);color:var(--bg)}
 @media (max-width:820px){.sm .grid article{grid-column:1/-1;min-height:200px}.sm .grid .m1{min-height:118vw}}
+.sm .m1:not(:has(img)){background:var(--ink);color:var(--bg)}.sm .m1:not(:has(img))::after{content:none}
+.sm .m1:not(:has(img)) h3{--h:clamp(34px,5vw,84px)}
 .sm h3{--col:0.22;--phone:.72}
 .sm .m1 h3{--col:0.44}
 </style>
 <section class="sec sm"><div class="in">
   <h2>{{title!44: чем занимаетесь}}</h2>
   <div class="grid">
-    <article class="m1"><img src="{{photo.src!@photo: адрес фото}}" width="1200" height="1200" loading="lazy" alt="{{photo.alt!120: что на фото}}"><div><h3>{{name!32: главное направление}}</h3><p>{{text!120: одно-два предложения}}</p></div></article><!--* items 2-4 -->
+    <article class="m1"><!--? photo --><img src="{{photo.src!@photo: адрес фото}}" width="1200" height="1200" loading="lazy" alt="{{photo.alt!120: что на фото}}"><!--/ photo --><div><h3>{{name!32: главное направление}}</h3><p>{{text!120: одно-два предложения}}</p></div></article><!--* items 2-4 -->
     <article class="m{{#2}}"><h3>{{name!32: направление}}</h3><p>{{text!120: одно предложение}}</p></article><!--/ items -->
   </div>
 </div></section>

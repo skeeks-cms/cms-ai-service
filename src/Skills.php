@@ -19,8 +19,9 @@ final class Skills
 {
     /** A file of a skill: small text only. */
     private const FILE = '~^[a-z0-9-]+(/[a-z0-9-]+){0,2}\.(html|css|md|svg)$~D';
-    /** How many variants of a block are described; a folder that is not here is described whole. */
-    private const SHOWN = ['hero' => 3, 'header' => 2, 'services' => 2, 'prices' => 2, 'works' => 2, 'reviews' => 2, 'faq' => 2, 'contacts' => 2];
+    /** Groups of the list in their order: what it is and how many are described; the other files are not in the list, only given. */
+    private const SHOWN = ['characters' => ['Характеры', 4], 'hero' => ['Первые экраны', 3], 'services' => ['Услуги', 2], 'prices' => ['Цены', 2], 'works' => ['Работы', 2], 'reviews' => ['Отзывы', 2],
+        'faq' => ['Вопросы', 2], 'contacts' => ['Контакты', 3], 'header' => ['Шапка (site.header), обычно её выбирает характер', 0], 'footer' => ['Подвал (site.footer), обычно его выбирает характер', 0]];
     private const MARK = '~^\[(сотруднику|клиенту)\] ?~u';
 
     /** @return array<int, array{name: string, description: string, body: string, files?: string[]}> */
@@ -91,24 +92,31 @@ final class Skills
         return implode("\n", $lines);
     }
 
-    /** «- file — what it is» by folders, then the names of the rest; the order is the project's own and does not change from run to run. */
+    /** «- name — what it is» by groups, then the names of the rest; the order is the project's own and does not change from run to run. */
     private static function catalog(string $folder, array $files, int $project): string
     {
         $groups = [];
         foreach ($files as $file) {
-            $head = (string)file_get_contents($folder . '/files/' . $file);
-            $groups[strpos($file, '/') ? dirname($file) : ''][$file] = preg_match('~^(?:<!--|/\*)\s*(.+?)\s*(?:-->|\*/)~s', $head, $m) ? (string)preg_replace('/\s+/u', ' ', $m[1]) : '';
+            [$group, $name] = [dirname($file), pathinfo($file, PATHINFO_FILENAME)];
+            if (isset(self::SHOWN[$group]) && preg_match('~^(?:<!--|/\*)\s*(\S[^\n]*?)\s*(?:-->|\*/|\n)~', (string)file_get_contents($folder . '/files/' . $file), $m)) {
+                // A character is chosen by its name alone.
+                $groups[$group][$group === 'characters' ? $name : $group . '/' . $name] = $m[1];
+            }
         }
         $lines = [];
-        foreach ($groups as $name => $group) {
-            uksort($group, static fn($a, $b) => strcmp(sha1($project . '|' . $a), sha1($project . '|' . $b)));
-            $shown = self::SHOWN[$name] ?? count($group);
-            foreach (array_slice($group, 0, $shown) as $file => $about) {
-                $lines[] = '- `' . $file . '`' . ($about === '' ? '' : ' — ' . $about);
+        foreach (self::SHOWN as $key => [$title, $size]) {
+            $group = $groups[$key] ?? [];
+            if (!$group) {
+                continue;
             }
-            $rest = array_slice($group, $shown);
+            uksort($group, static fn($a, $b) => strcmp(sha1($project . '|' . $a), sha1($project . '|' . $b)));
+            $lines[] = '**' . $title . '**';
+            foreach (array_slice($group, 0, $size) as $name => $about) {
+                $lines[] = '- `' . $name . '` — ' . $about;
+            }
+            $rest = array_slice($group, $size);
             if ($rest) {
-                $lines[] = '- не подошло — ещё ' . implode('; ', array_map(static fn($file, $about) => '`' . $file . '`' . (preg_match('/Кому: ([^.]+)/u', $about, $m) ? ' (' . $m[1] . ')' : ''), array_keys($rest), $rest));
+                $lines[] = '- ' . ($size ? 'не подошло — ещё ' : '') . implode('; ', array_map(static fn($name, $about) => '`' . $name . '`' . (preg_match('/Кому: ([^.]+)/u', $about, $m) ? ' (' . $m[1] . ')' : ''), array_keys($rest), $rest));
             }
         }
         return implode("\n", $lines);
