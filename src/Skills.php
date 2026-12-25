@@ -10,8 +10,10 @@ namespace skeeks\cms\ai\service;
  *   knowledge/targets/<kind>/                    how a site of the kind is made: runs with the key of such a site, both audiences
  *   knowledge/targets/<kind>/skills/<name>/      more skills of the same runs
  *
+ *   knowledge/targets/<kind>/sets/<set>/<name>/  skills of one set only (SiteSets)
+ *
  *   Two ways to make a site (SiteBrief::way), never both at once: WAYS names the skills of each; a line that begins with «[по брифу] » or
- *   «[из набора] » is for one of them.
+ *   «[из набора] » is for one of them. «[вид программы] », «[вид навыков] » — for the sets whose look is chosen so; «[с site_craft] » — for the set that has it.
  *
  * One text serves both audiences: a line that begins with «[сотруднику] » or «[клиенту] » is for one of them. A folder of a skill may have
  * files/ — samples the assistant takes one by one (bridge agentSkillFile). «{{каталог}}» in the text becomes their list, made of the
@@ -21,30 +23,32 @@ namespace skeeks\cms\ai\service;
 final class Skills
 {
     /** A file of a skill: small text only. */
-    private const FILE = '~^[a-z0-9-]+(/[a-z0-9-]+){0,2}\.(html|css|md|svg)$~D';
+    private const FILE = '~^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+){0,2}\.(html|css|md|svg|csv|py)$~D';
     /** Groups of the list in their order: what it is and how many are described; the other files are not in the list, only given. */
     private const SHOWN = ['characters' => ['Характеры', 4], 'hero' => ['Первые экраны', 3], 'services' => ['Услуги', 2], 'prices' => ['Цены', 2], 'works' => ['Работы', 2], 'reviews' => ['Отзывы', 2],
         'faq' => ['Вопросы', 2], 'contacts' => ['Контакты', 3], 'header' => ['Шапка (site.header), обычно её выбирает характер', 0], 'footer' => ['Подвал (site.footer), обычно его выбирает характер', 0]];
-    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора)\] ?~u';
+    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора|вид программы|вид навыков|с site_craft)\] ?~u';
     private const WAYS = ['brief' => ['site_brief', 'frontend-design'], 'kit' => ['site_build']];
 
-    /** @return array<int, array{name: string, description: string, body: string, files?: string[]}> */
-    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief'): array
+    /** @return array<int, array{name: string, description: string, body: string, files?: string[], label?: string}> */
+    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief', string $set = SiteSets::BASE): array
     {
         $skills = [];
-        foreach (self::folders($client, $target, $way) as $name => $folder) {
-            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way);
+        foreach (self::folders($client, $target, $way, $set) as $name => $folder) {
+            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way, $set);
             $files = self::files($folder);
             $skills[] = ['name' => $name, 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : $name,
-                'body' => str_replace('{{каталог}}', self::catalog($folder, $files, $project), $body)] + ($files ? ['files' => $files] : []);
+                'body' => str_replace('{{каталог}}', self::catalog($folder, $files, $project), $body)] + ($files ? ['files' => $files] : [])
+                // What the work with it is called in the chat: a client is not told which set his site is made with.
+                + (preg_match('/\A---\n(?:.+\n)*?label:\s*(.+)\n/', $body, $m) ? ['label' => trim($m[1])] : []);
         }
         return $skills;
     }
 
     /** The text of a file of a skill this run has; null — no such skill or file. */
-    public static function file(bool $client, ?string $target, $skill, $file): ?string
+    public static function file(bool $client, ?string $target, $skill, $file, string $set = SiteSets::BASE): ?string
     {
-        $folder = is_string($skill) ? self::folders($client, $target)[$skill] ?? null : null;
+        $folder = is_string($skill) ? self::folders($client, $target, null, $set)[$skill] ?? null : null;
         // Only by the very name from the list: nothing of what came is made into a path before it is found there.
         return $folder !== null && is_string($file) && in_array($file, self::files($folder), true) ? (string)file_get_contents($folder . '/files/' . $file) : null;
     }
@@ -56,37 +60,39 @@ final class Skills
     }
 
     /** @return array<string, string> name → folder */
-    private static function folders(bool $client, ?string $target, ?string $way = null): array
+    private static function folders(bool $client, ?string $target, ?string $way = null, string $set = SiteSets::BASE): array
     {
         $root = dirname(__DIR__) . '/knowledge';
         $found = $client ? [] : (glob($root . '/skills/*/SKILL.md') ?: []);
         if ($target !== null && preg_match('/^[a-z][a-z0-9_]{1,31}$/D', $target)) {
             $own = $root . '/targets/' . $target;
-            $found = array_merge($found, is_file($own . '/SKILL.md') ? [$own . '/SKILL.md'] : [], glob($own . '/skills/*/SKILL.md') ?: []);
+            $found = array_merge($found, is_file($own . '/SKILL.md') ? [$own . '/SKILL.md'] : [], glob($own . '/skills/*/SKILL.md') ?: [], $way === 'kit' ? [] : (glob($own . '/sets/' . SiteSets::known($set) . '/*/SKILL.md') ?: []));
         }
         $folders = [];
         foreach ($found as $file) {
             $folders[basename(dirname($file))] = dirname($file);
         }
-        return $way === null ? $folders : array_diff_key($folders, array_flip(self::WAYS[$way === 'brief' ? 'kit' : 'brief']));
+        $odd = $way === null ? [] : self::WAYS[$way === 'brief' ? 'kit' : 'brief'];
+        return array_diff_key($folders, array_flip($way === 'kit' ? $odd : array_merge($odd, array_diff(self::WAYS['brief'], SiteSets::skills($set)))));
     }
 
     /** @return string[] */
     private static function files(string $folder): array
     {
         $root = $folder . '/files/';
-        $files = array_map(static fn(string $path) => substr(str_replace('\\', '/', $path), strlen($root)), array_merge(glob($root . '*') ?: [], glob($root . '*/*') ?: []));
+        $files = array_map(static fn(string $path) => substr(str_replace('\\', '/', $path), strlen($root)), array_merge(glob($root . '*') ?: [], glob($root . '*/*') ?: [], glob($root . '*/*/*') ?: []));
         $files = array_values(array_filter($files, static fn(string $file) => preg_match(self::FILE, $file) && is_file($root . $file)));
         sort($files);
         return $files;
     }
 
-    private static function words(string $text, bool $client, string $way): string
+    private static function words(string $text, bool $client, string $way, string $set): string
     {
+        $odd = [$client ? 'сотруднику' : 'клиенту', $way === 'brief' ? 'из набора' : 'по брифу', SiteSets::free($set) ? 'вид программы' : 'вид навыков', $set === 'craft' ? '' : 'с site_craft'];
         $lines = [];
         foreach (preg_split('/\R/u', $text) as $line) {
             if (preg_match(self::MARK, $line, $m)) {
-                if (in_array($m[1], $client ? ['сотруднику'] : ['клиенту'], true) || $m[1] === ($way === 'brief' ? 'из набора' : 'по брифу')) {
+                if (in_array($m[1], $odd, true)) {
                     continue;
                 }
                 $line = (string)preg_replace(self::MARK, '', $line);

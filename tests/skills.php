@@ -8,6 +8,7 @@
  * With the rules of cms-hosting every sample is also judged as the site would judge it: none may stop the assistant with a question.
  */
 require dirname(__DIR__) . '/src/Skills.php';
+require dirname(__DIR__) . '/src/SiteSets.php';
 
 use skeeks\cms\ai\service\Skills;
 

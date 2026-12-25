@@ -152,7 +152,7 @@ final class SiteLook
         'scene' => ['title' => 'кинокадр без людей', 'moods' => ['calm', 'warm', 'classic'], 'photo' => true, 'not' => ['shop', 'portfolio', 'venue', 'event'], 'say' => 'условное место, раннее утро или сумерки', 'prompt' => 'Cinematic still of an imaginary place with nobody in it, early morning or dusk, natural light, fine film grain, wide lens'],
     ];
     /** What no picture has, whatever the manner is. */
-    private const NEVER = 'No people, no faces, no hands. No text, letters, numbers, logos or watermarks. No recognisable real building or brand.';
+    public const NEVER = 'No people, no faces, no hands. No text, letters, numbers, logos or watermarks. No recognisable real building or brand.';
 
     /**
      * How the subject of a site that can have no pictures is drawn by the code of the page (SVG), an answer of the owner of 25.12.2026. floor — the least part
