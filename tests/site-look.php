@@ -86,6 +86,8 @@ foreach (range(0, 19) as $s) {
     }
 }
 $ok($pairs <= 4 && $total > 20, "of 240 sites $total are dark, beside another dark one — $pairs");
+$two = array_fill(0, 2, ['palette' => 'night'] + $sites[0]);
+$ok($dark(SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true, 'tone' => 'dark'], $two, 'dd')) && !$dark(SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true], $two, 'dd')), 'a dark one asked for is dark, whatever was before');
 $ok(!array_filter(SiteLook::fit(['kind' => 'venue', 'photos' => true, 'made' => true, 'moods' => ['warm']])['palette'], static fn($p) => $dark(['palette' => $p] + $sites[0])), '«тепло» is light');
 // What it is worth: the same lists without looking back.
 $bad = 0;

@@ -140,11 +140,11 @@ try {
     $facts = [['title' => 'Окошко кассира сохранили, выдаём через него кофе'], ['title' => 'Обжариваем зерно по вторникам']];
     $b = $tell($id, ['kind' => 'venue', 'pictures' => 1, 'set' => $said(['about.what' => 'кофейня', 'about.different' => 'Мы в бывшей железнодорожной кассе', 'content.facts' => $facts, 'contact.email' => 'a@example.org', 'contact.phone' => 'нет', 'contact.address' => 'Не указывать.', 'contact.hours' => 'с 8 до 22'])]);
     $scenes = $b['brief']['scenes'];
-    $ok(array_column($scenes, 'fact') === ['Окошко кассира сохранили, выдаём через него кофе', 'Обжариваем зерно по вторникам', 'Мы в бывшей железнодорожной кассе'] && count(array_unique(array_column($scenes, 'id'))) === 3, 'each fact of his is a scene');
+    $ok(array_column($scenes, 'fact') === ['Окошко кассира сохранили, выдаём через него кофе', 'Обжариваем зерно по вторникам', 'Мы в бывшей железнодорожной кассе'] && count(array_unique(array_column($scenes, 'id'))) === 3 && array_column($scenes, 'scene') === ['main', 'side', 'side'] && $b['brief']['first'] === true, 'each fact of his is told, the first is the main scene');
     $more = $tell($id, ['pictures' => 1, 'set' => $said(['content.facts' => array_merge([['title' => 'Утром забегают перед электричкой']], $facts)])])['brief']['scenes'];
-    $ok(array_slice($more, 1) === $scenes, 'a new line does not change the names of the others');
+    $ok(array_slice(array_column($more, 'id'), 1) === array_column($scenes, 'id') && $more[0]['scene'] === 'main', 'a new line does not change the names of the others');
     $many = $tell($id, ['pictures' => 1, 'set' => $said(['content.facts' => array_map(static fn($i) => ['title' => "Факт номер $i"], range(1, 12))])])['brief']['scenes'];
-    $ok(count($many) === 8, 'eight at most');
+    $ok(array_column($many, 'scene') === array_merge(['main'], array_fill(0, 4, 'side'), array_fill(0, 8, null)), 'five scenes at most, the rest is told beside the thing');
     $ok(!isset($tell($id, ['set' => $said(['content.facts' => $facts])])['brief']['scenes']), 'an older executor is not told of them');
     $ok(array_key_exists('contact.phone', $b['brief']['fields']) && $b['brief']['fields']['contact.phone']['value'] === null && $b['brief']['fields']['contact.address']['value'] === null && $b['brief']['ready'] && !isset($rows($chat)['Телефон']), '«нет» is that there is none, not a phone; no line of the card about it');
     $ok(isset($rows($chat)['Адрес']) && $rows($chat)['Адрес']['value'] === 'нет', 'what a venue would need is still told on the card');

@@ -12,14 +12,20 @@ use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ClientCrmActions;
 use skeeks\cms\ai\service\ClientForm;
 use skeeks\cms\ai\service\Clients;
+use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\RunActions;
 use skeeks\cms\ai\service\RunBridge;
+use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\SiteBuild;
 use skeeks\cms\ai\service\Space;
 use skeeks\cms\ai\service\TargetKind;
 use skeeks\cms\ai\service\UnitAccount;
+use skeeks\cms\job\models\CmsJobRun;
+use skeeks\cms\job\models\CmsJobRunArtifact;
+use skeeks\cms\job\runtime\JobContext;
+use skeeks\cms\job\contracts\JobReporterInterface;
 use yii\db\Query;
 
 require __DIR__ . '/support/clients.php';
@@ -321,6 +327,93 @@ try {
     $propose($say($rest, 'Поменяй заголовок', $cr)['id']);
     $state = ChatApi::chat($cr);
     $ok(!isset($state['pending']['rest']) && $code(fn() => $post('confirm', ['chatId' => $cr, 'id' => $state['pending']['id'], 'rest' => true])) === 409 && ChatApi::chat($cr)['pending'] !== null, 'an ordinary edit has no such button, and asked past the window it is refused: ' . $text);
+
+    // ---------- the strong model ----------
+    $params['units']['siteBuild']['model'] = ['engine' => 'claude', 'model' => 'secret-strong', 'effort' => ''];
+    $m = $client(0);
+    [$cm, $talked] = $gather($m);
+    $db->createCommand()->update(Projects::TABLE, ['run_minutes' => 10], ['id' => $m['project']])->execute();
+    $was = array_intersect_key($row($cm), ['engine' => 1, 'model' => 1, 'effort' => 1]);
+    $view = ChatApi::chat($cm);
+    $ok($talked['engine'] === 'codex' && $talked['model'] === 'secret-fast', 'the talk is on the model of the chat');
+    $ok($view['brief']['price']['text'] === 'Создание сайта — бесплатно. Соберём на самой сильной модели. Ваши юниты останутся на правки.' && !preg_match('/claude|strong|vendor|codex/i', json_encode($view['brief'], JSON_UNESCAPED_UNICODE)), 'the card says it plainly, whose model it is — not a word');
+    $before = $balance($studio);
+    $b = $build($m, $cm);
+    $run = ChatApi::findRun((int)$b['id']);
+    $start = $bridge('agentStart', $run['id'], ['brief' => 2]);
+    $ok($run['engine'] === 'claude' && $run['model'] === 'secret-strong' && $start['engine'] === 'claude' && $start['model'] === 'secret-strong', 'the build is on the strong one, the executor is told of its engine');
+    $ok((int)$run['time_limit'] === 2700 && (int)$talked['time_limit'] <= 3600, 'and has time enough, whatever the project gives to small orders');
+    $ok(array_intersect_key($row($cm), $was) === $was, 'the chat keeps its model while it goes on');
+    $made($m, $cm, $run['id']);
+    $bridge('agentFinish', $run['id'], ['text' => 'Собрал', 'usage' => ['model' => 'secret-strong'] + $tokens['usage']]);
+    $ok($before - $balance($studio) === 6000 && array_intersect_key($row($cm), $was) === $was && ChatApi::chat($cm)['model'] === $view['model'], 'paid by the rate of the strong one; after the build the chat is as it was');
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => time() + 86400], ['id' => $m['deal']])->execute();
+    UnitAccount::topup($account($m['deal']), 900000, UnitAccount::formKey(), ['userId' => 1]);
+    $edit = ChatApi::findRun($say($m, 'Поменяй цвет кнопки', $cm)['id']);
+    $ok($edit['engine'] === 'codex' && $edit['model'] === 'secret-fast' && $edit['free'] === null && (int)$edit['account_id'] === $account($m['deal']), 'an edit after it is on his own model, at his own expense');
+    // A rebuild: his model, the strong one is offered and taken only by his press.
+    $bridge('agentStart', $edit['id'], ['brief' => 2]);
+    SiteBrief::report($row($cm), ['run' => $edit['id'], 'pictures' => 1, 'again' => true]);
+    $end($edit['id']);
+    $price = ChatApi::chat($cm)['brief']['price'];
+    $ok($price['free'] === false && $price['strong'] === 'Можно собрать на самой сильной модели, это дороже.', 'a rebuild offers the strong model beside the usual one');
+    $b = ChatApi::findRun((int)$build($m, $cm)['id']);
+    $ok($b['engine'] === 'codex' && $b['free'] === null, 'without a press for it the rebuild is on his model');
+    $bridge('agentStart', $b['id'], ['brief' => 2]);
+    $end($b['id'], ['failed' => true]);
+    $b = ChatApi::findRun((int)$post('brief-build', ['chatId' => $cm, 'revision' => $revision($m), 'strong' => true])['id']);
+    $ok($b['engine'] === 'claude' && $b['free'] === null && (int)$b['account_id'] === $account($m['deal']) && array_intersect_key($row($cm), $was) === $was, 'pressed: on the strong one, at his expense, the chat still keeps its own');
+    $end($b['id'], ['failed' => true]);
+
+    // The strong model is out of its limit.
+    $busy = $client(0);
+    [$cb] = $gather($busy);
+    $until = time() + 7200;
+    $limit = static fn() => EngineLimits::record('claude', null, ['resetsAt' => $until], ['delivered_at' => time() + 1]);
+    $limit();
+    $ok($code(fn() => $build($busy, $cb)) === 429 && preg_match('/^Соберём сайт чуть позже: самая сильная модель сейчас занята\. Бриф сохранён, попытка не потрачена\. Нажмите «Собрать сайт» после \d\d:\d\d/u', $text) && $right($busy) === false && !ChatApi::activeRun($cb), 'its limit is spent: the build waits, nothing is started on a weaker one: ' . $text);
+    $ok(ChatApi::chat($cb)['brief']['price']['wait'] === true && ChatApi::chat($cb)['brief']['ready'], 'the card tells it, the brief is whole');
+    $db->createCommand()->delete(EngineLimits::TABLE, ['engine' => 'claude'])->execute();
+    // In the queue: the limit is spent by others before the hand-over.
+    $b = ChatApi::findRun((int)$build($busy, $cb)['id']);
+    $limit();
+    $last = static fn(int $chat): string => (string)(new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat])->orderBy(['id' => SORT_DESC])->select('text')->scalar();
+    // The real pass of the queue; what it reports is of no interest.
+    $silent = new class implements JobReporterInterface {
+        public function setStage(string $stage, ?string $message = null): void {}
+        public function setTotal(?int $total): void {}
+        public function advance(int $by = 1): void {}
+        public function countSuccess(int $by = 1): void {}
+        public function countWarning(int $by = 1): void {}
+        public function countError(int $by = 1): void {}
+        public function countSkipped(int $by = 1): void {}
+        public function info(string $message, array $context = []): void {}
+        public function warning(string $message, array $context = []): void {}
+        public function error(string $message, array $context = []): void {}
+        public function itemError(string $itemType, $itemId, string $message, array $row = []): void {}
+        public function heartbeat(): void {}
+        public function isCancelled(): bool { return false; }
+        public function addArtifact(string $type, string $path, array $options = []): CmsJobRunArtifact { throw new LogicException(); }
+        public function setResult(array $result): void {}
+    };
+    (new RunJobHandler())->run(new JobContext(['run' => CmsJobRun::findOne((int)$b['job_run_id'])]), $silent);
+    $ok(($b = ChatApi::findRun($b['id']))['status'] === 'failed' && (int)$b['deliveries'] === 0 && str_contains($last($cb), 'попытка не потрачена'), 'the queue closes it before the hand-over, in the words of a build: ' . $last($cb));
+    $ok((int)$right($busy)['attempts'] === 0 && $right($busy)['state'] === 'started', 'spent while it waited in the queue: no try is taken');
+    $db->createCommand()->delete(EngineLimits::TABLE, ['engine' => 'claude'])->execute();
+    // In the middle of the work.
+    $b = ChatApi::findRun((int)$build($busy, $cb)['id']);
+    $bridge('agentStart', $b['id'], ['brief' => 2]);
+    $bridge('agentFinish', $b['id'], ['text' => 'x', 'failed' => true, 'limitReached' => ['resetsAt' => $until]] + $tokens);
+    $said = $last($cb);
+    $ok((int)ChatApi::findRun($b['id'])['units'] > 0 && (int)$right($busy)['attempts'] === 0 && str_contains($said, 'попытка не потрачена') && $balance($busy['deal']) === 0, 'spent in the middle: the studio has paid, the try is his: ' . $said);
+    $db->createCommand()->delete(EngineLimits::TABLE, ['engine' => 'claude'])->execute();
+    $b = ChatApi::findRun((int)$build($busy, $cb)['id']);
+    $end($b['id'], ['failed' => true]);
+    $ok((int)$right($busy)['attempts'] === 1, 'an ordinary failure is a try as before');
+    $params['units']['siteBuild']['model']['model'] = 'no-such-model';
+    $ok($code(fn() => $build($busy, $cb)) === 429 && str_contains($text, 'через час'), 'a model this installation does not have: later, never on another: ' . $text);
+    unset($params['units']['siteBuild']['model']);
+    $ok(ChatApi::findRun((int)$build($busy, $cb)['id'])['engine'] === 'codex', 'no model named — the one of the chat');
 
     // Made by its brief before the studio paid for the first sites: no right was written down.
     $former = $client(900000);

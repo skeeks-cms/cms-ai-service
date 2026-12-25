@@ -344,7 +344,8 @@ final class RunBridge
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
                     'confirmed' => json_decode($run['confirmation'] ?? 'null', true), 'state' => (object)$state, 'cancel' => $cancel,
-                    'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
+                    // A build of a site may run on another engine than its chat (SiteBuild::strong).
+                    'engine' => (string)$run['engine'], 'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
                     // An executor that knows of the brief says so; for an older one sites are made the former way.
@@ -464,7 +465,12 @@ final class RunBridge
                 EngineLimits::accept($run, $data);
                 if ($status === 'failed' && is_array($data['limitReached'] ?? null)) {
                     // What was done before the refusal is in the draft, and its usage is counted as ever.
-                    $text = EngineLimits::refused($run, $data) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
+                    if (($run['free'] ?? null) === SiteBuild::BUILD) {
+                        $state['limited'] = true;
+                        $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode($state, JSON_THROW_ON_ERROR)], ['id' => $run['id']])->execute();
+                    }
+                    $until = is_numeric($data['limitReached']['resetsAt'] ?? null) ? (int)$data['limitReached']['resetsAt'] : null;
+                    $text = ($run['free'] ?? null) === SiteBuild::BUILD ? SiteBuild::later($until !== null && $until > time() ? $until : null) : EngineLimits::refused($run, $data) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
                 }
                 // The answer is saved apart (a savepoint): when the CRM cannot save it, the refusal itself is kept and
                 // the executor hands the same answer over again instead of the run being done again.

@@ -27,6 +27,7 @@ use yii\web\TooManyRequestsHttpException;
  *
  *     'cmsAi' => ['units' => ['siteBuild' => [
  *         'account' => 12,          // cms_ai_account of the studio; without it everything is paid as before
+ *         'model' => ['engine' => 'codex', 'model' => '…', 'effort' => 'high'], // the strong one the first site is built on; without it — the model of the chat
  *         'perDay' => 20,           // first builds of a day for all; above it — tomorrow, never at the expense of the person
  *         'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000,
  *         'rebuildUnits' => 400000, // told before a build that is paid
@@ -40,6 +41,8 @@ final class SiteBuild
     private const SITE = 'quick_site';
     private const DEFAULTS = ['perDay' => 20, 'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000, 'rebuildUnits' => 400000];
     private const ASK = 'Бесплатные попытки закончились, а сайт ещё не готов. Напишите нам: сотрудник разрешит ещё одну бесплатно.';
+    /** A build is the longest work there is: the time of the project may be set for small ones. */
+    public const SECONDS = 2700;
     private const TOMORROW = 'Сегодня мы уже начали все бесплатные сайты дня. Бриф сохранён: нажмите «Собрать сайт» завтра, юниты за это не спишутся.';
 
     /** @return array{account:?int,perDay:int,retries:int,talkMessages:int,talkIdle:int,talkUnits:int,rebuildUnits:int} */
@@ -134,6 +137,35 @@ final class SiteBuild
         });
     }
 
+    /**
+     * The strong model of the settings: [engine, model, effort], null — none is named, a build runs on the model of its chat. One the installation does not have is a fault
+     * of the settings: the build waits, it never goes on a weaker one in silence.
+     */
+    public static function strong(): ?array
+    {
+        $given = Yii::$app->params['cmsAi']['units']['siteBuild']['model'] ?? null;
+        return is_array($given) && is_string($given['engine'] ?? null) && $given['engine'] !== '' ? ['engine' => $given['engine'], 'model' => (string)($given['model'] ?? ''), 'effort' => (string)($given['effort'] ?? '')] : null;
+    }
+
+    /** Why the strong model cannot be started now, in words for the person; null — it can. */
+    public static function delay(array $m): ?string
+    {
+        $known = in_array($m['engine'], AiAccess::engineKeys(), true) && ($m['model'] === '' || ModelCatalog::allowed($m['engine'], $m['model'])) && ($m['effort'] === '' || in_array($m['effort'], ModelCatalog::efforts($m['engine'], $m['model']), true))
+            && RunUnits::rates(ModelCatalog::resolve($m['engine'], $m['model'])) !== null;
+        if (!$known) {
+            Yii::error('SkeekS AI: the model of the first sites (cmsAi.units.siteBuild.model) is not of this installation.', self::class);
+            return self::later(null);
+        }
+        $ban = EngineLimits::ban($m['engine'], $m['model']);
+        return $ban === null ? null : self::later($ban['until']);
+    }
+
+    /** «Later», wherever the strong model has stopped the build: before it, in the queue or in the middle. */
+    public static function later(?int $until): string
+    {
+        return 'Соберём сайт чуть позже: самая сильная модель сейчас занята. Бриф сохранён, попытка не потрачена. Нажмите «Собрать сайт» ' . ($until === null ? 'через час.' : EngineLimits::when($until) . '.');
+    }
+
     /** What a new message of the project is for the studio: TALK — it pays, null — the person does. */
     public static function talk(int $project, ?int $space): ?string
     {
@@ -200,6 +232,17 @@ final class SiteBuild
         return $confirmation !== null && (new Query())->from(ChatApi::RUN)->where(['message_id' => $messageId, 'free' => self::BUILD])->exists() ? self::BUILD : null;
     }
 
+    /** What a build by the button runs on, by its message: every confirmed step of it goes on with the same; null — the message is no build. */
+    public static function engineOf(int $messageId): ?array
+    {
+        foreach ((new Query())->from(ChatApi::RUN)->where(['message_id' => $messageId])->select(['engine', 'model', 'effort', 'state'])->orderBy('id')->all() as $run) {
+            if (isset((json_decode((string)$run['state'], true) ?: [])['brief'])) {
+                return ['engine' => $run['engine'], 'model' => $run['model'], 'effort' => $run['effort']];
+            }
+        }
+        return null;
+    }
+
     /**
      * The run is closing (ChatApi::finish, before the debit): a talk that was another work goes to the account of the person; a build is over, or may be tried again.
      * $made — files or a proposal in its answer.
@@ -229,14 +272,16 @@ final class SiteBuild
         }
         $state = 'started';
         $attempts = (int)$row['attempts'];
+        // The limit of the model has come to its end, before the work or in the middle of it: no fault of the person and no try of his.
+        $limited = $run['status'] === 'failed' && (!empty((json_decode((string)$run['state'], true) ?: [])['limited']) || EngineLimits::ban((string)$run['engine'], (string)$run['model']) !== null);
         // Every step asked for: the site is made by several runs of one order, none of them sees the whole.
         $steps = $run['status'] === 'succeeded' && ($run['confirmation'] ?? null) !== null;
         if (SiteBrief::get($project)['state'] === 'made' || $steps) {
             $state = 'done';
             $steps && SiteBrief::made($project);
-        } elseif ($run['status'] === 'canceled' && !empty($run['cancel_requested_at'])) {
+        } else {
             // Stopped by the person himself: a try as any other, a press by chance must not cost him the site. Before any work it was no build at all.
-            $attempts -= (int)$run['units'] > 0 ? 0 : 1;
+            $attempts -= (int)$run['units'] > 0 && !$limited ? 0 : 1;
         }
         $db->createCommand()->update(self::TABLE, ['state' => $state, 'attempts' => max(0, $attempts), 'updated_at' => time()], ['id' => $row['id']])->execute();
         return $run;
@@ -266,10 +311,12 @@ final class SiteBuild
             return null;
         }
         $claim = self::claim($project, $space);
+        $strong = self::strong();
+        $delay = $strong ? self::delay($strong) : null;
         if ($claim === null) {
-            return ['free' => false, 'wait' => false, 'text' => (($ask = self::refusal($project, $space)) !== null ? $ask . ' Или соберите за свои юниты. ' : '') . 'Эта сборка спишет ваши юниты: обычно около ' . intdiv(self::config()['rebuildUnits'], 1000) . ' тыс.'];
+            return ($strong && $delay === null ? ['strong' => 'Можно собрать на самой сильной модели, это дороже.'] : []) + ['free' => false, 'wait' => false, 'text' => (($ask = self::refusal($project, $space)) !== null ? $ask . ' Или соберите за свои юниты. ' : '') . 'Эта сборка спишет ваши юниты: обычно около ' . intdiv(self::config()['rebuildUnits'], 1000) . ' тыс.'];
         }
-        $wait = !$claim['row'] && self::today() >= self::config()['perDay'];
-        return ['free' => true, 'wait' => $wait, 'text' => $wait ? self::TOMORROW : 'Создание сайта — бесплатно. Ваши юниты останутся на правки.'];
+        $wait = !$claim['row'] && self::today() >= self::config()['perDay'] ? self::TOMORROW : $delay;
+        return ['free' => true, 'wait' => $wait !== null, 'text' => $wait ?? 'Создание сайта — бесплатно. ' . ($strong ? 'Соберём на самой сильной модели. ' : '') . 'Ваши юниты останутся на правки.'];
     }
 }

@@ -38,8 +38,8 @@ final class SiteBrief
     public const RULES = ['fonts', 'motion', 'hero', 'heading', 'own', 'scenes'];
     /** «Нет» written in place of a value: there is none. */
     private const NONE = '/^\s*(?:нет|нету|не\s+(?:надо|нужн\S*|будет|указыва\S*)|отсутству\S*|без\s+(?:телефона|почты|адреса|часов|мессенджера|имени|названия|логотипа)|[-–—]+)\s*[.!]?\s*$/iu';
-    /** More of them are too many for one site: the rest is told beside the others. */
-    private const SCENES = 8;
+    /** More of them would be a pile of stripes: the rest is told where it belongs (also). */
+    private const SCENES = 5;
 
     /** field => [title for the card, kind of the value, limit or the list of values]; personal ones are seen by everybody on the site. */
     private const FIELDS = [
@@ -226,19 +226,15 @@ final class SiteBrief
     }
 
     /**
-     * What the person has told of his thing alone and each of which is worth a section of its own: [{id, fact}]. The id is of the words, so it outlives a change of another
-     * line. The check of the executor looks for every one of them on the site.
+     * What the person has told of his thing alone, the strongest first: [{id, fact, scene}]. The first of them is the main scene of the site, the next ones are smaller (side), the
+     * rest has no section of its own (null) but is told where it belongs. The id is of the words, so it outlives a change of another line.
      */
     public static function scenes(array $brief): array
     {
         $now = self::current($brief);
         $facts = array_map(static fn(array $i): string => trim($i['title'] . (isset($i['text']) ? '. ' . $i['text'] : '')), $now['content.facts']['v'] ?? []);
         isset($now['about.different']['v']) && $facts[] = $now['about.different']['v'];
-        $result = [];
-        foreach (array_unique($facts) as $fact) {
-            $result[] = ['id' => 'f' . substr(sha1($fact), 0, 5), 'fact' => $fact];
-        }
-        return array_slice($result, 0, self::SCENES);
+        return array_map(static fn(string $fact, int $i): array => ['id' => 'f' . substr(sha1($fact), 0, 5), 'fact' => $fact, 'scene' => $i === 0 ? 'main' : ($i < self::SCENES ? 'side' : null)], $facts = array_values(array_unique($facts)), array_keys($facts));
     }
 
     public static function rules(array $brief): array
@@ -453,7 +449,7 @@ final class SiteBrief
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
-            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'first' => empty($brief['built']), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
     }
 
     // ---------- the brief of a project ----------
@@ -560,7 +556,7 @@ final class SiteBrief
     private static function known(array $brief, bool $pictures): array
     {
         if (!$pictures) {
-            unset($brief['pictures'], $brief['pictureLimit'], $brief['scenes'], $brief['look']['manner'], $brief['look']['drawing']);
+            unset($brief['pictures'], $brief['pictureLimit'], $brief['scenes'], $brief['first'], $brief['look']['manner'], $brief['look']['drawing']);
         }
         return $brief;
     }
@@ -649,8 +645,8 @@ final class SiteBrief
         return ['brief' => self::view(ChatApi::find($chatId))];
     }
 
-    /** «Собрать сайт»: $each — «спрашивая о каждом шаге»; otherwise the changes of this one run are confirmed for the person (Approval::once). */
-    public static function build(int $chatId, int $revision, bool $each): array
+    /** «Собрать сайт»: $strong — a paid one on the strong model, by his own choice; $each — «спрашивая о каждом шаге»; otherwise the changes of this one run are confirmed for the person (Approval::once). */
+    public static function build(int $chatId, int $revision, bool $each, bool $strong = false): array
     {
         $chat = ChatApi::find($chatId);
         Projects::ofChat($chat, Projects::EDIT);
@@ -668,7 +664,7 @@ final class SiteBrief
         // Pressed twice — one run; pressed again after a run that has failed — a new one.
         $last = (int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId])->andWhere(['not in', 'status', ChatApi::ACTIVE])->max('id');
         return ChatApi::send(['chatId' => $chatId, 'message' => 'Собери сайт по брифу.', 'model' => (string)(Space::isClient() ? '' : $chat['model']), 'effort' => (string)$chat['effort'],
-            'clientKey' => substr(hash('sha256', 'brief|' . $chatId . '|' . $revision . '|' . $last), 0, 40)], [], $each ? 'each' : 'auto');
+            'clientKey' => substr(hash('sha256', 'brief|' . $chatId . '|' . $revision . '|' . $last), 0, 40)], [], $each ? 'each' : 'auto', $strong);
     }
 
     /** The site is made by several confirmed runs, none of which could tell it (SiteBuild::settle). */

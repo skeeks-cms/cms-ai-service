@@ -234,7 +234,7 @@ final class ClientApiController extends Controller
             case 'brief-save':
                 return SiteBrief::save($number('chatId'), $number('revision'), $text('field'), $data['value'] ?? null);
             case 'brief-build':
-                return SiteBrief::build($number('chatId'), $number('revision'), ($data['each'] ?? null) === true);
+                return SiteBrief::build($number('chatId'), $number('revision'), ($data['each'] ?? null) === true, ($data['strong'] ?? null) === true);
             case 'approval':
                 return Approval::set($number('chatId'), $text('mode'));
             case 'revert':
