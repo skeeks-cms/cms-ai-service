@@ -56,8 +56,16 @@ $ok(array_keys($m['look']) === ['manner'] && $m['lookBy'] === 'skills' && !array
 $ok(str_contains($m['look']['manner']['prompt'], 'No people') && str_contains($m['look']['manner']['prompt'], 'logos') && $m['pictures'] === 'made', 'four: pictures are made and have what a picture never has');
 $ok(SiteBrief::forModel(['state' => 'talk'] + $brief, 'four')['look'] === null && array_keys(SiteBrief::forModel(['plain' => true] + $brief, 'four')['look']) === ['drawing'] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'none', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['look'] === [], 'four: no look before the build; a drawing by code in any way when nothing can be made; nothing when pictures are refused');
 $named = SiteBrief::forModel(['fields' => ['look.manner' => ['v' => 'watercolor', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['look'];
-$ok($named === ['manner' => SiteLook::manner('watercolor')] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'own', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['pictureLimit'] === 2 && $m['pictureLimit'] === 8, 'four: a manner named by the person is his word; the number of pictures is limited as with any set');
+$ok($named === ['manner' => SiteLook::manner('watercolor')] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'own', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['pictureLimit'] === 2 && $m['pictureLimit'] === 16, 'four: a manner named by the person is his word; the number of pictures is limited as with any set');
 $ok(array_diff_key($m, ['look' => 1, 'lookBy' => 1]) === array_diff_key(SiteBrief::forModel($brief), ['look' => 1]), 'four: all the rest of the brief is the same');
+
+// ---------- the scenes: a matter of the brief, not of a taste ----------
+$told = ['fields' => ['content.facts' => ['v' => array_map(static fn($t) => ['title' => $t], ['Окошко кассира', 'Обжарка по вторникам', 'Компостер', 'Лавка у пути', 'Чабрец с дачи', 'Гудок в полдень']), 'from' => 'said', 'k' => 'venue']]] + $brief;
+$scenes = array_map(static fn($set) => SiteBrief::forModel($told, $set)['scenes'], array_keys(SiteSets::titles()));
+$ok(array_column($scenes[0], 'scene') === ['main', 'side', 'side', 'side', 'side', null] && $scenes[0] === $scenes[1] && $scenes[0] === $scenes[2] && SiteBrief::forModel($told, 'four')['first'] === true, 'the facts and their scenes are the same with every set');
+$about = static fn(array $skills): array => array_values(preg_grep('/content\.facts|\*\*scenes\*\*|План — по сценам|Мысль pages\.heading|Не выдавай созданное|\["scenes"\]/u', preg_split('/\R/u', $skills['site_brief']['body'])));
+$ok(count($about($base)) === 6 && $about($base) === $about($craft) && $about($base) === $about($four), 'the words of facts, scenes, the plan of pictures and what is never made are the same line by line');
+$ok(substr_count($four['site_brief']['body'], 'scene — id её сцены, scale') === 1 && substr_count($base['site_brief']['body'], 'scene — id её сцены, scale') === 1, 'a picture is ordered for its scene and with its scale by every set');
 
 // ---------- site_craft beside the brief, the look and the check ----------
 $body = $craft['site_craft']['body'];
@@ -67,6 +75,8 @@ $fonts = array_unique(array_merge(...array_map(static fn($f) => array_slice(Site
 $ok(!preg_match('/googleapis|font-family:|@font-face/i', $body) && !array_filter($fonts, static fn($f) => mb_strlen($f) > 4 && str_contains($body, $f)) && str_contains($body, 'Бери только шрифты из fonts'), 'site_craft names no font of its own: only those of the look, all with Cyrillic');
 $ok(!preg_match('/#[0-9a-f]{3,8}\b|rgb\(/i', $body) && !array_filter(SiteLook::values()['palette'], static fn($p) => str_contains($body, $p)), 'site_craft names no colour');
 $ok(preg_match('/Главное — бриф.+затем look, затем этот навык/u', $body) && preg_match('/4\.5 : 1.+24 px — 3 : 1/u', $body) && str_contains($body, 'от 44 px') && str_contains($body, 'prefers-reduced-motion: no-preference') && !preg_match('/infinite/', $body), 'site_craft: the brief first, the numbers of the check, motion as the check wants it');
+$ok(!preg_match('/data-scene|content\.facts|\bscale:|\bside\b|detail|соседн\S+ (сцен|блок)|план картин/iu', $body) && str_contains($body, 'картинка главной сцены'), 'site_craft: leans on the scenes and does not tell their rules again');
+$ok(str_contains($body, 'событие первого экрана 1–2 с') && !preg_match('/\b(?:[3-9]|\d\d)(?:–\d+)? с\b/u', $body), 'site_craft: motion of the first screen is over while the check looks, two seconds');
 $ok(!preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex|gpt|kimi/iu', $body), 'site_craft: nothing of the studio and of what the assistant is made of');
 
 $ok(str_contains($body, 'в subject о них не пиши') && str_contains($body, 'site_pictures') && !preg_match('/сними|сфотографир|закажи (команд|зал|здани)|интерьер|бариста/iu', $body), 'site_craft: pictures as site_pictures takes them — the manner, the colour and the size are the program\'s, nothing it refuses');

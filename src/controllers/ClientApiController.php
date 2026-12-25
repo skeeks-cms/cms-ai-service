@@ -222,7 +222,7 @@ final class ClientApiController extends Controller
             case 'cancel':
                 return ChatApi::cancel($number('chatId'), $number('runId'));
             case 'confirm':
-                return ChatApi::confirm($number('chatId'), $text('id'));
+                return ChatApi::confirm($number('chatId'), $text('id'), ($data['rest'] ?? null) === true);
             case 'reject':
                 ChatApi::reject($number('chatId'), $text('id'));
                 return $done;
@@ -234,7 +234,7 @@ final class ClientApiController extends Controller
             case 'brief-save':
                 return SiteBrief::save($number('chatId'), $number('revision'), $text('field'), $data['value'] ?? null);
             case 'brief-build':
-                return SiteBrief::build($number('chatId'), $number('revision'), ($data['each'] ?? null) === true);
+                return SiteBrief::build($number('chatId'), $number('revision'), ($data['each'] ?? null) === true, ($data['strong'] ?? null) === true);
             case 'approval':
                 return Approval::set($number('chatId'), $text('mode'));
             case 'revert':

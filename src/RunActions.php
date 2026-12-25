@@ -184,8 +184,10 @@ final class RunActions
     public static function done(int $chat): array
     {
         $rows = (new Query())->from(['a' => self::TABLE])->innerJoin(['r' => ChatApi::RUN], 'r.id = a.run_id')->where(['a.chat_id' => $chat, 'a.state' => 'done'])
-            ->andWhere(['or', ['a.back_state' => null], ['<>', 'a.back_state', 'done']])->select(['a.id', 'a.run_id', 'a.title', 'a.path', 'a.object_id', 'r.approval'])->orderBy(['a.id' => SORT_DESC])->limit(100)->all();
-        return array_map(static fn(array $r): array => ['mode' => $r['approval'] === Approval::AUTO ? Approval::AUTO : Approval::ASK, 'id' => (int)$r['id'], 'run' => (int)$r['run_id'], 'title' => $r['title'], 'path' => $r['path'], 'number' => self::number($r['object_id'])], array_reverse($rows));
+            ->andWhere(['or', ['a.back_state' => null], ['<>', 'a.back_state', 'done']])->select(['a.id', 'a.run_id', 'a.title', 'a.path', 'a.object_id', 'r.approval', 'r.message_id'])->orderBy(['a.id' => SORT_DESC])->limit(100)->all();
+        // Made by a build of the site: it has a session of its own, those of the chat are told of it (skeeks-ai-runner).
+        $builds = array_filter(array_unique(array_column($rows, 'message_id')), static fn($id): bool => SiteBuild::engineOf((int)$id) !== null);
+        return array_map(static fn(array $r): array => (in_array($r['message_id'], $builds) ? ['build' => true] : []) + ['mode' => $r['approval'] === Approval::AUTO ? Approval::AUTO : Approval::ASK, 'id' => (int)$r['id'], 'run' => (int)$r['run_id'], 'title' => $r['title'], 'path' => $r['path'], 'number' => self::number($r['object_id'])], array_reverse($rows));
     }
 
     // ---------- the window ----------

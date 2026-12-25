@@ -81,7 +81,7 @@ final class SiteLook
     /** dark — the tone of the ground; hue — the direction a sample may point to. */
     private const PALETTE = [
         'paper-ink' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['calm', 'strict', 'classic'], 'say' => 'холодная белая бумага, почти чёрные чернила, один насыщенный цвет только на действии'],
-        'fir' => ['dark' => true, 'hue' => 'green', 'moods' => ['calm', 'warm'], 'say' => 'глубокая хвоя фоном, светлый текст, цвет лишайника на действии'],
+        'fir' => ['dark' => true, 'hue' => 'green', 'moods' => ['calm'], 'say' => 'глубокая хвоя фоном, светлый текст, цвет лишайника на действии'],
         'cobalt' => ['dark' => false, 'hue' => 'blue', 'moods' => ['tech', 'loud', 'strict'], 'say' => 'чистый кобальт большими полями рядом с белым, без градиентов'],
         'berry' => ['dark' => false, 'hue' => 'red', 'moods' => ['warm', 'playful', 'classic'], 'say' => 'спелая ягода и бледно-розовый, тёмный текст с вишнёвым оттенком'],
         'sunflower' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['loud', 'playful', 'warm'], 'say' => 'жёлтое поле во весь экран и чёрный текст, белое только внутри блоков'],
@@ -121,12 +121,12 @@ final class SiteLook
         'edge' => 'содержимое прижато к правому краю, левая часть пустая и цветная',
     ];
     private const MOTION = [
-        'curtain' => 'при открытии первый экран раскрывается цветной шторкой',
-        'draw' => 'линия или контур предмета рисуется при открытии (SVG, stroke-dashoffset)',
+        'curtain' => 'при открытии весь первый экран раскрывается шторкой контрастного цвета',
+        'draw' => 'крупная линия или контур предмета рисуется при открытии через заметную часть экрана (SVG, stroke-dashoffset)',
         'lift' => 'фото или главный блок выезжает снизу из-за линии, текст уже стоит',
         'words' => 'слова заголовка встают на место по очереди, быстро',
-        'zoom' => 'фото первого экрана медленно приближается один раз',
-        'colour' => 'фон первого экрана переходит из одного цвета палитры в другой',
+        'zoom' => 'фото первого экрана один раз спокойно меняет план: из 1.12 в 1 или обратно, за полторы секунды',
+        'colour' => 'фон первого экрана переходит из яркого цвета палитры в основной: разница видна сразу, не из тёмного в тёмный',
         'slide' => 'строка с фактами проезжает один раз и останавливается',
         'mask' => 'фото открывается формой из предмета сайта: круг, арка, срез (clip-path)',
         'count' => 'важная строка — время, цена или дата — перелистывается до настоящего значения',
@@ -244,6 +244,10 @@ final class SiteLook
             }
             $cost = $moods && !array_intersect(self::PALETTE[$look['palette']]['moods'], $moods) ? 4.0 : 0.0;
             $cost += $moods && isset($look['manner']) && !array_intersect(self::MANNER[$look['manner']]['moods'], $moods) ? 4.0 : 0.0;
+            // Two dark sites side by side look like one: a light one next, unless he has asked for a dark one or there is nothing else.
+            foreach (array_slice($recent, -2) as $former) {
+                $cost += self::PALETTE[$look['palette']]['dark'] && !empty(self::PALETTE[$former['palette'] ?? '']['dark']) ? 30 : 0;
+            }
             // Bread, a cup, wood under raking light: nothing drawn makes such an impression. Less than the price of a repeat beside.
             $cost += !empty($for['food']) && isset($look['manner']) && empty(self::MANNER[$look['manner']]['photo']) ? 25.0 : 0.0;
             foreach (array_reverse($recent) as $i => $former) {

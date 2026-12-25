@@ -32,10 +32,10 @@ class SiteSetsController extends Controller
         foreach (SiteSets::titles() as $set => $title) {
             $this->stdout(($set === $now ? '* ' : '  ') . str_pad($set, 7) . $title . "\n");
         }
-        $runs = (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.ai_project_id' => $project])->andWhere(['not', ['r.site_set' => null]])
-            ->select(['r.id', 'r.site_set', 'r.status', 'r.units', 'r.images', 'r.model'])->orderBy('r.id')->all();
+        $runs = (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.ai_project_id' => $project])
+            ->select(['r.id', 'r.site_set', 'r.status', 'r.units', 'r.images', 'r.model', 'r.effort'])->orderBy('r.id')->all();
         foreach ($runs as $run) {
-            $this->stdout("Поручение №{$run['id']}: {$run['site_set']}, {$run['status']}, модель " . ($run['model'] ?: 'по умолчанию') . ', юнитов ' . ($run['units'] ?? 'нет') . ', картинок ' . (int)$run['images'] . "\n");
+            $this->stdout("Поручение №{$run['id']}: " . ($run['site_set'] ?? 'набор не записан') . ", {$run['status']}, модель " . ($run['model'] ?: 'по умолчанию') . ($run['effort'] ? ' (' . $run['effort'] . ')' : '') . ', юнитов ' . ($run['units'] ?? 'нет') . ', картинок ' . (int)$run['images'] . "\n");
         }
         return ExitCode::OK;
     }
