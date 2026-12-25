@@ -69,8 +69,8 @@ try {
     $ok(str_contains($b['told'][0] ?? '', 'не спрашивай'), 'what is out of place cannot be asked for: ' . $b['told'][0]);
     $b = $tell($id, ['ask' => ['contact.email', 'photos', 'content.skills']]);
     $ok(str_contains($b['told'][0] ?? '', 'не больше двух'), 'three questions at once are too many');
-    $b = $tell($id, ['set' => $said(['content.experience' => [['title' => 'Архитектор', 'place' => 'Бюро «Линия»', 'year' => '2018–2024']]]), 'ask' => ['contact.email', 'photos']]);
-    $ok(!$b['told'] && $b['brief']['ready'] && $b['brief']['missing'] === [] && $b['brief']['absent'][0]['fields'][0] === 'contact.email', 'asked once and not answered: a resume may be made, it is told that there is no way to write');
+    $b = $tell($id, ['set' => $said(['content.experience' => [['title' => 'Архитектор', 'place' => 'Бюро «Линия»', 'year' => '2018–2024']]]), 'ask' => ['contact.email', 'photos'], 'decide' => true]);
+    $ok(!$b['told'] && !$b['brief']['ready'] && $needs($b) === ['contact.email'] && $b['brief']['missing'][0]['asked'], 'a resume nobody can answer is not made, asked or not, «решай сам» or not');
     $bridge('agentFinish', $id, ['text' => 'Куда вам писать?']);
     $id = $again($chat, 'Телеграм @marina_example, остальное решай сам');
     $b = $tell($id, ['set' => $said(['contact.messenger' => '@marina_example']), 'decide' => true]);
@@ -198,10 +198,19 @@ try {
     $ok($b['brief']['ready'], 'the person agrees to a showcase');
     [$p, $chat2, $id2] = $begin('Магазин посуды');
     $b = $tell($id2, ['kind' => 'shop', 'set' => $said(['about.what' => 'посуда', 'contact.phone' => '84951112233', 'content.goods' => array_map(static fn($i) => "Чашка $i", range(1, 31))])]);
-    $ok($needs($b) === ['shop.showcase'], 'more than ' . SiteBrief::SHOP_GOODS . ' goods: the same');
+    $ok($needs($b) === ['shop.showcase'] && str_contains($b['brief']['missing'][0]['why'], 'больше 30 товаров'), 'more than ' . SiteKinds::of('shop')['limit']['goods'] . ' goods: ' . $b['brief']['missing'][0]['why']);
     $params['siteShopGoods'] = 40;
     $ok($tell($id2, ['decide' => true])['brief']['ready'], 'the number is a setting of the installation');
     unset($params['siteShopGoods']);
+
+    // ---------- an event ----------
+    [$p, $chat, $id, $start] = $begin('Приглашение на юбилей');
+    $b = $tell($id, ['kind' => 'event', 'set' => $said(['about.what' => 'юбилей', 'content.date' => '20 июня', 'contact.address' => 'Липовая, 7'])]);
+    $ok($needs($b) === ['contact.phone'], 'an event: how to answer is asked');
+    $b = $tell($id, ['ask' => ['contact.phone']]);
+    $ok($b['brief']['ready'] && $b['brief']['absent'][0]['fields'][0] === 'contact.phone', 'and made without it, that is told');
+    $ok($start['brief']['personalKinds'] === ['resume', 'portfolio', 'event', 'other'], 'the executor knows which sites tell of a person');
+    $bridge('agentFinish', $id, ['text' => 'x']);
 
     // ---------- a wedding ----------
     [$p, $chat, $id] = $begin('Сайт нашей свадьбы', ['approval' => 'auto']);

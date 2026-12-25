@@ -211,7 +211,8 @@ final class SiteLook
     public static function choose(int $site, int $project, array $for, array $avoid): array
     {
         $db = Yii::$app->db;
-        $db->createCommand('INSERT IGNORE INTO ' . self::TABLE . ' (site_id, recent) VALUES (:s, \'[]\')', [':s' => $site])->execute();
+        // The row is taken for writing at once: INSERT IGNORE would share it, and two who share it wait for each other in the next line (1213).
+        $db->createCommand('INSERT INTO ' . self::TABLE . ' (site_id, recent) VALUES (:s, \'[]\') ON DUPLICATE KEY UPDATE site_id = VALUES(site_id)', [':s' => $site])->execute();
         // A locking read: it sees what the one before has written, whatever the snapshot of this transaction is.
         $recent = json_decode((string)$db->createCommand('SELECT recent FROM ' . self::TABLE . ' WHERE site_id = :s FOR UPDATE', [':s' => $site])->queryScalar(), true) ?: [];
         $others = array_values(array_filter($recent, static fn(array $r) => ($r['project'] ?? null) !== $project));

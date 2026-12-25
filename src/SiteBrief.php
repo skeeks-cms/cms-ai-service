@@ -27,8 +27,6 @@ final class SiteBrief
 {
     public const TABLE = '{{%cms_ai_site_brief}}';
     public const FROM = ['chosen' => 1, 'seen' => 2, 'said' => 3];
-    /** From this many goods on (params cmsAi.siteShopGoods) a shop is for the Platform. */
-    public const SHOP_GOODS = 30;
     /** A deleted project without files in the trash: its brief is kept this long, for the way back. */
     private const KEEP_DAYS = 30;
     private const ITEMS = 60;
@@ -36,8 +34,6 @@ final class SiteBrief
     private const HIDDEN_MARKS = '/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}\x{200B}\x{200E}\x{200F}\x{2028}-\x{202E}\x{2060}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]/u';
 
     public const ACTIONS = ['write' => 'написать', 'call' => 'позвонить', 'book' => 'записаться', 'come' => 'прийти', 'request' => 'оставить заявку', 'order' => 'заказать', 'answer' => 'ответить на приглашение', 'look' => 'посмотреть'];
-    /** Needs of a shop a quick site does not have. */
-    public const PLATFORM = ['cart' => 'корзина', 'payment' => 'оплата на сайте', 'stock' => 'остатки', 'import' => 'выгрузка из учётной системы', 'variants' => 'варианты товара', 'many' => 'много товаров'];
     /** Rules of the check the person has put aside by his word. */
     public const RULES = ['fonts', 'motion', 'hero', 'heading', 'own'];
 
@@ -56,7 +52,7 @@ final class SiteBrief
         'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое']],
         'look.density' => ['Плотность', 'one', ['airy' => 'много воздуха', 'dense' => 'плотно']], 'look.avoid' => ['Чего не хочется', 'text', 300], 'look.samples' => ['Образцы', 'list', 300],
         'look.font' => ['Шрифт', 'text', 200], 'pages.list' => ['Страницы', 'list', 80], 'pages.own' => ['Свой приём', 'text', 400], 'pages.heading' => ['Мысль заголовка', 'text', 300], 'pages.drop' => ['Старые разделы', 'list', 80],
-        'shop.needs' => ['Нужно магазину', 'many', self::PLATFORM], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
+        'shop.needs' => ['Нужно магазину', 'many', null], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
     ];
     private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];
     /** What may come from a sample: values of closed lists only, so nothing written on a stranger's page gets into the brief. */
@@ -70,6 +66,12 @@ final class SiteBrief
     public static function title(string $field): string
     {
         return mb_strtolower(self::FIELDS[$field][0] ?? $field);
+    }
+
+    /** [title, kind of the value, limit or list]; needs of a shop are listed in SiteKinds. */
+    private static function field(string $field): ?array
+    {
+        return !isset(self::FIELDS[$field]) ? null : ($field === 'shop.needs' ? [2 => SiteKinds::beyond()] : []) + self::FIELDS[$field] + [2 => null];
     }
 
     /** @return string[] */
@@ -86,7 +88,7 @@ final class SiteBrief
     /** A value by the scheme, or an exception with words for the one who has sent it. */
     public static function value(string $field, $value)
     {
-        [$title, $type, $more] = (self::FIELDS[$field] ?? throw new BadRequestHttpException('Нет поля «' . $field . '». Поля: ' . implode(', ', self::fields()) . '.')) + [2 => null];
+        [$title, $type, $more] = self::field($field) ?? throw new BadRequestHttpException('Нет поля «' . $field . '». Поля: ' . implode(', ', self::fields()) . '.');
         $wrong = static fn(string $why): BadRequestHttpException => new BadRequestHttpException($field . ' («' . $title . '»): ' . $why);
         $text = static function ($v, int $limit) use ($wrong): string {
             $v = is_int($v) || is_float($v) ? (string)$v : $v;
@@ -249,8 +251,8 @@ final class SiteBrief
             $passed = $level !== 'must' && ($denied || ($level === 'ask' && $asked));
             $result[$passed ? 'absent' : 'blocking'][] = ['fields' => $fields, 'why' => $why, 'asked' => $asked];
         }
-        if ($brief['kind'] === 'shop' && ($now['shop.showcase']['v'] ?? null) !== 'yes' && ($needs = self::platform($brief))) {
-            $result['blocking'][] = ['fields' => ['shop.showcase'], 'why' => 'нужны ' . implode(', ', array_map(static fn($n) => self::PLATFORM[$n], $needs))
+        if (($now['shop.showcase']['v'] ?? null) !== 'yes' && ($needs = self::platform($brief))) {
+            $result['blocking'][] = ['fields' => ['shop.showcase'], 'why' => 'нужны ' . implode(', ', array_map(static fn($n) => $n === 'many' ? 'больше ' . self::goods($brief) . ' товаров' : SiteKinds::beyond()[$n], $needs))
                 . ': этого на быстром сайте нет. Скажи это прямо, посоветуй SkeekS Платформу и спроси, подойдёт ли витрина с заказом по связи', 'asked' => in_array('shop.showcase', $brief['asked'], true)];
         }
         if (!$brief['decide']) {
@@ -259,12 +261,20 @@ final class SiteBrief
         return $result;
     }
 
-    /** What the shop needs and a quick site has not. @return string[] */
+    private static function goods(array $brief): int
+    {
+        return (int)((class_exists(Yii::class, false) && Yii::$app ? Yii::$app->params['cmsAi']['siteShopGoods'] ?? null : null) ?? self::rules($brief)['limit']['goods']);
+    }
+
+    /** What the site needs and a quick site has not (SiteKinds, limit). @return string[] */
     public static function platform(array $brief): array
     {
-        $needs = $brief['fields']['shop.needs']['v'] ?? [];
-        $limit = (int)(class_exists(Yii::class, false) && Yii::$app ? Yii::$app->params['cmsAi']['siteShopGoods'] ?? self::SHOP_GOODS : self::SHOP_GOODS);
-        if (count($brief['fields']['content.goods']['v'] ?? []) > $limit) {
+        $limit = self::rules($brief)['limit'] ?? null;
+        if ($limit === null) {
+            return [];
+        }
+        $needs = array_values(array_intersect($brief['fields']['shop.needs']['v'] ?? [], array_keys($limit['needs'])));
+        if (count($brief['fields']['content.goods']['v'] ?? []) > self::goods($brief)) {
             $needs[] = 'many';
         }
         return array_values(array_unique($needs));
@@ -285,7 +295,7 @@ final class SiteBrief
 
     public static function show(string $field, $value): string
     {
-        [, $type, $more] = self::FIELDS[$field] + [2 => null];
+        [, $type, $more] = self::field($field);
         if ($value === null) {
             return 'нет';
         }
@@ -432,7 +442,7 @@ final class SiteBrief
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::forModel(self::get((int)$chat['ai_project_id'])) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes()];
+        return self::forModel(self::get((int)$chat['ai_project_id'])) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal()];
     }
 
     /**

@@ -464,8 +464,8 @@ php yii cms-ai-units/deal-type
 - `SiteBrief::way($project)`: `brief` или прежняя сборка из образцов `kit` (`site_build`, `site_compose`). `kit` — при `params cmsAi.siteKit = 'kit'` или если помощник менял сайт до появления брифа. Модель видит умения только одной дороги.
 - «Собрать сайт» — `SiteBrief::build`: режим «Подтверждать за меня» на одно поручение (`cms_ai_chat.approval_run`), дальше он сам перестаёт действовать.
 - Мост: `agentStart` {`brief`: 1} → `brief`; `agentBrief` {`set`, `clear`, `ask`, `decide`, `off`, `again`, `build`, `made`} → `brief`, `told`; без полей — только чтение.
-- Предел витрины магазина — `params cmsAi.siteShopGoods` (30). Проекта больше нет — `SiteBrief::sweep` в суточной сверке удаляет бриф.
-- Проверки: `tests/site-look.php` (`--net` — шрифты), `tests/site-brief-stand.php`, `tests/site-brief-client-stand.php`.
+- Граница магазина (витрина до 30 товаров, решение владельца) — `SiteKinds::SHOP`, число ещё и `params cmsAi.siteShopGoods`. Проекта больше нет — `SiteBrief::sweep` в суточной сверке удаляет бриф.
+- Проверки: `tests/site-look.php` (`--net` — шрифты), `tests/site-brief-stand.php`, `tests/site-brief-client-stand.php`, `tests/site-look-race-stand.php` (только копия базы).
 
 **Навыки вида** — `knowledge/targets/<код вида>/SKILL.md` и `…/skills/<имя>/SKILL.md` (`Skills`): приходят только поручениям, у которых сейчас есть ключ такого сайта. Текст один для сотрудника и клиента: строка с «[сотруднику] » или «[клиенту] » в начале — для одного из них. Папка `files/` навыка — образцы: в `agentStart` уходят их имена, текст — по одному, операцией моста `agentSkillFile {skill, file}`, только по имени из списка. `{{каталог}}` в тексте заменяется списком файлов с первым комментарием каждого; порядок внутри раздела зависит от проекта, чтобы сайты из одних образцов не выходили одинаковыми.
 
