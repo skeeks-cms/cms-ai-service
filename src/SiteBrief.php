@@ -83,7 +83,7 @@ final class SiteBrief
 
     public static function blank(): array
     {
-        return ['kind' => null, 'words' => '', 'needs' => [], 'skips' => [], 'fields' => [], 'asked' => [], 'decide' => false, 'look' => null, 'former' => [], 'state' => 'talk', 'off' => [], 'plain' => false];
+        return ['kind' => null, 'words' => '', 'needs' => [], 'skips' => [], 'fields' => [], 'asked' => [], 'decide' => false, 'look' => null, 'former' => [], 'state' => 'talk', 'off' => [], 'plain' => false, 'built' => false];
     }
 
     /** A value by the scheme, or an exception with words for the one who has sent it. */
@@ -517,7 +517,7 @@ final class SiteBrief
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal()];
+        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))];
     }
 
     /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */
@@ -543,8 +543,13 @@ final class SiteBrief
             // Nothing to change: the brief as it is now, the person may have corrected the card during the work.
             return ['brief' => self::forModel(self::get($project), $set), 'told' => []];
         }
-        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $set): array {
+        $button = SiteBuild::byButton(Space::of($chat));
+        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button, $set): array {
             [$brief, $told] = self::merge($brief, $data);
+            if (!empty($data['again']) && $brief['state'] === 'made' && $button) {
+                // Another site instead of this one: it is built by the button again, and the card tells what it takes.
+                [$brief['state'], $brief['built']] = ['talk', true];
+            }
             if (isset($data['plain'])) {
                 $brief['plain'] = (bool)$data['plain'];
             }
@@ -554,7 +559,7 @@ final class SiteBrief
             if (!empty($data['build']) && self::ready($brief)) {
                 $brief['state'] = 'build';
             } elseif (!empty($data['made']) && $brief['state'] === 'build') {
-                $brief['state'] = 'made';
+                [$brief['state'], $brief['built']] = ['made', true];
             }
             return [$brief, $told];
         });
@@ -580,7 +585,7 @@ final class SiteBrief
         }
         $missing = self::missing($row['data']);
         return ['rows' => self::card($row['data']), 'ready' => !$missing['blocking'], 'missing' => array_column($missing['blocking'], 'why'), 'state' => $row['data']['state'], 'revision' => $row['revision'], 'canSave' => $can,
-            'open' => self::rules($row['data'])['open'], 'working' => ChatApi::working((int)$chat['id'])];
+            'open' => self::rules($row['data'])['open'], 'price' => $row['data']['state'] === 'made' ? null : SiteBuild::price((int)$chat['ai_project_id'], Space::of($chat)), 'working' => ChatApi::working((int)$chat['id'])];
     }
 
     /** A line of the card corrected by the person: his word, above everything. An empty text — there is none. During a run the assistant is told of it. */
@@ -603,7 +608,7 @@ final class SiteBrief
         $run = ChatApi::activeRun($chatId);
         if ($run && !Reverts::is($run)) {
             $brief = self::get($project);
-            ChatApi::steer($chatId, (int)$run['id'], 'Поправил бриф: ' . ($field === 'kind' ? 'вид сайта' : self::title($field)) . ' — ' . mb_substr($field === 'kind' ? SiteKinds::of($brief['kind'])['title'] : self::show($field, $brief['fields'][$field]['v']), 0, 1200));
+            ChatApi::steer($chatId, (int)$run['id'], 'Поправил бриф: ' . ($field === 'kind' ? 'вид сайта' : self::title($field)) . ' — ' . mb_substr($field === 'kind' ? SiteKinds::of($brief['kind'])['title'] : self::show($field, $brief['fields'][$field]['v']), 0, 1200), true);
         }
         return ['brief' => self::view(ChatApi::find($chatId))];
     }
@@ -624,6 +629,12 @@ final class SiteBrief
         $last = (int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId])->andWhere(['not in', 'status', ChatApi::ACTIVE])->max('id');
         return ChatApi::send(['chatId' => $chatId, 'message' => 'Собери сайт по брифу.', 'model' => (string)(Space::isClient() ? '' : $chat['model']), 'effort' => (string)$chat['effort'],
             'clientKey' => substr(hash('sha256', 'brief|' . $chatId . '|' . $revision . '|' . $last), 0, 40)], [], $each ? 'each' : 'auto');
+    }
+
+    /** The site is made by several confirmed runs, none of which could tell it (SiteBuild::settle). */
+    public static function made(int $project): void
+    {
+        self::change($project, null, static fn(array $brief): array => [['state' => 'made', 'built' => true] + $brief, []]);
     }
 
     // ---------- the end ----------

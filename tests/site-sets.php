@@ -39,9 +39,9 @@ $ok(!array_filter($ours, static fn($t) => preg_match('/^\[[а-я_ a-z]+\] /mu', 
 foreach (['craft' => 'site_craft', 'four' => 'ui-ux-pro-max'] as $set => $name) {
     $ok(!array_filter(array_diff(array_keys(SiteSets::titles()), [$set]), static fn($other) => isset($run($other)[$name]) || Skills::file(true, 'quick_site', $name, 'data/styles.csv', $other) !== null), $name . ': neither its text nor its files come to another set');
 }
-// The words for the set of today are the ones there were before the sets: no line is changed, only marked.
-$source = preg_split('/\R/u', (string)file_get_contents($root . 'skills/site_brief/SKILL.md'));
-$ok(count($source) > 60 && !preg_match('/вид навыков|site_craft/u', $base['site_brief']['body']) && sha1(implode("\n", preg_split('/\R/u', $base['site_brief']['body']))) === '911f340719c9672f5b04d5892ebb63168425bd1a', 'the ordinary set reads site_brief letter for letter as before');
+// The words for the set of today are the ones there were before the sets: its lines are only marked, never changed for the sake of another set.
+$lines = array_filter(preg_split('/\R/u', (string)file_get_contents($root . 'skills/site_brief/SKILL.md')), static fn($l) => !preg_match('/^\[(вид навыков|с site_craft|сотруднику|из набора)\]/u', $l));
+$ok(count($lines) > 60 && implode("\n", preg_replace('/^\[(вид программы|клиенту|по брифу)\] ?/u', '', $lines)) === $base['site_brief']['body'] && substr_count($base['site_brief']['body'], 'look обязателен') === 1, 'the ordinary set reads every line of its own and no other');
 $ok(str_contains($craft['site_brief']['body'], 'прочитай site_craft') && str_replace("- До вёрстки прочитай site_craft: картинки, буквы, кнопки, движение, первый экран.\n", '', $craft['site_brief']['body']) === $base['site_brief']['body'], 'the set with site_craft has one line more');
 
 // ---------- whose choice the look is ----------

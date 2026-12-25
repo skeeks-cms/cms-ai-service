@@ -1,0 +1,237 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use Yii;
+use yii\db\IntegrityException;
+use yii\db\Query;
+use yii\web\ConflictHttpException;
+use yii\web\TooManyRequestsHttpException;
+
+/**
+ * The first site of a client is made at the expense of the studio (the owner, 25.12.2026): the talk that gathers its brief, the build with its pictures, check and
+ * correction. The gift of the person is spent on edits only.
+ *
+ * Who pays is decided here when a run is accepted, never by a word of the model: cms_ai_run.free, and the account of the studio on the run.
+ *
+ *   build — the run made by the button of the card (SiteBrief::build). Its order is a fixed sentence, a message added on the way waits for a run of its own, the executor
+ *           lets nothing out of it but the site (skeeks-ai-runner, README «Бесплатная сборка»): there is no room for another work in it.
+ *   talk  — a message in the project of a site not made yet. Whether it was one is seen at the end: a run that has changed the site, made pictures or files is paid by the
+ *           person as ever. A few that have not touched the brief are let through, no more.
+ *
+ * One right for a site and one for its owner — the company of the service, else the person: a row with two unique keys, written when the build begins. A failure that
+ * is not the person's gives another try. Off until the account is named:
+ *
+ *     'cmsAi' => ['units' => ['siteBuild' => [
+ *         'account' => 12,          // cms_ai_account of the studio; without it everything is paid as before
+ *         'perDay' => 20,           // first builds of a day for all; above it — tomorrow, never at the expense of the person
+ *         'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000,
+ *         'rebuildUnits' => 400000, // told before a build that is paid
+ *     ]]]
+ */
+final class SiteBuild
+{
+    public const TABLE = '{{%cms_ai_site_build}}';
+    public const TALK = 'talk';
+    public const BUILD = 'build';
+    private const SITE = 'quick_site';
+    private const DEFAULTS = ['perDay' => 20, 'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000, 'rebuildUnits' => 400000];
+    private const TOMORROW = 'Сегодня мы уже начали все бесплатные сайты дня. Бриф сохранён: нажмите «Собрать сайт» завтра, юниты за это не спишутся.';
+
+    /** @return array{account:?int,perDay:int,retries:int,talkMessages:int,talkIdle:int,talkUnits:int,rebuildUnits:int} */
+    private static function config(): array
+    {
+        $given = (array)(Yii::$app->params['cmsAi']['units']['siteBuild'] ?? []);
+        $result = ['account' => is_numeric($given['account'] ?? null) && (int)$given['account'] > 0 ? (int)$given['account'] : null];
+        foreach (self::DEFAULTS as $key => $default) {
+            $result[$key] = is_numeric($given[$key] ?? null) ? max(0, (int)$given[$key]) : $default;
+        }
+        return $result;
+    }
+
+    /** The account of the studio, null — the first site is paid as everything else. An account that is gone is a fault of the settings, not a reason to charge the person. */
+    public static function account(): ?int
+    {
+        $id = UnitGate::enabled() ? self::config()['account'] : null;
+        if ($id !== null && !(new Query())->from(UnitAccount::ACCOUNT)->where(['id' => $id])->exists()) {
+            Yii::error("SkeekS AI: the account $id of the first sites (cmsAi.units.siteBuild) does not exist.", self::class);
+            return null;
+        }
+        return $id;
+    }
+
+    /** Are sites of this space built by the button only: the person sees on the card whether it is free or what it takes. */
+    public static function byButton(?int $space): bool
+    {
+        return $space !== null && $space !== Space::PERSONAL && self::account() !== null;
+    }
+
+    /** The right to a free build: [target, owner, row — its unfinished build or null]; null — there is none, or it is used. */
+    private static function claim(int $project, ?int $space): ?array
+    {
+        if (!$project || !self::byButton($space)) {
+            return null;
+        }
+        $site = ProjectTargets::row($project);
+        if (!$site || $site['kind'] !== self::SITE || SiteBrief::way($project) !== 'brief') {
+            return null;
+        }
+        $brief = SiteBrief::get($project);
+        if ($brief['built'] || $brief['state'] === 'made') {
+            return null;
+        }
+        $deal = (new Query())->from('{{%cms_deal}}')->where(['id' => $space])->select(['cms_company_id', 'cms_user_id'])->one();
+        if (!$deal || (!$deal['cms_company_id'] && !$deal['cms_user_id'])) {
+            return null;
+        }
+        $claim = ['target' => $site['kind'] . ':' . $site['record_id'], 'owner' => $deal['cms_company_id'] ? 'company:' . $deal['cms_company_id'] : 'user:' . $deal['cms_user_id'], 'row' => null];
+        foreach ((new Query())->from(self::TABLE)->where(['or', ['target' => $claim['target']], ['owner' => $claim['owner']]])->all() as $row) {
+            if ($row['state'] !== 'started' || $row['target'] !== $claim['target'] || (int)$row['attempts'] > self::config()['retries']) {
+                return null;
+            }
+            $claim['row'] = $row;
+        }
+        return $claim;
+    }
+
+    /** What a new message of the project is for the studio: TALK — it pays, null — the person does. */
+    public static function talk(int $project, ?int $space): ?string
+    {
+        if (self::claim($project, $space) === null) {
+            return null;
+        }
+        $config = self::config();
+        $runs = (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')->where(['c.ai_project_id' => $project, 'r.free' => self::TALK])
+            ->select(['r.id', 'r.units', 'r.status'])->orderBy(['r.id' => SORT_DESC])->all();
+        if (count($runs) >= $config['talkMessages'] || array_sum(array_column($runs, 'units')) >= $config['talkUnits']) {
+            return null;
+        }
+        $last = array_column(array_slice(array_filter($runs, static fn(array $r) => !in_array($r['status'], ChatApi::ACTIVE, true)), 0, $config['talkIdle']), 'id');
+        $idle = count($last) - (int)(new Query())->from(ChatApi::EVENT)->where(['run_id' => $last, 'type' => 'brief'])->count('DISTINCT run_id');
+        return $config['talkIdle'] > 0 && $idle >= $config['talkIdle'] ? null : self::TALK;
+    }
+
+    /** Before the transaction that accepts the order: is it going to be free. */
+    public static function covers(int $project, ?int $space, bool $build): bool
+    {
+        return $build ? self::claim($project, $space) !== null : self::talk($project, $space) !== null;
+    }
+
+    /**
+     * The build is accepted, in the transaction that writes its run: BUILD — free and written down, null — paid. The starts of all are counted one by one, under
+     * the row of the studio's account.
+     */
+    public static function begin(int $project, ?int $space): ?string
+    {
+        $claim = self::claim($project, $space);
+        if ($claim === null) {
+            return null;
+        }
+        UnitAccount::lock((int)self::account());
+        $claim = self::claim($project, $space);
+        if ($claim === null) {
+            return null;
+        }
+        $db = Yii::$app->db;
+        if ($claim['row']) {
+            $db->createCommand()->update(self::TABLE, ['attempts' => (int)$claim['row']['attempts'] + 1, 'updated_at' => time()], ['id' => $claim['row']['id']])->execute();
+            return self::BUILD;
+        }
+        if (self::today() >= self::config()['perDay']) {
+            throw new TooManyRequestsHttpException(self::TOMORROW);
+        }
+        try {
+            $db->createCommand()->insert(self::TABLE, ['site_id' => (int)Projects::row($project)['site_id'], 'ai_project_id' => $project, 'target' => $claim['target'], 'owner' => $claim['owner'],
+                'state' => 'started', 'attempts' => 1, 'created_at' => time(), 'updated_at' => time()])->execute();
+        } catch (IntegrityException $e) {
+            throw new ConflictHttpException('Сборка уже начинается. Обновите чат через минуту.');
+        }
+        return self::BUILD;
+    }
+
+    private static function today(): int
+    {
+        return (int)(new Query())->from(self::TABLE)->where(['>=', 'created_at', (int)UnitAccount::parseDay(UnitAccount::format('Y-m-d', time()))])->count();
+    }
+
+    /** A confirmed step of a build where every change is asked for: it belongs to the same order. */
+    public static function inherited(int $messageId, ?array $confirmation): ?string
+    {
+        return $confirmation !== null && (new Query())->from(ChatApi::RUN)->where(['message_id' => $messageId, 'free' => self::BUILD])->exists() ? self::BUILD : null;
+    }
+
+    /**
+     * The run is closing (ChatApi::finish, before the debit): a talk that was another work goes to the account of the person; a build is over, or may be tried again.
+     * $made — files or a proposal in its answer.
+     *
+     * @return array the run, with the account it is to be debited from
+     */
+    public static function settle(array $run, bool $made, ?array $pending): array
+    {
+        $db = Yii::$app->db;
+        $free = $run['free'] ?? null;
+        if ($free === self::TALK) {
+            $worked = $made || (int)($run['images'] ?? 0) > 0 || (new Query())->from(RunActions::TABLE)->where(['run_id' => $run['id']])->exists();
+            if ($worked) {
+                $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->one();
+                $run = ['free' => null, 'account_id' => UnitGate::accountFor((int)$chat['site_id'], $chat)] + $run;
+                $db->createCommand()->update(ChatApi::RUN, ['free' => null, 'account_id' => $run['account_id']], ['id' => $run['id']])->execute();
+            }
+            return $run;
+        }
+        if ($free !== self::BUILD || $pending !== null) {
+            return $run;
+        }
+        $project = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select('ai_project_id')->scalar();
+        $row = (new Query())->from(self::TABLE)->where(['ai_project_id' => $project, 'state' => 'started'])->one();
+        if (!$row) {
+            return $run;
+        }
+        $state = 'started';
+        $attempts = (int)$row['attempts'];
+        // Every step asked for: the site is made by several runs of one order, none of them sees the whole.
+        $steps = $run['status'] === 'succeeded' && ($run['confirmation'] ?? null) !== null;
+        if (SiteBrief::get($project)['state'] === 'made' || $steps) {
+            $state = 'done';
+            $steps && SiteBrief::made($project);
+        } elseif ($run['status'] === 'canceled' && !empty($run['cancel_requested_at'])) {
+            // Stopped by the person himself: before any work it was no build at all.
+            [$state, $attempts] = (int)$run['units'] > 0 ? ['spent', $attempts] : ['started', $attempts - 1];
+        }
+        $db->createCommand()->update(self::TABLE, ['state' => $state, 'attempts' => max(0, $attempts), 'updated_at' => time()], ['id' => $row['id']])->execute();
+        return $run;
+    }
+
+    /** What the entry in the journal of the studio is for: the site, so the expense is seen by each of them. */
+    public static function comment(array $run): ?string
+    {
+        if (empty($run['free'])) {
+            return null;
+        }
+        $project = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select('ai_project_id')->scalar();
+        return ($run['free'] === self::BUILD ? 'Создание первого сайта' : 'Разговор перед созданием первого сайта') . ': проект «' . (Projects::row($project)['name'] ?? '№' . $project) . '» №' . $project;
+    }
+
+    /** For the executor: what this run may do. `only` — the person has nothing to pay with, so in a talk nothing but the brief is done. */
+    public static function forRun(array $run, array $chat): ?array
+    {
+        $free = $run['free'] ?? null;
+        return $free === null ? null : ['mode' => $free, 'only' => $free === self::BUILD || UnitGate::refusal((int)$chat['site_id'], $chat, (string)$run['engine'], (string)($run['model'] ?? ''))['reason'] !== null];
+    }
+
+    /** The line of the card about the price: [free, text, wait — not today]; null — nothing is said. */
+    public static function price(int $project, ?int $space): ?array
+    {
+        if (!self::byButton($space)) {
+            return null;
+        }
+        $claim = self::claim($project, $space);
+        if ($claim === null) {
+            return ['free' => false, 'wait' => false, 'text' => 'Эта сборка спишет ваши юниты: обычно около ' . intdiv(self::config()['rebuildUnits'], 1000) . ' тыс.'];
+        }
+        $wait = !$claim['row'] && self::today() >= self::config()['perDay'];
+        return ['free' => true, 'wait' => $wait, 'text' => $wait ? self::TOMORROW : 'Создание сайта — бесплатно. Ваши юниты останутся на правки.'];
+    }
+}

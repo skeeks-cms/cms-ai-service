@@ -128,6 +128,14 @@ final class UnitGate
         return $refusal['account'];
     }
 
+    /** For an order somebody else pays for: the model still must have a rate. */
+    public static function ensurePriced(string $engine, string $model): void
+    {
+        if (RunUnits::rates(ModelCatalog::resolve($engine, $model)) === null) {
+            throw new TooManyRequestsHttpException(self::text('unpriced', [], Space::isClient()));
+        }
+    }
+
     /**
      * Why a new order of the chat (null — a new chat of the project) with this engine and model would be refused:
      * [reason, text, account]; reason and text are null when it would be accepted (and always with accounting off).
@@ -213,7 +221,7 @@ final class UnitGate
             return null;
         }
         $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select(['site_id', 'ai_project_id'])->one() ?: [];
-        return UnitAccount::debit($accountId, $chat + $run, $units);
+        return UnitAccount::debit($accountId, $chat + $run + ['comment' => SiteBuild::comment($run)], $units);
     }
 
     /** Engines of the runs of an account still working (the acceptance reserves an estimate for each). */

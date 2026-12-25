@@ -289,7 +289,7 @@ final class UnitAccount
             'images' => (int)($units['images'] ?? 0),
             'rate_input' => $rates ? RunUnits::decimal($rates['input']) : null, 'rate_cached' => $rates ? RunUnits::decimal($rates['cached']) : null,
             'rate_output' => $rates ? RunUnits::decimal($rates['output']) : null, 'rate_factor' => RunUnits::decimal((int)($units['factor'] ?? 1000000)),
-            'basis' => $units['basis'] ?? 'tokens', 'created_by' => (int)$run['created_by'],
+            'comment' => self::comment($run['comment'] ?? null), 'basis' => $units['basis'] ?? 'tokens', 'created_by' => (int)$run['created_by'],
         ]));
     }
 
