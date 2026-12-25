@@ -1,0 +1,142 @@
+<?php
+
+declare(strict_types=1);
+
+namespace skeeks\cms\ai\service;
+
+use skeeks\cms\models\CmsLead;
+use skeeks\cms\models\CmsLeadPhone;
+use skeeks\cms\services\CmsLeadService;
+use Yii;
+use yii\db\Query;
+use yii\web\BadRequestHttpException;
+use yii\web\ConflictHttpException;
+use yii\web\TooManyRequestsHttpException;
+use yii\web\UnauthorizedHttpException;
+
+/**
+ * A request of a guest from the site with the chat: he has described the site he wants and left his name and phone (platform-plan
+ * hosting/skeeks-site.md, stage С1). ClientRequests is the same for a signed-in person; the deal is made by the same service of inbound
+ * requests. There is no person here, so the site itself is told: by the number and the secret it signs people in with (ClientSite).
+ * The operation only makes a deal and reads nothing.
+ *
+ * The phone is a contact of the deal, as in every public form: it is the only way to answer a guest.
+ *
+ *     'cmsAi' => ['client' => ['siteRequests' => [
+ *         'perVisitor' => 5,     // of one address in a day
+ *         'perPhone' => 3,       // with one phone in a day
+ *         'perDay' => 100,       // of all in a day
+ *         'executor' => null,    // the responsible employee; none, or one who does not work with deals — the queue «Входящие заявки»
+ *     ]]]
+ */
+final class SiteRequests
+{
+    public const PER_VISITOR = 5;
+    public const PER_PHONE = 3;
+    public const PER_DAY = 100;
+    public const TEXT = 3000;
+
+    private const REF = 'skeeks-site:';
+    private const LOCK = 'cms-ai-site-request';
+    private const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+
+    /** `Authorization: Basic` with the number and the secret of the site's client; anything else is 401. */
+    public static function authorize(?string $authorization): void
+    {
+        $pair = preg_match('/^Basic\s+([A-Za-z0-9+\/=]+)$/iD', (string)$authorization, $m) ? explode(':', (string)base64_decode($m[1], true), 2) : [];
+        $client = count($pair) === 2 && $pair[0] === ClientSite::CLIENT_ID ? ClientSite::client() : null;
+        if (!$client || !(int)$client->is_active || !$client->validateSecret($pair[1])) {
+            throw new UnauthorizedHttpException('Заявка не принята.');
+        }
+    }
+
+    /**
+     * $data: `key` — the site's key of this request, a repeat makes nothing; `visitor` — a hash of the visitor's address made by the site,
+     * the address itself is not sent; `text` — the site he wants; `name`, `phone`; `consent` — [accepted: true, document, version];
+     * `page` — the address of the page, `utm` — its marks; both optional.
+     */
+    public static function create(array $data): void
+    {
+        $key = $data['key'] ?? null;
+        $visitor = $data['visitor'] ?? null;
+        if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $key) || !is_string($visitor) || !preg_match('/^[0-9a-f]{16,64}$/D', $visitor)) {
+            throw new BadRequestHttpException('Некорректная заявка.');
+        }
+        $consent = ClientRequests::consent($data['consent'] ?? null);
+        $text = self::words($data['text'] ?? '', self::TEXT, 'Описание сайта слишком длинное: оставьте до ' . self::TEXT . ' знаков.', true);
+        if (mb_strlen($text) < 3) {
+            throw new BadRequestHttpException('Напишите хотя бы пару слов о сайте.');
+        }
+        $name = self::words($data['name'] ?? '', 100, 'Слишком длинное имя.');
+        if ($name === '') {
+            throw new BadRequestHttpException('Напишите, как к вам обращаться.');
+        }
+        $phone = new CmsLeadPhone(['value' => self::words($data['phone'] ?? '', 40, 'Проверьте номер телефона.')]);
+        if ($phone->value === '' || !$phone->validate(['value'])) {
+            throw new BadRequestHttpException('Проверьте номер телефона.');
+        }
+        $page = self::words($data['page'] ?? '', 1000, 'Некорректная заявка.');
+        $page = preg_match('~^https?://[^\s<>"\'\\\\]+$~D', $page) ? $page : '';
+        $utm = [];
+        foreach (self::UTM as $mark) {
+            $value = is_array($data['utm'] ?? null) ? ($data['utm'][$mark] ?? null) : null;
+            if (is_string($value) && mb_check_encoding($value, 'UTF-8') && trim($value) !== '') {
+                $utm[$mark] = mb_substr((string)preg_replace('/\p{C}+/u', ' ', trim($value)), 0, 255);
+            }
+        }
+
+        $db = Yii::$app->db;
+        if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 10)', [':n' => self::LOCK])->queryScalar()) {
+            throw new ConflictHttpException('Не получилось отправить заявку. Повторите через минуту.');
+        }
+        try {
+            // The visitor may have come from another address the second time: the key alone tells the repeat.
+            $today = (int)UnitAccount::parseDay(UnitAccount::format('Y-m-d', time()));
+            if (self::sent()->andWhere(['like', 'l.source_ref', '%:' . strtr($key, ['_' => '\_']), false])->exists()) {
+                return;
+            }
+            $samePhone = self::sent()->innerJoin(['p' => CmsLeadPhone::tableName()], 'p.cms_lead_id = l.id')->andWhere(['p.value' => $phone->value])->andWhere(['>=', 'l.created_at', $today]);
+            // The page opened anew has another key, but the same words with the same phone are the same request.
+            foreach ((clone $samePhone)->select('l.source_data')->column() as $source) {
+                if ((json_decode((string)$source, true)['text'] ?? null) === $text) {
+                    return;
+                }
+            }
+            $config = (array)(Clients::params()['siteRequests'] ?? []);
+            $limit = static fn(string $name, int $default): int => is_numeric($config[$name] ?? null) ? max(0, (int)$config[$name]) : $default;
+            if ((int)(clone $samePhone)->count() >= $limit('perPhone', self::PER_PHONE)
+                || (int)self::sent($visitor . ':')->andWhere(['>=', 'l.created_at', $today])->count() >= $limit('perVisitor', self::PER_VISITOR)) {
+                throw new TooManyRequestsHttpException('Ваши заявки уже у нас, мы ответим. Новую можно отправить завтра.');
+            }
+            if ((int)self::sent()->andWhere(['>=', 'l.created_at', $today])->count() >= $limit('perDay', self::PER_DAY)) {
+                Yii::warning('SkeekS Сайт: the daily limit of requests is reached.', self::class);
+                throw new TooManyRequestsHttpException('Сегодня заявок слишком много. Отправьте, пожалуйста, завтра.');
+            }
+            (new CmsLeadService())->createFromSource([
+                'source_type' => CmsLead::SOURCE_API, 'source_name' => 'SkeekS Сайт', 'source_ref' => self::REF . $visitor . ':' . $key, 'source_url' => $page !== '' ? $page : null,
+                'name' => 'SkeekS Сайт: ' . $name,
+                'description' => "Человек описал сайт:\n" . $text . "\n\nСогласие на обработку данных: " . UnitAccount::format('d.m.Y H:i', $consent['at']) . ', версия «' . $consent['version'] . '», документ ' . $consent['document'],
+                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'consent' => $consent, 'utm' => $utm],
+                'executor_id' => ClientRequests::executor($config['executor'] ?? null),
+                'phones' => [['value' => $phone->value, 'name' => $name]],
+            ]);
+        } finally {
+            $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::LOCK])->queryScalar();
+        }
+    }
+
+    /** ClientRequests::text() with words of its own for a refusal. */
+    private static function words($value, int $length, string $refusal, bool $lines = false): string
+    {
+        try {
+            return ClientRequests::text($value, $length, $lines);
+        } catch (BadRequestHttpException $e) {
+            throw new BadRequestHttpException($refusal);
+        }
+    }
+
+    private static function sent(string $of = ''): Query
+    {
+        return (new Query())->from(['l' => CmsLead::tableName()])->where(['l.source_type' => CmsLead::SOURCE_API])->andWhere(['like', 'l.source_ref', self::REF . $of . '%', false]);
+    }
+}
