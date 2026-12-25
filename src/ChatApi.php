@@ -200,7 +200,7 @@ final class ChatApi
         $units = UnitGate::enabled();
         $tokens = self::showTokens();
         foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id'], 'kind' => null])->andWhere(['not in', 'status', self::ACTIVE])
-            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis'])->all() as $row) {
+            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis', 'free'])->all() as $row) {
             $stat = &$runStats[$row['message_id']];
             if ($tokens) {
                 $stat['tokens'] = ($stat['tokens'] ?? 0) + (int)$row['tokens_input'] + (int)$row['tokens_output'];
@@ -211,7 +211,11 @@ final class ChatApi
                 $stat['cost'] = $row['cost_usd'] === null ? ($stat['cost'] ?? null) : (($stat['cost'] ?? 0) + (float)$row['cost_usd']);
                 $stat['model'] = $row['model'] ? ModelCatalog::title((string)$row['model']) : ($stat['model'] ?? null);
             }
-            if ($units) {
+            if ($units && $row['free'] !== null && !$tokens) {
+                // At the expense of the studio: the person is told so, not how much it was.
+                $stat += ['units' => 0];
+                $stat['free'] = true;
+            } elseif ($units) {
                 $stat['units'] = ($stat['units'] ?? 0) + (int)$row['units'];
                 $stat['unitsEstimated'] = ($stat['unitsEstimated'] ?? false) || $row['units_basis'] === 'time';
                 $stat['unitsUnknown'] = ($stat['unitsUnknown'] ?? false) || $row['units'] === null;
@@ -353,7 +357,10 @@ final class ChatApi
             if (in_array($engine, self::engines($scope['owner_id']), true)) {
                 // A spent limit of the connection next: only here — an order that slips past it is closed by its job (RunJobHandler).
                 EngineLimits::ensure($engine, $model);
-                UnitGate::enabled() && UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
+                // The first site of a client is paid by the studio (SiteBuild): his balance is not asked.
+                if (UnitGate::enabled()) {
+                    SiteBuild::covers($projectId, Space::current(), $build !== null) ? UnitGate::ensurePriced($engine, $model) : UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
+                }
             }
         }
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
@@ -392,7 +399,8 @@ final class ChatApi
                 }
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // Locks: the chat (above), then the account. A chat created before accounting gets its project's account now.
-                $account = UnitGate::accept($scope['site_id'], $chat, (string)$chat['engine'], $model, true, $projectId);
+                $free = $build !== null ? SiteBuild::begin($projectId, $scope['space_deal_id']) : SiteBuild::talk($projectId, $scope['space_deal_id']);
+                $account = $free !== null ? null : UnitGate::accept($scope['site_id'], $chat, (string)$chat['engine'], $model, true, $projectId);
                 $own = UnitGate::remembered($account, $projectId);
                 if ($own !== null && (int)($chat['account_id'] ?? 0) !== $own) {
                     $db->createCommand()->update(self::CHAT, ['account_id' => $own], ['id' => $chatId])->execute();
@@ -418,7 +426,8 @@ final class ChatApi
                 $record = ($data['approval'] ?? null) === Approval::AUTO ? Approval::allow(null, $projectId) : null;
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // The new chat gets the account of its project (nobody else can lock a chat not written yet).
-                $account = UnitGate::accept($scope['site_id'], null, $engine, $model, true, $projectId);
+                $free = SiteBuild::talk($projectId, $scope['space_deal_id']);
+                $account = $free !== null ? null : UnitGate::accept($scope['site_id'], null, $engine, $model, true, $projectId);
                 $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $projectId] + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(),
                     'approval' => $record !== null ? Approval::AUTO : null, 'approval_record' => $record,
@@ -456,7 +465,7 @@ final class ChatApi
                 $changes['title'] = mb_substr($text, 0, 100);
             }
             $db->createCommand()->update(self::CHAT, $changes, ['id' => $chatId])->execute();
-            $runId = self::createRun($chat, $messageId, $requestKey, null);
+            $runId = self::createRun($chat, $messageId, $requestKey, null, $free);
             $once !== null && Approval::once($chatId, $once, $runId);
             $build !== null && $db->createCommand()->update(self::RUN, ['state' => json_encode(['brief' => $build], JSON_THROW_ON_ERROR)], ['id' => $runId])->execute();
             return [$runId, true];
@@ -568,15 +577,16 @@ final class ChatApi
 
     /**
      * A message added to the working run (like a queued message sent at once in the desktop app).
-     * The executor receives it with its next event; one not read before the run ends starts a new run.
+     * The executor receives it with its next event; one not read before the run ends starts a new run. $ours — written by the service (a line of the brief): only such
+     * ones reach a build the studio pays for (RunBridge::notes).
      */
-    public static function steer(int $chatId, int $runId, string $text): array
+    public static function steer(int $chatId, int $runId, string $text, bool $ours = false): array
     {
         $text = trim($text);
         if ($text === '' || mb_strlen($text) > 1800) {
             throw new BadRequestHttpException('Введите сообщение до 1800 символов.');
         }
-        return Yii::$app->db->transaction(function () use ($chatId, $runId, $text) {
+        return Yii::$app->db->transaction(function () use ($chatId, $runId, $text, $ours) {
             self::find($chatId);
             self::lock($chatId);
             $run = (new Query())->from(self::RUN)->where(['id' => $runId, 'chat_id' => $chatId])->one();
@@ -591,8 +601,10 @@ final class ChatApi
             $db->createCommand()->insert(self::MESSAGE, [
                 'chat_id' => $chatId, 'role' => 'user', 'text' => $text, 'created_at' => time(), 'approval' => $run['approval'] ?? null,
             ])->execute();
+            $id = (int)$db->lastInsertID;
             $db->createCommand()->update(self::CHAT, ['updated_at' => time()], ['id' => $chatId])->execute();
-            self::event($run, 'steer', 'Учитываю ваше сообщение');
+            $waits = !$ours && ($run['free'] ?? null) === SiteBuild::BUILD;
+            self::event($run, 'steer', $waits ? 'Отвечу на ваше сообщение после сборки сайта' : 'Учитываю ваше сообщение', $ours ? ['brief' => $id] : null);
             return self::runSummary(self::findRun($runId));
         });
     }
@@ -601,9 +613,11 @@ final class ChatApi
     public static function undelivered(array $run): array
     {
         $state = json_decode($run['state'], true) ?: [];
+        // Lines of the brief given to a build (RunBridge::notes) are not given again to the run of its button.
+        $given = array_merge([], ...array_map(static fn($json) => (array)(json_decode((string)$json, true)['given'] ?? []), (new Query())->from(self::RUN)->where(['message_id' => $run['message_id']])->select('state')->column()));
         $after = max((int)$run['message_id'], (int)($state['delivered'] ?? 0));
         return (new Query())->from(self::MESSAGE)->where(['chat_id' => $run['chat_id'], 'role' => 'user'])
-            ->andWhere(['>', 'id', $after])->select(['id', 'text'])->orderBy('id')->all();
+            ->andWhere(['>', 'id', $after])->andFilterWhere(['not in', 'id', $given])->select(['id', 'text'])->orderBy('id')->all();
     }
 
     /** A follow-up run for messages the finished run never read; the caller holds the chat lock. */
@@ -615,7 +629,13 @@ final class ChatApi
         }
         $last = end($left);
         $chat = (new Query())->from(self::CHAT)->where(['id' => $run['chat_id']])->one();
-        $runId = self::createRun($chat, (int)$last['id'], hash('sha256', 'followup|' . $last['id']), null);
+        $free = SiteBuild::talk((int)$chat['ai_project_id'], Space::of($chat));
+        if (($run['free'] ?? null) !== null && $free === null && ($refusal = UnitGate::refusal((int)$chat['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? ''))['text']) !== null) {
+            // Written during a build the studio pays for: the next run is his own, and he has nothing to pay with. An ordinary follow-up is never refused.
+            self::assistant((int)$chat['id'], 'Сайт собран, а на ваше сообщение ответить не могу: ' . $refusal, null);
+            return;
+        }
+        $runId = self::createRun($chat, (int)$last['id'], hash('sha256', 'followup|' . $last['id']), null, $free);
         self::queue($runId);
     }
 
@@ -639,6 +659,10 @@ final class ChatApi
         $tokens = self::showTokens();
         if ($units) {
             $sum['unitsEstimated'] = "SUM(r.units_basis = 'time')";
+        }
+        if (Space::isClient()) {
+            // What the studio has paid for is not his expense.
+            $sum = ['units' => 'SUM(IF(r.free IS NULL, r.units, 0))'] + $sum;
         }
         $order = $units ? ['units' => SORT_DESC] : ['input' => SORT_DESC];
         $base = static fn() => (new Query())->from(['r' => self::RUN])->innerJoin(['c' => self::CHAT], 'c.id = r.chat_id')
@@ -1011,7 +1035,7 @@ final class ChatApi
         // run's account in this same transaction (UnitGate::debit, `run:<run>` — a run is debited once; locks: the chat
         // held by the caller, then the account).
         $units = RunUnits::settle((int)$run['id'], $text === RunBridge::ANSWER_UNSAVED);
-        UnitGate::debit(self::findRun((int)$run['id']), $units);
+        UnitGate::debit(SiteBuild::settle(self::findRun((int)$run['id']), $attachments || $proposal !== null, $pending), $units);
         self::event($run, $status === 'succeeded' && $pending ? 'waiting' : $status,
             $pending ? 'Ждёт подтверждения.' : ['succeeded' => 'Готово.', 'failed' => 'Ошибка.', 'canceled' => 'Остановлено.'][$status] ?? $status);
         return $messageId;
@@ -1046,7 +1070,7 @@ final class ChatApi
         }
     }
 
-    private static function createRun(array $chat, int $messageId, string $requestKey, ?array $confirmation): int
+    private static function createRun(array $chat, int $messageId, string $requestKey, ?array $confirmation, ?string $free = null): int
     {
         $db = Yii::$app->db;
         $userId = (int)Yii::$app->user->id;
@@ -1063,8 +1087,9 @@ final class ChatApi
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
         $limit = ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60;
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
-        $account = UnitGate::enabled() ? UnitGate::accountFor((int)$chat['site_id'], $chat) : null;
-        $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + [
+        $free ??= SiteBuild::inherited($messageId, $confirmation);
+        $account = !UnitGate::enabled() ? null : ($free !== null ? SiteBuild::account() : UnitGate::accountFor((int)$chat['site_id'], $chat));
+        $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + ($free !== null ? ['free' => $free] : []) + [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
             'engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null, 'status' => 'queued', 'state' => '{}',
@@ -1072,7 +1097,7 @@ final class ChatApi
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
         ] + $mode)->execute();
         $runId = (int)$db->lastInsertID;
-        if (empty($chat['account_id']) && ($own = UnitGate::remembered($account, (int)$chat['ai_project_id'])) !== null) {
+        if ($free === null && empty($chat['account_id']) && ($own = UnitGate::remembered($account, (int)$chat['ai_project_id'])) !== null) {
             $db->createCommand()->update(self::CHAT, ['account_id' => $own], ['id' => $chat['id']])->execute();
         }
         self::event(self::findRun($runId), 'queued', $confirmation ? 'Выполняю подтверждённое действие.' : 'Поручение принято.');
@@ -1175,7 +1200,11 @@ final class ChatApi
         if ($state === null) {
             return null;
         }
-        $state['warning'] = $state['refusal'] === null && $state['connected'] ? UnitNotice::warning($state) : null;
+        if ($state['refusal'] !== null && in_array($state['reason'], ['exhausted', 'reserved'], true) && SiteBuild::covers((int)($chat['ai_project_id'] ?? $project ?? 0), Space::current(), false)) {
+            // His first site: he goes on talking of it whatever his balance is.
+            [$state['refusal'], $state['reason'], $state['free']] = [null, null, true];
+        }
+        $state['warning'] = $state['refusal'] === null && empty($state['free']) && $state['connected'] ? UnitNotice::warning($state) : null;
         $state['serviceLink'] = null;
         $account = $state['connected'] ? UnitGate::accountFor($siteId, $chat, $project) : null;
         if ($account !== null && Projects::isAdmin()) {
