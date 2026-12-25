@@ -12,12 +12,15 @@ namespace skeeks\cms\ai\service;
  *
  * One text serves both audiences: a line that begins with «[сотруднику] » or «[клиенту] » is for one of them. A folder of a skill may have
  * files/ — samples the assistant takes one by one (bridge agentSkillFile). «{{каталог}}» in the text becomes their list, made of the
- * first comment of every file; its order depends on the project, so that sites made of the same samples are not alike.
+ * first comment of every file. The project has its own order, so that sites made of the same samples are not alike, and only its first
+ * few variants of a block are described: a long list is not read by anyone. The rest are named in one line and given all the same.
  */
 final class Skills
 {
     /** A file of a skill: small text only. */
     private const FILE = '~^[a-z0-9-]+(/[a-z0-9-]+){0,2}\.(html|css|md|svg)$~D';
+    /** How many variants of a block are described; a folder that is not here is described whole. */
+    private const SHOWN = ['hero' => 3, 'header' => 2, 'services' => 2, 'prices' => 2, 'works' => 2, 'reviews' => 2, 'faq' => 2, 'contacts' => 2];
     private const MARK = '~^\[(сотруднику|клиенту)\] ?~u';
 
     /** @return array<int, array{name: string, description: string, body: string, files?: string[]}> */
@@ -88,7 +91,7 @@ final class Skills
         return implode("\n", $lines);
     }
 
-    /** «- file — what it is» by folders; within a folder the order is the project's own and does not change from run to run. */
+    /** «- file — what it is» by folders, then the names of the rest; the order is the project's own and does not change from run to run. */
     private static function catalog(string $folder, array $files, int $project): string
     {
         $groups = [];
@@ -97,10 +100,15 @@ final class Skills
             $groups[strpos($file, '/') ? dirname($file) : ''][$file] = preg_match('~^(?:<!--|/\*)\s*(.+?)\s*(?:-->|\*/)~s', $head, $m) ? (string)preg_replace('/\s+/u', ' ', $m[1]) : '';
         }
         $lines = [];
-        foreach ($groups as $group) {
+        foreach ($groups as $name => $group) {
             uksort($group, static fn($a, $b) => strcmp(sha1($project . '|' . $a), sha1($project . '|' . $b)));
-            foreach ($group as $file => $about) {
+            $shown = self::SHOWN[$name] ?? count($group);
+            foreach (array_slice($group, 0, $shown) as $file => $about) {
                 $lines[] = '- `' . $file . '`' . ($about === '' ? '' : ' — ' . $about);
+            }
+            $rest = array_slice($group, $shown);
+            if ($rest) {
+                $lines[] = '- не подошло — ещё ' . implode('; ', array_map(static fn($file, $about) => '`' . $file . '`' . (preg_match('/Кому: ([^.]+)/u', $about, $m) ? ' (' . $m[1] . ')' : ''), array_keys($rest), $rest));
             }
         }
         return implode("\n", $lines);

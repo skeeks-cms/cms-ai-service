@@ -1,4 +1,4 @@
-<!-- «Аппликация» — фото вырезаны цветными фигурами и при прокрутке расходятся в стороны. Кому: дети, творчество, праздники, кафе с характером. Не подходит: строгие и дорогие услуги -->
+<!-- «Аппликация» — фото вырезаны цветными фигурами: при открытии выскакивают по одной, при прокрутке расходятся в стороны. Кому: дети, творчество, праздники, кафе с характером. Не подходит: строгие и дорогие услуги -->
 <style>
 .cut{--c1:#ff6a3d;--c2:#2f6bff;--c3:#ffc928;position:relative;overflow:clip;padding-block:clamp(40px,5vw,72px) clamp(56px,7vw,110px)}
 .cut .in{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(28px,4vw,64px);align-items:center}
@@ -11,8 +11,12 @@
 .cut .b{inset:42% 0 0 34%;border-radius:999px 999px 28px 28px;background:var(--c1)}
 .cut .d{left:2%;bottom:4%;width:30%;aspect-ratio:1;background:var(--c3);clip-path:polygon(50% 0,63% 31%,98% 28%,72% 52%,88% 86%,53% 69%,22% 97%,29% 59%,0 41%,36% 34%)}
 .cut .e{right:2%;top:3%;width:19%;aspect-ratio:1;border-radius:50% 50% 50% 0;background:var(--c1)}
+@media (prefers-reduced-motion:no-preference){
+  .cut .art>*{animation:cut-pop .8s cubic-bezier(.3,1.5,.5,1) var(--w,0s) both}
+  .cut .b{--w:.16s}.cut .d{--w:.42s}.cut .e{--w:.56s}
+  @keyframes cut-pop{from{scale:0;rotate:-35deg}}}
 @supports (animation-timeline:view()){@media (prefers-reduced-motion:no-preference){
-  .cut .art>*{animation:cut-go linear both;animation-timeline:view();animation-range:exit 0% exit 100%}
+  .cut .art>*{animation:cut-pop .8s cubic-bezier(.3,1.5,.5,1) var(--w,0s) both,cut-go linear both;animation-timeline:auto,view();animation-range:normal,exit 0% exit 100%}
   .cut .a{--x:-9%;--y:-6%}.cut .b{--x:8%;--y:16%}.cut .d{--x:-60%;--y:60%;--t:-50deg}.cut .e{--x:60%;--y:-60%;--t:70deg}
   @keyframes cut-go{to{transform:translate(var(--x),var(--y)) rotate(var(--t,0deg))}}}}
 @media (max-width:820px){.cut .in{grid-template-columns:minmax(0,1fr)}}

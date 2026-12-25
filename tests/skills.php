@@ -37,8 +37,12 @@ $ok(count(array_filter(['../SKILL.md', 'hero/../base.css', '/etc/passwd', 'hero'
     && Skills::file(true, 'quick_site', 'site-content', 'base.css') === null && Skills::file(true, null, 'site_build', 'base.css') === null && Skills::file(true, 'quick_site', '../site_build', 'base.css') === null, 'nothing else is given: a path, another skill, a run without a site');
 $order = static function (int $project) use ($by) { preg_match_all('~^- `(hero/[\w-]+\.html)`~mu', $by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], $m); return $m[1]; };
 $first = array_map(static fn($p) => $order($p)[0], range(1, 48));
-$ok($order(5) === $order(5) && count($order(5)) === 8 && count(array_unique($first)) >= 7 && max(array_count_values($first)) < 16, 'the order of samples is the project\'s own: the same for one, no sample is the first for all');
-$ok(preg_match_all('~^- `[\w/.-]+` — .{40,}~mu', $client['site_build']['body']) === count($files), 'every file says in the list what it is and whom it suits');
+$ok($order(5) === $order(5) && count(array_unique($first)) >= 7 && max(array_count_values($first)) < 16, 'the order of samples is the project\'s own: the same for one, no sample is the first for all');
+$ok($order(5) !== [] && count(array_unique($order(5))) === 3, 'only three first screens are described to one project');
+$listed = static function (int $project) use ($by) { preg_match_all('~`([\w-]+(?:/[\w-]+)?\.(?:html|css))`~u', strstr($by(Skills::forRun(true, 'quick_site', $project))['site_build']['body'], '### Файлы'), $m); return $m[1]; };
+$ok(!array_filter([1, 5, 48], static fn($p) => count($listed($p)) !== count($files) || array_diff($files, $listed($p))), 'the rest are named beside them, each file once');
+$ok(!array_filter($texts, static fn($t) => !preg_match('~^(?:<!--|/\*)\s*.{40,}?(?:-->|\*/)~su', $t)), 'every file says what it is and whom it suits');
+$ok(!array_filter($texts, static fn($t, $f) => str_starts_with($f, 'hero/') && !preg_match('/@media \(prefers-reduced-motion:no-preference\)\{\s*\.[\w-]+ [^{]+\{animation:[\w-]+ [\d.]+s/', $t), ARRAY_FILTER_USE_BOTH), 'every first screen moves by itself when it is opened, not only after the scroll');
 $ok(max(array_map(static fn($s) => mb_strlen($s['description']), $client)) <= 230 && mb_strlen($client['site_build']['body']) < 14000, 'what every order carries is short: ' . array_sum(array_map(static fn($s) => mb_strlen($s['name'] . $s['description']) + 5, $client)) . ' characters');
 
 foreach ($texts as $file => $text) {

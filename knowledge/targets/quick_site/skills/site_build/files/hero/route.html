@@ -1,4 +1,4 @@
-<!-- «Маршрут» — линия рисуется вслед за прокруткой и проходит через все остановки от заявки до результата. Кому: туры, доставка, переезды, стройка, услуги в несколько шагов. Не подходит: шагов меньше трёх или порядок не важен -->
+<!-- «Маршрут» — остановки съезжаются к линии при открытии, цвет бежит по ней вслед за прокруткой от заявки до результата. Кому: туры, доставка, переезды, стройка, услуги в несколько шагов. Не подходит: шагов меньше трёх или порядок не важен -->
 <style>
 .way{background:var(--soft);padding-block:clamp(48px,6vw,96px) var(--gap);view-timeline:--way;overflow:clip}
 .way .top{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px clamp(28px,5vw,80px);align-items:end}
@@ -13,6 +13,11 @@
 .way li:last-child{margin-bottom:0}
 .way li p{margin-top:10px}
 .way time,.way .when{display:block;margin-top:14px;font-weight:600}
+@media (prefers-reduced-motion:no-preference){
+  .way svg:not(.go){animation:way-lay 1.8s cubic-bezier(.6,0,.2,1) both}
+  .way li{animation:way-stop .9s cubic-bezier(.16,.8,.2,1) .25s both}.way li:nth-child(even){--x:28vw;animation-delay:.45s}
+  @keyframes way-lay{from{clip-path:inset(-12px -12px 100% -12px)}to{clip-path:inset(-12px)}}
+  @keyframes way-stop{from{translate:var(--x,-28vw) 0}}}
 @supports (animation-timeline:view()){@media (prefers-reduced-motion:no-preference){
   .way .go{animation:way-draw linear both;animation-timeline:--way;animation-range:cover 18% cover 82%}
   @keyframes way-draw{from{clip-path:inset(-12px -12px 100% -12px)}to{clip-path:inset(-12px)}}}}

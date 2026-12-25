@@ -1,4 +1,4 @@
-<!-- «Плёнка» — работы идут лентой вбок, пока посетитель листает вниз; на телефоне ленту двигают пальцем. Кому: мастер, фотограф, дизайнер, архитектор, магазин штучных вещей. Не подходит: меньше четырёх своих фото -->
+<!-- «Плёнка» — работы въезжают справа одна за другой и идут лентой вбок, пока посетитель листает вниз; на телефоне ленту двигают пальцем. Кому: мастер, фотограф, дизайнер, архитектор, магазин штучных вещей. Не подходит: меньше четырёх своих фото -->
 <style>
 .film{background:var(--bg)}
 .film .pin{padding-top:clamp(36px,5vw,72px);overflow:clip}
@@ -9,6 +9,10 @@
 .film li{flex:none;scroll-snap-align:start}
 .film img{height:clamp(300px,58vh,620px);width:auto;max-width:82vw;object-fit:cover;border-radius:var(--card)}
 .film figcaption{display:flex;justify-content:space-between;gap:16px;padding-top:12px;font-size:16px}
+@media (prefers-reduced-motion:no-preference){
+  .film li{animation:film-in 1.1s cubic-bezier(.16,.8,.2,1) both}
+  .film li:nth-child(2){animation-delay:.1s}.film li:nth-child(3){animation-delay:.2s}.film li:nth-child(n+4){animation-delay:.3s}
+  @keyframes film-in{from{translate:70vw 0}}}
 @supports (animation-timeline:view()){@media (min-width:901px) and (prefers-reduced-motion:no-preference){
   .film{view-timeline:--film;height:320vh}
   .film .pin{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;justify-content:center;padding-block:24px}
