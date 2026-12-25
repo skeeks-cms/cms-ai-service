@@ -42,11 +42,13 @@ $phones = static fn(CmsLead $lead): array => array_map(static fn($p) => preg_rep
 
 $before = array_map(static fn(CmsLead $l): int => (int)$l->id, $leads());
 $former = CmsOauthClient::find()->andWhere(['client_id' => ClientSite::CLIENT_ID])->asArray()->one();
+$formerOwn = CmsOauthClient::find()->andWhere(['client_id' => ClientSite::SITE_CLIENT_ID])->asArray()->one();
 $jar = tempnam(sys_get_temp_dir(), 'site-request-');
 $new = static fn(): array => array_values(array_filter($leads(), static fn(CmsLead $l): bool => !in_array((int)$l->id, $before, true)));
 $exit = 0;
 try {
     $secret = (string)ClientSite::save($former ? null : ['http://localhost:8085/login/callback'], true);
+    $own = (string)ClientSite::save($formerOwn ? null : ['http://localhost:8086/ai/return'], true, ClientSite::SITE_CLIENT_ID);
     $site = 'Basic ' . base64_encode(ClientSite::CLIENT_ID . ':' . $secret);
     // Every run is another visitor with another phone: requests of the runs before are counted by the limits of the day.
     $visitor = bin2hex(random_bytes(16));
@@ -65,6 +67,8 @@ try {
     CmsOauthClient::updateAll(['is_active' => 0], ['client_id' => ClientSite::CLIENT_ID]);
     $ok($send()['status'] === 401, 'the client is switched off — refused');
     CmsOauthClient::updateAll(['is_active' => 1], ['client_id' => ClientSite::CLIENT_ID]);
+    $other = 'Basic ' . base64_encode(ClientSite::SITE_CLIENT_ID . ':' . $own);
+    $ok($send(['text' => ''], $other)['status'] === 400 && $send([], 'Basic ' . base64_encode(ClientSite::SITE_CLIENT_ID . ':' . $secret))['status'] === 401, 'the second site of ours is told by its own secret, not by the one of the first');
     $ok($http('/ai-client/site-request', $site, null, 'GET')['status'] === 405, 'not by GET');
     $ok($http('/ai-client/sidebar', $site, null, 'GET')['status'] === 401 && $http('/ai-client/request', $site, $ask)['status'] === 401, 'the secret of the site opens no other operation');
 
@@ -131,8 +135,10 @@ try {
     foreach ($new() as $lead) {
         $lead->delete();
     }
-    CmsOauthClient::deleteAll(['client_id' => ClientSite::CLIENT_ID]);
-    $former && $db->createCommand()->insert(CmsOauthClient::tableName(), $former)->execute();
+    CmsOauthClient::deleteAll(['client_id' => array_keys(ClientSite::CLIENTS)]);
+    foreach (array_filter([$former, $formerOwn]) as $row) {
+        $db->createCommand()->insert(CmsOauthClient::tableName(), $row)->execute();
+    }
     @unlink($jar);
 }
 exit($exit);

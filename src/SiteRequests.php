@@ -44,7 +44,7 @@ final class SiteRequests
     public static function authorize(?string $authorization): void
     {
         $pair = preg_match('/^Basic\s+([A-Za-z0-9+\/=]+)$/iD', (string)$authorization, $m) ? explode(':', (string)base64_decode($m[1], true), 2) : [];
-        $client = count($pair) === 2 && $pair[0] === ClientSite::CLIENT_ID ? ClientSite::client() : null;
+        $client = count($pair) === 2 ? ClientSite::client($pair[0]) : null;
         if (!$client || !(int)$client->is_active || !$client->validateSecret($pair[1])) {
             throw new UnauthorizedHttpException('Заявка не принята.');
         }

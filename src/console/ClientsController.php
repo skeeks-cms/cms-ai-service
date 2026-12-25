@@ -24,10 +24,12 @@ class ClientsController extends Controller
     public ?string $redirect = null;
     /** Make another secret; the former one stops at once. */
     public bool $newSecret = false;
+    /** Which of our sites: a number of ClientSite::CLIENTS. */
+    public string $client = ClientSite::CLIENT_ID;
 
     public function options($actionID)
     {
-        return array_merge(parent::options($actionID), ['open-type' => ['apply'], 'site' => ['redirect', 'newSecret']][$actionID] ?? []);
+        return array_merge(parent::options($actionID), ['open-type' => ['apply'], 'site' => ['redirect', 'newSecret', 'client']][$actionID] ?? []);
     }
 
     /**
@@ -63,14 +65,14 @@ class ClientsController extends Controller
     public function actionSite(): int
     {
         try {
-            $client = ClientSite::client();
+            $client = ClientSite::client($this->client);
             $uris = $this->redirect === null ? null : array_values(array_filter(array_map('trim', explode(',', $this->redirect))));
-            $secret = $uris !== null || $this->newSecret || !$client ? ClientSite::save($uris, $this->newSecret) : null;
+            $secret = $uris !== null || $this->newSecret || !$client ? ClientSite::save($uris, $this->newSecret, $this->client) : null;
         } catch (\yii\base\InvalidArgumentException $e) {
             $this->stderr($e->getMessage() . "\n");
             return ExitCode::USAGE;
         }
-        $client = ClientSite::client();
+        $client = ClientSite::client($this->client);
         $this->stdout('Клиент: ' . $client->client_id . ((int)$client->is_active ? '' : ' (выключен)') . "\nПраво: " . implode(' ', $client->getScopes()) . "\nАдреса возврата: " . implode(', ', $client->getRedirectUris()) . "\n");
         if ($secret !== null) {
             $this->stdout("Секрет (показывается один раз, сохраните в настройках сайта): $secret\n");

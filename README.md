@@ -697,7 +697,7 @@ php yii cms-ai-units/deal-type
 
 ### Заявка гостя (`SiteRequests`)
 
-Операция `site-request` (`docs/client-api.md`, «Заявка гостя») для страницы `skeeks-site.ru`. Отличия от `ClientRequests`: человека нет, поэтому подписывается сам сайт (клиент `skeeks-ai-site`), а телефон становится контактом сделки, как в любой публичной форме. `source_ref` = `skeeks-site:<хеш адреса>:<ключ>`, источник — «SkeekS Сайт».
+Операция `site-request` (`docs/client-api.md`, «Заявка гостя») для страницы `skeeks-site.ru`. Отличия от `ClientRequests`: человека нет, поэтому подписывается сам сайт (`ClientSite::CLIENTS`: у `skeeks-ai.ru` номер `skeeks-ai-site`, у `skeeks-site.ru` — `skeeks-site`; секрет у каждого свой, заводит `cms-ai-client/site --client=skeeks-site --redirect=https://skeeks-site.ru/ai/return`), а телефон становится контактом сделки, как в любой публичной форме. `source_ref` = `skeeks-site:<хеш адреса>:<ключ>`, источник — «SkeekS Сайт».
 
 Настройки — `cmsAi.client.siteRequests`: `perVisitor` 5, `perPhone` 3, `perDay` 100 в сутки, `executor` — ответственный (пусто — очередь «Входящие заявки»). Пределы считаются под общей блокировкой, одновременные заявки вместе их не обходят. Проверка — `tests/site-request-http.php`.
 
