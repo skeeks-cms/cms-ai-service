@@ -84,7 +84,7 @@ final class SiteLook
         'fir' => ['dark' => true, 'hue' => 'green', 'moods' => ['calm', 'warm'], 'say' => 'глубокая хвоя фоном, светлый текст, цвет лишайника на действии'],
         'cobalt' => ['dark' => false, 'hue' => 'blue', 'moods' => ['tech', 'loud', 'strict'], 'say' => 'чистый кобальт большими полями рядом с белым, без градиентов'],
         'berry' => ['dark' => false, 'hue' => 'red', 'moods' => ['warm', 'playful', 'classic'], 'say' => 'спелая ягода и бледно-розовый, тёмный текст с вишнёвым оттенком'],
-        'sunflower' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['loud', 'playful'], 'say' => 'жёлтое поле во весь экран и чёрный текст, белое только внутри блоков'],
+        'sunflower' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['loud', 'playful', 'warm'], 'say' => 'жёлтое поле во весь экран и чёрный текст, белое только внутри блоков'],
         'night' => ['dark' => true, 'hue' => 'blue', 'moods' => ['strict', 'tech', 'calm'], 'say' => 'ночной синий фон, серо-голубой текст, тёплый огонёк на действии'],
         'clay' => ['dark' => false, 'hue' => 'orange', 'moods' => ['warm', 'classic'], 'say' => 'обожжённая глина полем, светлый песок, текст цвета мокрой земли'],
         'mint' => ['dark' => false, 'hue' => 'green', 'moods' => ['calm', 'playful', 'tech'], 'say' => 'светлая мята и тёмная бутылочная зелень, без бежевого'],
@@ -92,7 +92,8 @@ final class SiteLook
         'steel' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['strict', 'tech'], 'say' => 'светлая сталь, графит, сигнальный оранжевый только там, где нажимают'],
         'lilac' => ['dark' => false, 'hue' => 'violet', 'moods' => ['playful', 'calm'], 'say' => 'бледная сирень и густой фиолетовый текст, лимонный на действии'],
         'coal' => ['dark' => true, 'hue' => 'neutral', 'moods' => ['loud', 'strict'], 'say' => 'тёплый уголь, белый текст, одно большое цветное поле из предмета сайта'],
-        'sea' => ['dark' => false, 'hue' => 'blue', 'moods' => ['calm', 'warm'], 'say' => 'морская вода и мокрый песок, действие — цвета буя'],
+        'sea' => ['dark' => false, 'hue' => 'blue', 'moods' => ['calm'], 'say' => 'морская вода и мокрый песок, действие — цвета буя'],
+        'honey' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['warm', 'calm', 'classic'], 'say' => 'гречишный мёд большим полем, топлёное молоко рядом, каштановый текст, вишня на действии'],
         'tomato' => ['dark' => false, 'hue' => 'red', 'moods' => ['loud', 'playful', 'warm'], 'say' => 'томатный красный полями, белый и тёмно-зелёный, без кремового'],
     ];
 
