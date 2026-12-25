@@ -103,8 +103,8 @@ final class ClientRequests
         return $type === CmsLead::SOURCE_API && preg_match('/^' . preg_quote(self::REF, '/') . '([1-9][0-9]{0,9}):[A-Za-z0-9_-]{16,64}$/D', $ref, $m) ? (int)$m[1] : null;
     }
 
-    /** The consent as it is kept in the deal; the time is ours. Without it there is no request. */
-    private static function consent($consent): array
+    /** The consent as it is kept in the deal; the time is ours. Without it there is no request. SiteRequests uses it too, with text() and executor(). */
+    public static function consent($consent): array
     {
         $document = is_array($consent) ? self::text($consent['document'] ?? '', 300) : '';
         $version = is_array($consent) ? self::text($consent['version'] ?? '', 50) : '';
@@ -115,7 +115,7 @@ final class ClientRequests
     }
 
     /** One line (or, with $lines, several) of plain text; longer or not a text — refused, never cut in silence. */
-    private static function text($value, int $length, bool $lines = false): string
+    public static function text($value, int $length, bool $lines = false): string
     {
         if ($value === null) {
             return '';
@@ -143,7 +143,7 @@ final class ClientRequests
         return (new Query())->from(CmsLead::tableName())->where(['source_type' => CmsLead::SOURCE_API])->andWhere($prefix ? ['like', 'source_ref', $ref . '%', false] : ['source_ref' => $ref]);
     }
 
-    private static function executor($id): ?int
+    public static function executor($id): ?int
     {
         if (!is_numeric($id) || (int)$id <= 0) {
             return null;

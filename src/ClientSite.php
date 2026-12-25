@@ -26,6 +26,10 @@ use yii\web\UnauthorizedHttpException;
 final class ClientSite
 {
     public const CLIENT_ID = 'skeeks-ai-site';
+    /** The page «SkeekS Сайт» (skeeks-site.ru): an installation of its own, so a number and a secret of its own. */
+    public const SITE_CLIENT_ID = 'skeeks-site';
+    /** Our own sites with the chat: the constant clients of this package, number => name. No other client opens the interface. */
+    public const CLIENTS = [self::CLIENT_ID => 'SkeekS AI', self::SITE_CLIENT_ID => 'SkeekS Сайт'];
     public const RESOURCE = 'skeeks-ai';
     public const ROUTE = '/ai-client';
     public const SCOPE = 'skeeks-ai.chat';
@@ -69,7 +73,7 @@ final class ClientSite
         $token = preg_match('/^Bearer\s+(\S+)$/iD', (string)$authorization, $m) ? CmsOauthAccessToken::findActiveByToken($m[1]) : null;
         // A token without a resource is of the time before resources: it is for REST and MCP only.
         if (!$token || !$token->resource || !$token->isForResource(self::resourceUri()) || !$token->hasScope(self::SCOPE)
-            || !$token->client || $token->client->client_id !== self::CLIENT_ID || !(int)$token->client->is_active || !$token->cmsUser || !$token->cmsUser->is_active) {
+            || !$token->client || !isset(self::CLIENTS[$token->client->client_id]) || !(int)$token->client->is_active || !$token->cmsUser || !$token->cmsUser->is_active) {
             throw new UnauthorizedHttpException('Войдите снова.');
         }
         return $token;
@@ -89,9 +93,9 @@ final class ClientSite
 
     // ---------- the console ----------
 
-    public static function client(): ?CmsOauthClient
+    public static function client(string $id = self::CLIENT_ID): ?CmsOauthClient
     {
-        return CmsOauthClient::find()->andWhere(['client_id' => self::CLIENT_ID])->one();
+        return isset(self::CLIENTS[$id]) ? CmsOauthClient::find()->andWhere(['client_id' => $id])->one() : null;
     }
 
     /**
@@ -100,9 +104,12 @@ final class ClientSite
      *
      * @param string[]|null $redirectUris exact addresses; https only, http — a computer's own address on a stand
      */
-    public static function save(?array $redirectUris, bool $newSecret): ?string
+    public static function save(?array $redirectUris, bool $newSecret, string $id = self::CLIENT_ID): ?string
     {
-        $client = self::client();
+        if (!isset(self::CLIENTS[$id])) {
+            throw new InvalidArgumentException('Нет такого сайта: ' . $id . '. Есть: ' . implode(', ', array_keys(self::CLIENTS)) . '.');
+        }
+        $client = self::client($id);
         if ($redirectUris === null && !$client) {
             throw new InvalidArgumentException('Укажите адрес возврата: --redirect=https://…');
         }
@@ -113,7 +120,7 @@ final class ClientSite
                 throw new InvalidArgumentException('Адрес возврата должен начинаться с https:// и быть без логина и решётки: ' . $uri);
             }
         }
-        $client ??= new CmsOauthClient(['client_id' => self::CLIENT_ID, 'name' => 'SkeekS AI', 'created_at' => time(), 'is_active' => 1]);
+        $client ??= new CmsOauthClient(['client_id' => $id, 'name' => self::CLIENTS[$id], 'created_at' => time(), 'is_active' => 1]);
         $secret = $client->isNewRecord || $newSecret ? Yii::$app->security->generateRandomString(48) : null;
         if ($redirectUris !== null) {
             $client->redirect_uris = Json::encode(array_values(array_unique($redirectUris)));

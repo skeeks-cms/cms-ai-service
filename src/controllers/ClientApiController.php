@@ -17,6 +17,7 @@ use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\ProjectTargets;
 use skeeks\cms\ai\service\Reverts;
+use skeeks\cms\ai\service\SiteRequests;
 use skeeks\cms\ai\service\Workspace;
 use skeeks\cms\oauth2\models\CmsOauthAccessToken;
 use Yii;
@@ -58,6 +59,8 @@ final class ClientApiController extends Controller
         'project-create' => ['POST', true], 'project-update' => ['POST', true], 'project-archive' => ['POST', true], 'project-unarchive' => ['POST', true], 'project-delete' => ['POST', true],
         'project-restore' => ['POST', true], 'project-member-add' => ['POST', true], 'project-member-remove' => ['POST', true], 'project-site' => ['POST', true], 'project-settings-save' => ['POST', true],
     ];
+    /** The only operation without a person's key (SiteRequests). */
+    private const SITE_REQUEST = 'site-request';
     /** A JSON body; files come apart from it. */
     private const BODY = 262144;
     /** A file uploaded into a project or a draft, as in the window of an employee. */
@@ -81,6 +84,9 @@ final class ClientApiController extends Controller
             Yii::$app->user->enableAutoLogin = false;
             // The site's own components have looked for a session before us; nothing of it goes back.
             $response->cookies->removeAll();
+            if ($op === self::SITE_REQUEST) {
+                return $this->siteRequest();
+            }
             $this->token = ClientSite::token(Yii::$app->request->headers->get('Authorization'));
             Yii::$app->user->setIdentity($this->token->cmsUser);
             $this->token->touchLastUsed();
@@ -105,6 +111,17 @@ final class ClientApiController extends Controller
             Yii::error($e, self::class);
             return $this->refusal(500, null, '');
         }
+    }
+
+    /** A request of a guest: there is no person, the site itself is told by its secret. It makes a deal and reads nothing. */
+    private function siteRequest(): array
+    {
+        if (!Yii::$app->request->isPost) {
+            throw new MethodNotAllowedHttpException('Метод не подходит для этой операции.');
+        }
+        SiteRequests::authorize(Yii::$app->request->headers->get('Authorization'));
+        SiteRequests::create($this->body());
+        return ['accepted' => true];
     }
 
     /** {error, code}: words for the person and a code for the site; technical words never leave (ClientText). */
