@@ -108,6 +108,8 @@ try {
     $first = $say($g, "Открываем кофейню, звоните $phone, почта lena@example.org, телеграм @lena_zerno");
     $sent = json_encode($seen()['seen'], JSON_UNESCAPED_UNICODE);
     $ok($first['status'] === 200 && !preg_match('/900|0000003|lena/', $sent) && str_contains($sent, '[телефон 1]') && str_contains($sent, '[почта 1]') && str_contains($sent, '[мессенджер 1]'), 'телефон, почта и мессенджер к модели не ушли, на их месте метки', $first);
+    $order = json_decode($seen()['seen'][0]['messages'][1]['content'], true);
+    $ok(count($order['missing']) === 1 && str_contains($order['missing'][0], 'kind'), 'сначала — что это за сайт', $order);
     $ok(str_contains($sent, '19 990') && !preg_match('/tools|SkeekS AI|cms_/', $sent), 'модели даны условия с сайта, инструментов и слов о CRM нет');
     $ok($last($first) === "Записано. Где вы и когда открыты? Ваш телефон $phone." && $row($first, 'contact.phone') === $phone && $row($first, 'contact.messenger') === '@lena_zerno' && $first['json']['talk']['options'] === ['Расскажу'], 'человеку метки не видны: в реплике и списке настоящее', $first);
     $ok($first['json']['talk']['ready'] === false && $first['json']['talk']['missing'] && $first['json']['talk']['phone'] === $phone, 'чего не хватает, решила программа');
@@ -117,13 +119,34 @@ try {
     $script($answer(['set' => ['contact.hours' => '8:00–20:00', 'contact.address' => 'Тестовая улица, 5'], 'reply' => 'Записано. Чем вы не похожи на соседей?', 'ask' => ['about.different'], 'done' => true]));
     $second = $say($g, 'Тестовая улица, 5, с восьми до восьми');
     $ok($row($second, 'contact.hours') === '8:00–20:00' && $row($second, 'contact.address') === 'Тестовая улица, 5' && $second['json']['talk']['ready'] === true && $second['json']['talk']['finish'] === false, 'пересказ принят, нужное собрано, ещё спрошено о своём', $second);
-    $script($answer(['set' => ['about.different' => 'Сами обжариваем', 'photos' => 'none'], 'reply' => 'Собрано достаточно, проверьте.']));
-    $third = $say($g, 'Сами обжариваем зерно, фото нет');
+    $script($answer(['set' => ['about.different' => 'Сами обжариваем', 'content.facts' => ['Пирожные печёт мама'], 'photos' => 'none'], 'reply' => 'Собрано достаточно, проверьте.']));
+    $third = $say($g, 'Сами обжариваем зерно, пирожные печёт мама, фото нет');
     $ok($third['json']['talk']['finish'] === true && count($third['json']['talk']['messages']) === 6 && $third['json']['talk']['left'] === 17, 'собрано: пора показать список', $third);
     $ok($call(['op' => 'state', 'key' => $g['key']])['json']['talk']['messages'] === $third['json']['talk']['messages'], 'обновление страницы: тот же разговор по ключу');
     foreach (['чужой' => $key(), 'короткий' => 'abc', 'список' => ['a']] as $what => $alien) {
         $ok($call(['op' => 'save', 'key' => $alien, 'field' => 'about.name', 'value' => 'x'])['body'] === $call(['op' => 'send', 'key' => $key()])['body'], "ключ $what: ответ тот же, что у несуществующего");
     }
+
+    // ---------- the order of questions, everything said is seen ----------
+    $order = json_decode($seen()['seen'][1]['messages'][3]['content'], true)['missing'] ?? null;
+    $ok($order === ['адрес, чтобы гости доехали (contact.address)', 'часы работы, чтобы не приехали к закрытой двери (contact.hours)'], 'модели сказано, чего не хватает', $order);
+    $blank = ['kind' => 'venue'] + \skeeks\cms\ai\service\SiteBrief::blank();
+    $state = static fn(array $brief, array $asks = []): array => \skeeks\cms\ai\service\SiteTalkRules::state($brief, $asks);
+    $ok(array_map(static fn(string $m): string => (string)preg_replace('/^.*\(([\w.]+).*$/u', '$1', $m), $state($blank)['missing']) === ['about.what', 'contact.address', 'contact.hours', 'contact.phone'], 'порядок: суть дела, адрес, часы, связь — последней', $state($blank)['missing']);
+    $said = static fn(array $fields): array => \skeeks\cms\ai\service\SiteBrief::merge(['kind' => 'company'] + \skeeks\cms\ai\service\SiteBrief::blank(), ['set' => array_map(static fn($f, $v): array => ['field' => $f, 'value' => $v, 'from' => 'said'], array_keys($fields), $fields)])[0];
+    $ok(str_contains($state($said(['about.what' => 'Крыши']))['next'], 'about.different') && str_contains($state($said(['about.what' => 'Крыши', 'about.different' => 'Сами']))['next'], 'contact.phone'), 'у компании сначала о своём, потом связь');
+    $lines = ['goal.action' => 'call', 'photos' => 'own', 'look.tone' => 'dark', 'look.mood' => ['warm'], 'look.samples' => ['https://example.org'], 'shop.needs' => ['cart'], 'shop.showcase' => 'yes'];
+    foreach (\skeeks\cms\ai\service\SiteTalkRules::FIELDS as $field) {
+        $value = $lines[$field] ?? (preg_match('/^content\.(?!date)/', $field) ? [['title' => 'Своё ' . $field]] : 'Своё ' . $field);
+        // Of any kind of site but the fitting one it would be hidden: «other» has nothing out of place.
+        $brief = ['kind' => 'other'] + \skeeks\cms\ai\service\SiteBrief::blank();
+        [$brief, $told] = \skeeks\cms\ai\service\SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => $value, 'from' => 'said']]]);
+        $shown = array_column(\skeeks\cms\ai\service\SiteBrief::card($brief), 'value', 'field');
+        if ($told || ($shown[$field] ?? null) !== \skeeks\cms\ai\service\SiteBrief::show($field, $brief['fields'][$field]['v'])) {
+            $ok(false, "поле {$field} записано, а на карточке его нет", [$told, $shown]);
+        }
+    }
+    $ok(true, 'всё, что можно записать со слов человека, видно на карточке');
 
     // ---------- the lines ----------
     $r = $call(['op' => 'save', 'key' => $g['key'], 'field' => 'contact.phone', 'value' => '12-34-56']);
@@ -155,7 +178,7 @@ try {
     $text = (string)$lead->description;
     $data = is_array($lead->source_data) ? $lead->source_data : json_decode((string)$lead->source_data, true);
     $ok(str_contains($text, 'Адрес: Тестовая улица, 5') && str_contains($text, 'Телефон: ' . $phone) && !str_contains($text, 'Открываем кофейню, звоните') && !str_contains($text, '[телефон') && !str_contains($text, 'Главное действие'), 'в сделке бриф с настоящими контактами, без переписки и без решённого за человека', $text);
-    $ok(str_contains($text, 'Чем отличается: Сами обжариваем') && $row($third, 'about.different') === 'Сами обжариваем', 'чем отличается — и в списке, и в сделке', $text);
+    $ok(str_contains($text, 'Чем отличается: Сами обжариваем') && $row($third, 'about.different') === 'Сами обжариваем' && str_contains($text, 'Факты: Пирожные печёт мама') && $row($third, 'content.facts') === 'Пирожные печёт мама', 'чем отличается и факты — и в списке, и в сделке', $text);
     $ok($data['brief']['fields']['contact.hours']['v'] === '8:00–20:00' && $data['brief']['kind'] === 'venue' && $data['talk_consent']['version'] === '25.12.2026' && $data['consent']['version'] === '19.11.2026' && $lead->utm_source === 'test', 'бриф по схеме SiteBrief, оба согласия и метки рекламы', $data);
     $ok(CmsLeadEmail::find()->andWhere(['cms_lead_id' => $lead->id, 'value' => 'lena@example.org'])->exists() && !CmsLeadPhone::find()->andWhere(['cms_lead_id' => $lead->id])->exists(), 'почты вместо телефона достаточно');
     $ok($db->createCommand('SELECT data FROM ' . SiteTalk::TABLE . ' WHERE state = "sent"')->queryScalar() === null && $call(['op' => 'state', 'key' => $g['key']])['json']['talk'] === ['state' => 'sent'], 'после отправки слова стёрты сразу');

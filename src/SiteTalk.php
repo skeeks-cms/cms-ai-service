@@ -235,7 +235,7 @@ final class SiteTalk
         $row = self::hold($row, $key);
         try {
             $talk = self::open($row, $key);
-            $missing = array_column(SiteBrief::missing($talk['brief'])['blocking'], 'why');
+            $missing = array_column(SiteTalkRules::missing($talk['brief']), 'why');
             $said = implode("\n\n", array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
             // What the person has put in the form is his last word; by itself the talk goes only when the brief is not ready.
             $own = self::words($data['text'] ?? '', self::TOTAL + 2000, 'Слишком длинное описание.', true);
@@ -511,7 +511,7 @@ final class SiteTalk
         foreach ($lost as $field => $why) {
             $soft[] = $field . ' не записано: ' . $why . '. Человек этого не говорил — убери из set и из reply. Сказал неясно — не пиши, что записано, а переспроси только об этом и назови поле в ask.';
         }
-        $missing = SiteBrief::missing($brief)['blocking'];
+        $missing = SiteTalkRules::missing($brief);
         if ($missing && (!empty($answer['done']) || preg_match('/(всё|все|собран\p{L}*|достаточно)[^.!?]{0,30}(собран|достаточно|готово|провер)/ui', $reply))) {
             $soft[] = 'Ещё не собрано: ' . implode('; ', array_column($missing, 'why')) . '. Не говори, что всё готово.';
         }
@@ -543,7 +543,7 @@ final class SiteTalk
         if ($fields) {
             return ['Уточните, пожалуйста: ' . implode('; ', array_map(static fn(string $f): string => SiteBrief::title($f) . (isset(SiteTalkRules::EXAMPLES[$f]) ? ', например «' . SiteTalkRules::EXAMPLES[$f] . '»' : ''), $fields)) . '.', $fields];
         }
-        $missing = array_values(array_filter(SiteBrief::missing($talk['brief'])['blocking'], static fn(array $m): bool => $m['fields'] === ['kind'] || max(array_map(static fn(string $f): int => $talk['asks'][$f] ?? 0, $m['fields'])) < 2));
+        $missing = array_values(array_filter(SiteTalkRules::missing($talk['brief']), static fn(array $m): bool => $m['fields'] === ['kind'] || max(array_map(static fn(string $f): int => $talk['asks'][$f] ?? 0, $m['fields'])) < 2));
         if ($missing) {
             return [$missing[0]['fields'] === ['kind'] ? 'Расскажите, пожалуйста, для чего нужен сайт: о вас, о компании, о заведении, магазин или событие?' : 'Чтобы собрать сайт, не хватает: ' . $missing[0]['why'] . '. Напишите, пожалуйста.', $missing[0]['fields'] === ['kind'] ? [] : [$missing[0]['fields'][0]]];
         }
@@ -640,18 +640,10 @@ final class SiteTalk
 
     // ---------- the page ----------
 
-    /** The card of the brief and what the card of a project leaves out (what is of its own, facts, for whom): here the person has no other place to see it. */
+    /** The card of the brief with the real contacts. */
     private static function rows(array $talk): array
     {
-        $rows = SiteBrief::card($talk['brief']);
-        $there = array_column($rows, 'field');
-        foreach ($talk['brief']['kind'] === null ? [] : SiteBrief::current($talk['brief']) as $field => $f) {
-            if ($f['v'] !== null && !in_array($field, $there, true) && $field !== 'goal.words') {
-                $rows[] = ['field' => $field, 'title' => mb_convert_case(mb_substr(SiteBrief::title($field), 0, 1), MB_CASE_UPPER) . mb_substr(SiteBrief::title($field), 1), 'value' => SiteBrief::show($field, $f['v']), 'by' => $f['from'],
-                    'edit' => str_starts_with($field, 'about.') ? 'text' : null] + (isset($f['note']) ? ['note' => $f['note']] : []);
-            }
-        }
-        return SiteContacts::showAll($rows, $talk['marks']);
+        return SiteContacts::showAll(SiteBrief::card($talk['brief']), $talk['marks']);
     }
 
     private static function view(array $row, array $talk): array
@@ -660,7 +652,7 @@ final class SiteTalk
             return ['state' => $row['state']];
         }
         $brief = $talk['brief'];
-        $missing = SiteBrief::missing($brief)['blocking'];
+        $missing = SiteTalkRules::missing($brief);
         $last = $talk['messages'] ? end($talk['messages']) : null;
         // A question the person has just been asked is still open: the list must not come instead of his answer.
         $asked = static fn(string $field): int => ($talk['asks'][$field] ?? 0) - (in_array($field, $last['ask'] ?? [], true) ? 1 : 0);

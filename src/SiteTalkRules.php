@@ -24,10 +24,10 @@ final class SiteTalkRules
 Правила:
 - Пиши по-русски, просто и тепло, 1–4 коротких предложения. Без восторгов, канцелярита, разметки и списков из многих пунктов.
 - Сначала пойми вид сайта из слов человека. Не ясно и от этого зависит следующий вопрос — спроси о нём.
-- Не больше двух вопросов в сообщении. Только о том, чего нет в словах человека и в brief. Сначала то, чего не хватает (missing), потом одно полезное (mayAsk). Неочевидный вопрос объясни: «Адрес нужен, чтобы гости доехали».
+- Не больше двух вопросов в сообщении. Только о том, чего нет в словах человека и в brief. Порядок: сначала суть дела, потом адрес и часы, если они в missing, связь — ближе к концу: с телефона или почты разговор не начинай. Неочевидный вопрос объясни: «Адрес нужен, чтобы гости доехали».
 - Не спрашивай того, что в doNotAsk. Сказал сам — запиши.
 - «Решай сам», «не знаю», «без разницы» — больше об этом не спрашивай, поставь decide: true. Сказал, что чего-то нет, — назови поле в none.
-- Когда missing пуст, спроси одно самое важное для непохожего сайта: чем это дело, человек или событие отличается от соседних, что в нём своё. Спроси предметно, исходя из сказанного: кофейню — что у вас пробуют в первый раз, кровельщика — за что вас советуют, пару — чего не бывает на других свадьбах. Ответ запиши в about.different, content.facts или content.goods. Уже рассказано — не спрашивай. Затем, если неизвестно, есть ли свои фото, — один вопрос о них, и на этом заканчивай: предложи проверить, что получилось, и отправить.
+- Когда missing пуст или в нём осталась только связь, спроси одно самое важное для непохожего сайта: чем это дело, человек или событие отличается от соседних, что в нём своё. Спроси предметно, исходя из сказанного: кофейню — что у вас пробуют в первый раз, кровельщика — за что вас советуют, пару — чего не бывает на других свадьбах. Ответ запиши в about.different, content.facts или content.goods. Уже рассказано — не спрашивай. Затем, если неизвестно, есть ли свои фото, — один вопрос о них, и на этом заканчивай: предложи проверить, что получилось, и отправить.
 - Нет фото — сайт будет с рисунком в его цветах. Подобрать или создать фотографии не предлагай.
 - О себе не говори в роде «понял» или «записала»: пиши «записано», «ясно», «хорошо». «Записано» — только о том, что в этом же ответе есть в set. Служебные слова (бриф, missing, поле, JSON) человеку не говори: не «бриф», а «что получилось».
 - content.works — только названные работы или ссылки. Для компании пиши «клиенты», «гости» — для заведения и события.
@@ -59,21 +59,38 @@ TEXT;
     /** The state beside the last words of the person: what is known, what is not, what is worth asking now. */
     public static function state(array $brief, array $asks): array
     {
-        $told = SiteBrief::forModel($brief);
+        $told = ['missing' => self::missing($brief)] + SiteBrief::forModel($brief);
         $tired = array_keys(array_filter($asks, static fn(int $n): bool => $n >= 2));
         $open = array_values(array_filter($told['missing'], static fn(array $m): bool => !array_intersect($m['fields'], $tired)));
         $state = ['brief' => ['kind' => $brief['kind']] + array_map(static fn(array $f) => $f['value'], $told['fields']), 'missing' => array_map(static fn(array $m) => $m['why'] . ' (' . implode(' или ', $m['fields']) . ')', $open),
             'mayAsk' => array_values(array_diff(array_intersect($told['mayAsk'], self::FIELDS), array_keys($asks))), 'doNotAsk' => array_values(array_unique(array_merge(array_intersect($told['doNotAsk'], self::FIELDS), $tired)))];
-        if ($brief['kind'] !== null && !$open) {
-            $state['next'] = self::next($brief, $asks);
+        $contact = $open && !array_filter($open, static fn(array $m): bool => !self::contact($m));
+        if ($brief['kind'] !== null && (!$open || $contact)) {
+            $state['next'] = self::next($brief, $asks, $contact);
         }
         return $state;
     }
 
-    private static function next(array $brief, array $asks): string
+    /** What the brief cannot do without, in the order of a talk: the matter first, how to reach the person last (SiteKinds has it by weight). */
+    public static function missing(array $brief): array
+    {
+        $list = SiteBrief::missing($brief)['blocking'];
+        return array_merge(array_values(array_filter($list, static fn(array $m): bool => !self::contact($m))), array_values(array_filter($list, [self::class, 'contact'])));
+    }
+
+    private static function contact(array $m): bool
+    {
+        return !array_diff($m['fields'], array_keys(SiteContacts::TYPES));
+    }
+
+    /** $contact — everything is there but the way to reach the person. */
+    private static function next(array $brief, array $asks, bool $contact): string
     {
         if (!isset($brief['fields']['about.different']) && !isset($asks['about.different']) && !$brief['decide']) {
-            return 'Нужное собрано. Спроси, чем это отличается от соседних (ask: about.different), если человек ещё не рассказал.';
+            return ($contact ? 'О деле нужное собрано, связь спросишь потом.' : 'Нужное собрано.') . ' Спроси, чем это отличается от соседних (ask: about.different), если человек ещё не рассказал.';
+        }
+        if ($contact) {
+            return 'Осталось узнать, как связаться (ask: contact.phone).';
         }
         return !isset($brief['fields']['photos']) && !isset($asks['photos']) && !$brief['decide'] ? 'Спроси, есть ли свои фото (ask: photos).' : 'Собрано достаточно: предложи проверить, что получилось, и отправить. Новых вопросов не задавай.';
     }
