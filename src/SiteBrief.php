@@ -46,8 +46,8 @@ final class SiteBrief
         'content.services' => ['Услуги', 'items'], 'content.goods' => ['Товары и меню', 'items'], 'content.program' => ['Программа', 'items'], 'content.date' => ['Дата', 'text', 200],
         'content.reviews' => ['Отзывы', 'items'], 'content.faq' => ['Вопросы', 'items'], 'content.facts' => ['Факты', 'items'],
         'logo' => ['Логотип', 'one', ['file' => 'есть файл', 'mark' => 'сделать знак', 'type' => 'название шрифтом']], 'logo.file' => ['Файл логотипа', 'text', 300],
-        'photos' => ['Фото', 'one', ['own' => 'свои', 'make' => 'создать', 'none' => 'без фото']],
-        'look.drawing' => ['Рисунок', 'one', ['yes' => 'нарисовать', 'none' => 'без рисунка']], 'pages.drawing' => ['Что нарисовать', 'text', 200],
+        'photos' => ['Фото', 'one', ['own' => 'свои', 'make' => 'создать', 'none' => 'без картинок']],
+        'look.drawing' => ['Рисунок', 'one', ['yes' => 'простая графика', 'none' => 'без рисунка']], 'pages.drawing' => ['Что нарисовать', 'text', 200],
         'look.tone' => ['Светлый или тёмный', 'one', ['light' => 'светлый', 'dark' => 'тёмный']], 'look.colors' => ['Цвета', 'text', 200],
         'look.hue' => ['Направление цвета', 'one', ['neutral' => 'нейтральный', 'green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый']],
         'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое']],
@@ -83,7 +83,7 @@ final class SiteBrief
 
     public static function blank(): array
     {
-        return ['kind' => null, 'words' => '', 'needs' => [], 'skips' => [], 'fields' => [], 'asked' => [], 'decide' => false, 'look' => null, 'former' => [], 'state' => 'talk', 'off' => []];
+        return ['kind' => null, 'words' => '', 'needs' => [], 'skips' => [], 'fields' => [], 'asked' => [], 'decide' => false, 'look' => null, 'former' => [], 'state' => 'talk', 'off' => [], 'plain' => false];
     }
 
     /** A value by the scheme, or an exception with words for the one who has sent it. */
@@ -296,15 +296,32 @@ final class SiteBrief
     {
         $now = self::current($brief);
         $v = static fn(string $f) => $now[$f]['v'] ?? null;
-        return ['kind' => $brief['kind'], 'photos' => in_array($v('photos'), ['own', 'make'], true), 'drawing' => self::draws($brief), 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+        $way = self::pictures($brief);
+        return ['kind' => $brief['kind'], 'photos' => $way === 'made' || $v('photos') === 'own', 'made' => $way === 'made', 'own' => $v('photos') === 'own', 'drawing' => $way === 'drawn', 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
     }
 
-    /** Is the subject drawn by the code of the page: there are no photos, nobody has asked for them, and nobody has said «без рисунка». */
-    public static function draws(array $brief): bool
+    /**
+     * Where the pictures of the site come from besides his own photos: made — by the generator, whatever is not refused; drawn — by the code of the page: he wants plain graphics,
+     * or the generator cannot work now (plain); null — neither: «без картинок», or an absence of both.
+     */
+    public static function pictures(array $brief): ?string
     {
         $now = self::current($brief);
-        $said = $now['look.drawing']['v'] ?? null;
-        return $said !== null ? $said === 'yes' : !in_array($now['photos']['v'] ?? null, ['own', 'make'], true);
+        [$photos, $drawing] = [$now['photos']['v'] ?? null, $now['look.drawing']['v'] ?? null];
+        if ($drawing === 'yes') {
+            return 'drawn';
+        }
+        if ($photos === 'none') {
+            return null;
+        }
+        return empty($brief['plain']) ? 'made' : ($drawing === 'none' || $photos === 'own' ? null : 'drawn');
+    }
+
+    /** The guard of the generator, not a number for the person: how many pictures one run may make for a site; params cmsAi.sitePictures. */
+    private static function pictureLimit(): int
+    {
+        $value = class_exists(Yii::class, false) && Yii::$app ? Yii::$app->params['cmsAi']['sitePictures'] ?? null : null;
+        return is_numeric($value) ? max(0, min(30, (int)$value)) : 8;
     }
 
     public static function show(string $field, $value): string
@@ -360,6 +377,10 @@ final class SiteBrief
                 $rows[] = ['field' => $field, 'title' => $title, 'value' => implode(' — ', array_filter([$now['pages.drawing']['v'] ?? null, SiteLook::title('drawing', $brief['look']['drawing'])])), 'by' => $f['from'] ?? 'chosen', 'edit' => 'one', 'now' => 'yes', 'options' => $more];
                 continue;
             }
+            if ($field === 'photos' && $f === null && isset($brief['look']['manner'])) {
+                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => 'создаст помощник: ' . SiteLook::title('manner', $brief['look']['manner']), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
+                continue;
+            }
             if ($f === null) {
                 $first = array_filter($missing, static fn(array $m) => $m['fields'][0] === $field);
                 if ($first) {
@@ -374,8 +395,8 @@ final class SiteBrief
                 + ($rules['open'] && $f['v'] !== null && in_array($field, self::PERSONAL, true) ? ['open' => true] : []) + (isset($f['note']) ? ['note' => $f['note']] : []);
         }
         if ($brief['look']) {
-            foreach (['hero' => 'Первый экран', 'palette' => 'Цвет', 'fonts' => 'Шрифты', 'motion' => 'Движение'] as $axis => $title) {
-                if (($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
+            foreach (['hero' => 'Первый экран', 'palette' => 'Цвет', 'fonts' => 'Шрифты', 'motion' => 'Движение', 'manner' => 'Созданные картинки'] as $axis => $title) {
+                if (($axis === 'manner' && (!isset($brief['look'][$axis]) || !isset($now['photos']))) || ($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
                     continue;
                 }
                 $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
@@ -394,7 +415,7 @@ final class SiteBrief
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
-            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'draws' => $brief['look'] ? isset($brief['look']['drawing']) : self::draws($brief), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit(), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
     }
 
     // ---------- the brief of a project ----------
@@ -453,17 +474,21 @@ final class SiteBrief
     }
 
     /** The look for a brief that is ready: chosen once, kept until «по-другому» or until the person's word no longer agrees with it. */
-    private static function look(int $project, array $brief, bool $draws = true): array
+    private static function look(int $project, array $brief, bool $pictures = true): array
     {
         $taste = self::taste($brief);
-        // A look made before there were drawings, or by an executor that does not know them, stays without: only «по-другому» or his own word gives one.
-        if ($brief['look'] ? !array_key_exists('drawing', $brief['look']) && (self::current($brief)['look.drawing']['v'] ?? null) !== 'yes' : !$draws) {
-            unset($taste['drawing']);
+        // A look made before there were pictures, or by an executor that does not know them, stays without: only «по-другому» or his own word gives them.
+        $now = self::current($brief);
+        if ($brief['look'] ? !array_key_exists('manner', $brief['look']) && ($now['look.drawing']['v'] ?? null) !== 'yes' : !$pictures) {
+            $taste = ['photos' => in_array($now['photos']['v'] ?? null, ['own', 'make'], true)] + array_diff_key($taste, ['made' => 1, 'own' => 1, 'drawing' => 1]);
         }
         $fit = SiteLook::fit($taste);
         $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'fonts', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
-        if ($brief['look'] && isset($taste['drawing']) && $taste['drawing'] !== isset($brief['look']['drawing'])) {
-            $bad['drawing'] = 'drawing';
+        foreach ($brief['look'] ? ['made' => 'manner', 'drawing' => 'drawing'] : [] as $need => $axis) {
+            $has = $brief['look'][$axis] ?? null;
+            if (isset($taste[$need]) && ($taste[$need] !== ($has !== null) || ($has !== null && !in_array($has, $fit[$axis], true)))) {
+                $bad[$axis] = $axis;
+            }
         }
         if (!$brief['look'] || $bad) {
             // What still agrees stays: a word about the colour does not change the first screen.
@@ -476,27 +501,27 @@ final class SiteBrief
     // ---------- the executor ----------
 
     /** agentStart.brief: null — an older executor, no site, or the former way of making. `build` — the run was started by the button of the card. */
-    public static function forRun(array $run, array $chat, bool $draws = true): ?array
+    public static function forRun(array $run, array $chat, bool $pictures = true): ?array
     {
         if (!self::offered($chat) || self::way((int)$chat['ai_project_id']) !== 'brief') {
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::known(self::forModel(self::get((int)$chat['ai_project_id'])), $draws) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal()];
+        return self::known(self::forModel(self::get((int)$chat['ai_project_id'])), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal()];
     }
 
-    /** An executor that knows nothing of drawings is not told of them: its engine would make what nobody checks. */
-    private static function known(array $brief, bool $draws): array
+    /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */
+    private static function known(array $brief, bool $pictures): array
     {
-        if (!$draws) {
-            unset($brief['draws'], $brief['look']['drawing']);
+        if (!$pictures) {
+            unset($brief['pictures'], $brief['pictureLimit'], $brief['look']['manner'], $brief['look']['drawing']);
         }
         return $brief;
     }
 
     /**
      * agentBrief: a change gathered by the assistant (merge), `build: true` — the site is going to be made: the look is chosen and nothing is
-     * missing, or it is said what is; `draws` — the executor checks drawings; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
+     * missing, or it is said what is; `pictures` — the executor makes and checks them; `plain` — the generator cannot work now; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
      */
     public static function report(array $chat, array $data): array
     {
@@ -510,8 +535,11 @@ final class SiteBrief
         }
         [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data): array {
             [$brief, $told] = self::merge($brief, $data);
+            if (isset($data['plain'])) {
+                $brief['plain'] = (bool)$data['plain'];
+            }
             if (self::ready($brief) && (!empty($data['build']) || !empty($data['again']) || $brief['look'])) {
-                $brief = self::look($project, $brief, !empty($data['draws']));
+                $brief = self::look($project, $brief, !empty($data['pictures']));
             }
             if (!empty($data['build']) && self::ready($brief)) {
                 $brief['state'] = 'build';
@@ -522,7 +550,7 @@ final class SiteBrief
         });
         // The window takes the card anew by this event.
         ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
-        return ['brief' => self::known(self::forModel($brief), !empty($data['draws'])), 'told' => $told];
+        return ['brief' => self::known(self::forModel($brief), !empty($data['pictures'])), 'told' => $told];
     }
 
     // ---------- the window ----------
