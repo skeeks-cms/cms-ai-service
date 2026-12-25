@@ -385,7 +385,7 @@ try {
     $until = time() + 7200;
     $limit = static fn() => EngineLimits::record('claude', null, ['resetsAt' => $until], ['delivered_at' => time() + 1]);
     $limit();
-    $ok($code(fn() => $build($busy, $cb)) === 429 && preg_match('/^Соберём сайт чуть позже: самая сильная модель сейчас занята\. Бриф сохранён, попытка не потрачена\. Нажмите «Собрать сайт» после \d\d:\d\d/u', $text) && $right($busy) === false && !ChatApi::activeRun($cb), 'its limit is spent: the build waits, nothing is started on a weaker one: ' . $text);
+    $ok($code(fn() => $build($busy, $cb)) === 429 && preg_match('/^Соберём сайт чуть позже: самая сильная модель сейчас занята\. Бриф сохранён, попытка не потрачена\. Нажмите «Собрать сайт» после (\d{1,2} \p{L}+, )?\d\d:\d\d/u', $text) && $right($busy) === false && !ChatApi::activeRun($cb), 'its limit is spent: the build waits, nothing is started on a weaker one: ' . $text);
     $ok(ChatApi::chat($cb)['brief']['price']['wait'] === true && ChatApi::chat($cb)['brief']['ready'], 'the card tells it, the brief is whole');
     $db->createCommand()->delete(EngineLimits::TABLE, ['engine' => 'claude'])->execute();
     // In the queue: the limit is spent by others before the hand-over.
