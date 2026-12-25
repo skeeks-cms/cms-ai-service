@@ -16,6 +16,7 @@ use skeeks\cms\ai\service\Approval;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ClientModels;
 use skeeks\cms\ai\service\Projects;
+use skeeks\cms\ai\service\Reverts;
 use skeeks\cms\ai\service\RunActions;
 use skeeks\cms\ai\service\RunUnits;
 use skeeks\cms\ai\service\SiteBrief;
@@ -108,7 +109,7 @@ try {
     $b = $tell($id, ['pictures' => 1, 'plain' => false, 'again' => true, 'build' => true]);
     $look = $b['brief']['look'];
     $card = $rows($chat)['Картинки'];
-    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && in_array($look['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'No people'), '«Сделай по-другому» gives pictures, and a first screen for one');
+    $ok($b['brief']['pictures'] === 'made' && in_array($look['manner']['code'], SiteLook::values()['manner'], true) && in_array($look['manner']['code'], ['still', 'texture', 'flatlay', 'scene'], true) && $look['hero']['shape'] !== 'none' && str_contains($look['manner']['prompt'], 'no people'), '«Сделай по-другому» gives pictures, and a first screen for one');
     $ok(str_starts_with($card['value'], 'создаст помощник: ') && $card['by'] === 'chosen' && $card['edit'] === 'one' && $card['now'] === 'make' && $card['field'] === 'photos', 'the card tells that they will be made and in what manner: ' . $card['value']);
     // The generator cannot work: the same brief, drawn by code; what does not need a picture stays.
     $b = $tell($id, ['pictures' => 1, 'plain' => true]);
@@ -219,6 +220,40 @@ try {
     $bridge('agentFinish', $off, ['text' => 'Сняты с сайта']);
     $ok(($u = RunUnits::calculate($run($off), RunUnits::facts($run($off))))['units'] === 0, 'without the model it costs nothing');
     $ok(RunUnits::calculate(['confirmation' => null] + $run($off), RunUnits::facts(['confirmation' => null] + $run($off)))['units'] > 0, 'any other work without tokens is still counted by time');
+    // One value all over the site with one button (site_replace of the executor).
+    $phone = static fn(): array => SiteBrief::forModel(SiteBrief::get($p))['fields']['contact.phone'];
+    $was = $phone()['value'];
+    $ok(!isset($phone()['was']), 'just built: the site has what the brief has');
+    SiteBrief::save($chat, ChatApi::chat($chat)['brief']['revision'], 'contact.phone', '+7 495 111-22-55');
+    SiteBrief::save($chat, ChatApi::chat($chat)['brief']['revision'], 'contact.phone', '+7 495 111-22-66');
+    $ok($phone()['value'] === '+7 495 111-22-66' && $phone()['was'] === $was, 'corrected twice after the build: the brief remembers what the site was made with');
+    $ask = $again($chat, 'Поменяй телефон на всём сайте');
+    $places = [['name' => 'Главная', 'what' => ['текст']], ['name' => 'Контакты', 'what' => ['ссылка']]];
+    $bridge('agentFinish', $ask, ['text' => 'Готово к замене', 'pending' => ['id' => 'p7', 'tool' => 'site_replace', 'args' => ['changes' => [['field' => 'contact.phone', 'was' => [$was], 'now' => '+7 495 111-22-66']], 'places' => $places], 'target' => 'site', 'messageId' => (int)$run($ask)['message_id']]]);
+    $ok(ChatApi::chat($chat)['pending']['args']['places'] === $places, 'the card gets every place');
+    $go = (int)ChatApi::confirm($chat, 'p7')['id'];
+    $execute($go);
+    $bridge('agentStart', $go, ['brief' => 1]);
+    foreach ([[2, 'cms_site_phone_update'], [3, 'cms_theme_update'], [4, 'cms_tree_update']] as $i => [$object, $tool]) {
+        $ok($act($go, ['ref' => "confirm-p7-$i-0000000", 'tool' => $tool, 'args' => ['id' => $object, 'attributes' => ['description_full' => 'x']], 'confirm' => 'p7'])['decision'] === 'do', "place $i: confirmed by the one button");
+        $acted($go, "confirm-p7-$i-0000000", 'done', ['object' => $object, 'way' => 'back']);
+    }
+    $tell($go, ['set' => $said(['contact.phone' => '+7 495 111-22-66']), 'placed' => ['contact.phone'], 'replaced' => [['field' => 'contact.phone', 'was' => $was, 'now' => '+7 495 111-22-66'], ['field' => 'about.what', 'was' => 'x', 'now' => 'y']]]);
+    $bridge('agentFinish', $go, ['text' => 'Заменено на сайте']);
+    $ok(!isset($phone()['was']) && count(SiteBrief::get($p)['replaced']) === 1, 'the whole site has it: the former value is no more; other fields are not for this');
+    $ok(RunUnits::calculate($run($go), RunUnits::facts($run($go)))['units'] === 0, 'the replacement itself has no model and costs nothing');
+    $message = (int)$run($go)['message_id'];
+    $ok(count(Reverts::plan($chat, $message)['items']) === 3 && Reverts::plan($chat, $message)['refusal'] === null, '«Вернуть как было»: one button for all the places ' . json_encode(Reverts::plan($chat, $message), JSON_UNESCAPED_UNICODE));
+    $undo = (int)Reverts::start($chat, $message)['id'];
+    $execute($undo);
+    $items = array_column($bridge('agentStart', $undo)['revert'], 'id');
+    $ok(count($items) === 3, 'the executor gets all of them');
+    foreach ($items as $item) {
+        $bridge('agentBack', $undo, ['items' => [$item]]);
+        $bridge('agentBacked', $undo, ['items' => [['id' => $item, 'state' => 'done']]]);
+    }
+    $bridge('agentFinish', $undo, ['text' => '']);
+    $ok($phone()['value'] === $was && !SiteBrief::get($p)['replaced'], 'the brief goes back with the site: ' . $phone()['value']);
     // A run that dies takes its mode along.
     $revision = ChatApi::chat($chat)['brief']['revision'];
     $dead = (int)SiteBrief::build($chat, $revision, false)['id'];

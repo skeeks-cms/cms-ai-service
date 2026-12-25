@@ -34,6 +34,8 @@ final class SiteBrief
     private const HIDDEN_MARKS = '/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}\x{200B}\x{200E}\x{200F}\x{2028}-\x{202E}\x{2060}-\x{2069}\x{FEFF}\x{E0000}-\x{E007F}]/u';
 
     public const ACTIONS = ['write' => 'написать', 'call' => 'позвонить', 'book' => 'записаться', 'come' => 'прийти', 'request' => 'оставить заявку', 'order' => 'заказать', 'answer' => 'ответить на приглашение', 'look' => 'посмотреть'];
+    /** Values the program changes all over a made site at once (skeeks-ai-runner, site_replace): what the site was made with is kept beside a newer one until it is changed there. */
+    private const PLACED = ['contact.phone', 'contact.email', 'contact.address', 'contact.hours', 'contact.messenger'];
     /** Rules of the check the person has put aside by his word. */
     public const RULES = ['fonts', 'motion', 'hero', 'heading', 'own', 'scenes'];
     /** «Нет» written in place of a value: there is none. */
@@ -204,8 +206,11 @@ final class SiteBrief
                 }
                 $none = $from === 'said' && array_key_exists('value', $one) && ($one['value'] === null || self::none($field, $one['value']));
                 isset(self::FIELDS[$field]) || self::value($field, null);
-                $brief['fields'][$field] = ['v' => $none ? null : self::value($field, $one['value'] ?? null), 'from' => $from, 'k' => $brief['kind']]
-                    + (is_string($one['note'] ?? null) && $one['note'] !== '' ? ['note' => mb_substr($one['note'], 0, 200)] : []);
+                $now = $none ? null : self::value($field, $one['value'] ?? null);
+                $on = $was['was'] ?? $was['v'] ?? null;
+                $brief['fields'][$field] = ['v' => $now, 'from' => $from, 'k' => $brief['kind']]
+                    + (is_string($one['note'] ?? null) && $one['note'] !== '' ? ['note' => mb_substr($one['note'], 0, 200)] : [])
+                    + ($brief['built'] && $on !== null && $on !== $now && in_array($field, self::PLACED, true) ? ['was' => $on] : []);
             });
         }
         foreach (is_array($change['clear'] ?? null) ? $change['clear'] : [] as $field) {
@@ -465,7 +470,7 @@ final class SiteBrief
         $missing = self::missing($brief);
         $say = static fn(array $m) => array_map(static fn(array $n) => ['fields' => $n['fields'], 'why' => $n['why']] + ($n['asked'] ? ['asked' => true] : []), $m);
         $rules = $brief['kind'] === null ? null : self::rules($brief);
-        return ['kind' => $brief['kind'], 'words' => $brief['words'], 'fields' => array_map(static fn(array $f) => ['value' => $f['v'], 'from' => $f['from']] + (isset($f['note']) ? ['check' => $f['note']] : []), self::current($brief)),
+        return ['kind' => $brief['kind'], 'words' => $brief['words'], 'fields' => array_map(static fn(array $f) => ['value' => $f['v'], 'from' => $f['from']] + (isset($f['note']) ? ['check' => $f['note']] : []) + (isset($f['was']) ? ['was' => $f['was']] : []), self::current($brief)),
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
@@ -591,7 +596,7 @@ final class SiteBrief
 
     /**
      * agentBrief: a change gathered by the assistant (merge), `build: true` — the site is going to be made: the look is chosen and nothing is
-     * missing, or it is said what is; `pictures` — the executor makes and checks them; `plain` — the generator cannot work now; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
+     * missing, or it is said what is; `pictures` — the executor makes and checks them; `plain` — the generator cannot work now; `made: true` — the site was made; `replaced` — [{field, was, now}] the program has changed on the whole site, `placed` — those of them with nothing of the former value left. Whatever is said by the person is believed to the executor, which has checked it.
      */
     public static function report(array $chat, array $data, string $set = SiteSets::BASE): array
     {
@@ -610,6 +615,20 @@ final class SiteBrief
                 // Another site instead of this one: it is built by the button again, and the card tells what it takes.
                 [$brief['state'], $brief['built']] = ['talk', true];
             }
+            foreach (is_array($data['placed'] ?? null) ? $data['placed'] : [] as $field) {
+                if (is_string($field) && isset($brief['fields'][$field])) {
+                    unset($brief['fields'][$field]['was']);
+                }
+            }
+            if (is_array($data['replaced'] ?? null) && ($message = (int)(new Query())->from(ChatApi::RUN)->where(['id' => (int)($data['run'] ?? 0)])->select('message_id')->scalar())) {
+                // For «Вернуть как было»: the brief goes back with the site.
+                foreach (array_slice($data['replaced'], 0, 5) as $one) {
+                    if (is_array($one) && in_array($one['field'] ?? null, self::PLACED, true) && is_string($one['was'] ?? null) && is_string($one['now'] ?? null)) {
+                        $brief['replaced'][] = ['message' => $message, 'field' => $one['field'], 'was' => mb_substr($one['was'], 0, 300), 'now' => mb_substr($one['now'], 0, 300)];
+                    }
+                }
+                $brief['replaced'] = array_slice($brief['replaced'] ?? [], -20);
+            }
             if (isset($data['plain'])) {
                 $brief['plain'] = (bool)$data['plain'];
             }
@@ -620,6 +639,7 @@ final class SiteBrief
                 $brief['state'] = 'build';
             } elseif (!empty($data['made']) && $brief['state'] === 'build') {
                 [$brief['state'], $brief['built']] = ['made', true];
+                $brief['fields'] = self::settled($brief['fields']);
             }
             return [$brief, $told];
         });
@@ -698,7 +718,31 @@ final class SiteBrief
     /** The site is made by several confirmed runs, none of which could tell it (SiteBuild::settle). */
     public static function made(int $project): void
     {
-        self::change($project, null, static fn(array $brief): array => [['state' => 'made', 'built' => true] + $brief, []]);
+        self::change($project, null, static fn(array $brief): array => [['state' => 'made', 'built' => true, 'fields' => self::settled($brief['fields'])] + $brief, []]);
+    }
+
+    /** The site has just been made by these values: there are no former ones on it. */
+    private static function settled(array $fields): array
+    {
+        return array_map(static fn(array $f): array => array_diff_key($f, ['was' => 1]), $fields);
+    }
+
+    /** «Вернуть как было» has put the site back as it was before this message (Reverts): the values changed all over it go back too, unless the person has named others since. */
+    public static function back(int $project, int $message): void
+    {
+        $mine = static fn(array $one): bool => $one['message'] === $message;
+        if (!array_filter(self::get($project)['replaced'] ?? [], $mine)) {
+            return;
+        }
+        self::change($project, null, static function (array $brief) use ($mine): array {
+            foreach (array_reverse(array_filter($brief['replaced'], $mine)) as $one) {
+                if (($brief['fields'][$one['field']]['v'] ?? null) === $one['now']) {
+                    $brief['fields'][$one['field']] = ['v' => $one['was']] + array_diff_key($brief['fields'][$one['field']], ['was' => 1, 'note' => 1]);
+                }
+            }
+            $brief['replaced'] = array_values(array_filter($brief['replaced'], static fn(array $one): bool => !$mine($one)));
+            return [$brief, []];
+        });
     }
 
     /** Is it a step of a build where every change is asked for: then the rest of it may be confirmed at once (ChatApi::confirm). */

@@ -240,6 +240,10 @@ final class Reverts
         $db = Yii::$app->db;
         $db->createCommand()->update(RunActions::TABLE, ['back_state' => 'failed', 'back_reason' => 'Возврат прервался, повторите его.'], ['back_run_id' => $run['id'], 'back_state' => 'doing'])->execute();
         RunTargets::withdraw((int)$run['id']);
+        if ($status === 'succeeded' && (new Query())->from(RunActions::TABLE)->where(['back_run_id' => $run['id'], 'back_state' => 'done'])->exists()
+            && ($project = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select('ai_project_id')->scalar())) {
+            SiteBrief::back($project, (int)$run['message_id']);
+        }
         $state = json_decode((string)$run['state'], true) ?: [];
         // Words of the ordinary runs («поручение не выполнено…») are not about this one.
         $text = str_contains($text, 'оручени') ? ($status === 'canceled' ? '' : 'Возврат не закончен: SkeekS AI сейчас недоступен или занят. Повторите позже.') : $text;

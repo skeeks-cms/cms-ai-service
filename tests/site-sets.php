@@ -53,7 +53,7 @@ foreach (['base', 'craft'] as $set) {
 }
 $m = SiteBrief::forModel($brief, 'four');
 $ok(array_keys($m['look']) === ['manner'] && $m['lookBy'] === 'skills' && !array_intersect([$m['look']['manner']['say']], array_column(array_map(static fn($c) => ['say' => SiteLook::title('manner', $c)], SiteLook::values()['manner']), 'say')), 'four: nothing of the look is imposed, even one chosen before');
-$ok(str_contains($m['look']['manner']['prompt'], 'No people') && str_contains($m['look']['manner']['prompt'], 'logos') && $m['pictures'] === 'made', 'four: pictures are made and have what a picture never has');
+$ok(str_contains($m['look']['manner']['prompt'], 'no people') && empty($m['look']['manner']['figures']) && str_contains($m['look']['manner']['prompt'], 'logos') && $m['pictures'] === 'made', 'four: pictures are made and have what a picture never has');
 $ok(SiteBrief::forModel(['state' => 'talk'] + $brief, 'four')['look'] === null && array_keys(SiteBrief::forModel(['plain' => true] + $brief, 'four')['look']) === ['drawing'] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'none', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['look'] === [], 'four: no look before the build; a drawing by code in any way when nothing can be made; nothing when pictures are refused');
 $named = SiteBrief::forModel(['fields' => ['look.manner' => ['v' => 'watercolor', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['look'];
 $ok($named === ['manner' => SiteLook::manner('watercolor')] && SiteBrief::forModel(['fields' => ['photos' => ['v' => 'own', 'from' => 'said', 'k' => 'venue']]] + $brief, 'four')['pictureLimit'] === 2 && $m['pictureLimit'] === 16, 'four: a manner named by the person is his word; the number of pictures is limited as with any set');

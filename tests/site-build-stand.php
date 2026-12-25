@@ -362,6 +362,16 @@ try {
     $bridge('agentStart', $edit['id'], ['brief' => 2]);
     SiteBrief::report($row($cm), ['run' => $edit['id'], 'pictures' => 1, 'again' => true]);
     $end($edit['id']);
+    // One value all over the site: his words to the model are paid as any other, the replacement by the program is not.
+    $funds = $balance($m['deal']);
+    $asked = ChatApi::findRun($say($m, 'Поменяй телефон везде', $cm)['id']);
+    $asked = $end($asked['id']);
+    $db->createCommand()->update(ChatApi::CHAT, ['pending' => json_encode(['id' => 'p-all', 'tool' => 'site_replace', 'args' => ['places' => []], 'messageId' => (int)$asked['message_id'], 'target' => ['kind' => 'site', 'record' => 'quick_site:' . $m['site'], 'url' => 'https://s' . $m['site'] . '.sites.example', 'name' => 'Сайт']])], ['id' => $cm])->execute();
+    $spent = $funds - $balance($m['deal']);
+    $put = ChatApi::findRun((int)ChatApi::confirm($cm, 'p-all')['id']);
+    $bridge('agentStart', $put['id'], ['brief' => 2]);
+    $bridge('agentFinish', $put['id'], ['text' => 'Заменено']);
+    $ok($spent === (int)$asked['units'] && $spent > 0 && $asked['free'] === null && (int)ChatApi::findRun($put['id'])['units'] === 0 && $funds - $balance($m['deal']) === $spent, 'one value all over the site: the order is paid as usual, the button costs nothing');
     // The second site of the same owner has no right: its talk before the build is paid by him.
     $paid = $client(0, $m['deal'], $m['who']);
     [$cp, $first] = $gather($paid);

@@ -118,9 +118,12 @@ $drawn = SiteLook::pick(['kind' => 'venue', 'photos' => false, 'made' => false, 
 $made = SiteLook::pick(['kind' => 'venue', 'photos' => true, 'made' => true, 'drawing' => false], [], 'x');
 $ok(!array_key_exists('manner', $old) && $none === $old + ['manner' => null, 'drawing' => null] && $drawn === $old + ['drawing' => $drawn['drawing'], 'manner' => null] || $drawn == ['drawing' => $drawn['drawing'], 'manner' => null] + $old, 'not spoken of, not needed, drawn: three different things, and the other six do not depend on it');
 $ok($drawn['drawing'] && !$drawn['manner'] && $made['manner'] && !$made['drawing'], 'pictures are made or drawn, never both');
-$ok(!isset(SiteLook::words($none)['manner'], SiteLook::words($none)['drawing']) && !isset(SiteLook::words($old)['manner']) && str_contains(SiteLook::words($made)['manner']['prompt'], 'No people, no faces'), 'a look without them says nothing of them; every request for a picture has what must not be there');
+$ok(!isset(SiteLook::words($none)['manner'], SiteLook::words($none)['drawing']) && !isset(SiteLook::words($old)['manner']) && preg_match('/no people, no faces|only as small anonymous figures/', SiteLook::words($made)['manner']['prompt']) === 1, 'a look without them says nothing of them; every request for a picture has what must not be there');
 $floors = array_map(static fn($d) => SiteLook::words(['drawing' => $d] + $drawn)['drawing']['floor'], array_combine($values['drawing'], $values['drawing']));
 $ok($floors === ['line' => 8, 'scheme' => 8, 'pattern' => 12, 'cutout' => 12, 'horizon' => 12], 'thin ways are measured by less');
+$people = array_map([SiteLook::class, 'manner'], array_combine($codes = SiteLook::values()['manner'], $codes));
+$ok(!array_filter($people, static fn($m) => $m['figures'] === $m['photo'] || str_contains($m['prompt'], 'Nobody in the picture') !== $m['photo'] || str_contains($m['prompt'], 'small anonymous figures') !== $m['figures'] || !str_contains($m['prompt'], 'No text, letters')),
+    'a photo has nobody in it, a drawn manner may have small figures; neither has letters or logos');
 $manners = static fn(string $kind, bool $own = false): array => SiteLook::fit(['kind' => $kind, 'photos' => true, 'made' => true, 'own' => $own])['manner'];
 $styles = ['watercolor', 'papercut', 'riso'];
 $ok(!array_intersect($manners('shop'), ['still', 'flatlay']) && !array_intersect($manners('portfolio'), ['still', 'scene']) && !array_diff(['still', 'texture', 'flatlay', 'scene'], $manners('venue')), 'nothing that would pass for real goods or works; a cup and bread in a café — by a photo');
