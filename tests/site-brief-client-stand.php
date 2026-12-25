@@ -120,6 +120,12 @@ try {
     $bridge('agentHeartbeat', (int)$run['id']);
     $bridge('agentFinish', (int)$run['id'], ['text' => 'Собрал']);
     $ok(ChatApi::chat($chat)['approval']['mode'] === 'ask', 'and it is over with the run');
+    // The set of skills (SiteSets) is the studio's own matter: neither shown to a client nor changed by him.
+    $fresh = (int)Projects::create(['name' => 'Второй проект Анны'])['id'];
+    $kept = static fn(): ?string => (new Query())->from(Projects::TABLE)->where(['id' => $fresh])->select('site_set')->scalar() ?: null;
+    $form = $post('project-settings-save', ['project' => $fresh, 'instructions' => 'Кратко', 'skills' => '', 'revision' => 0, 'siteSet' => 'four', 'site_set' => 'four']);
+    $ok($form['instructions'] === 'Кратко' && !isset($form['siteSet']) && !isset(Projects::settings($fresh)['siteSet']) && $kept() === null, 'a set sent by a client with his settings is not heard, and he is told of none');
+    $ok($code(fn() => Projects::saveSettings($fresh, ['siteSet' => 'four', 'instructions' => 'x', 'skills' => '', 'revision' => 1])) === 403 && $kept() === null, 'nor by any other way');
     $db->createCommand()->update('{{%cms_deal}}', ['is_active' => 0], ['id' => $deal])->execute();
     $revision = (int)(new Query())->from(SiteBrief::TABLE)->where(['ai_project_id' => $project])->select('revision')->scalar();
     $ok($code(fn() => $post('brief-build', ['chatId' => $chat, 'revision' => $revision])) !== 200, 'a stopped service builds nothing: ' . $text);

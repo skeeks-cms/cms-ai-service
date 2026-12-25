@@ -458,8 +458,10 @@ final class SiteBrief
     }
 
     /** For the model: what is known, what is not, the rules of the kind and the look when it is chosen. No field that is hidden. */
-    public static function forModel(array $brief): array
+    public static function forModel(array $brief, string $set = SiteSets::BASE): array
     {
+        $free = SiteSets::free($set);
+        $free && $brief['look'] = null;
         $missing = self::missing($brief);
         $say = static fn(array $m) => array_map(static fn(array $n) => ['fields' => $n['fields'], 'why' => $n['why']] + ($n['asked'] ? ['asked' => true] : []), $m);
         $rules = $brief['kind'] === null ? null : self::rules($brief);
@@ -467,7 +469,9 @@ final class SiteBrief
             'missing' => $say($missing['blocking']), 'absent' => $say($missing['absent']), 'mayAsk' => $missing['useful'], 'doNotAsk' => $rules['skip'] ?? [], 'ready' => !$missing['blocking'], 'decide' => $brief['decide'], 'off' => $brief['off'], 'state' => $brief['state'],
             'action' => $rules === null ? null : (isset($brief['fields']['goal.words']) ? $brief['fields']['goal.words']['v'] : self::ACTIONS[$brief['fields']['goal.action']['v'] ?? $rules['action']]),
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
-            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'first' => empty($brief['built']), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : null];
+            'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'first' => empty($brief['built']), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : ($free && $brief['state'] !== 'talk' ? SiteSets::look(self::pictures($brief), self::current($brief)['look.manner']['v'] ?? null) : null)]
+            // The skills of the set choose it: nothing of the program's own choice is here, so nothing of it is asked by the check.
+            + ($free ? ['lookBy' => 'skills'] : []);
     }
 
     // ---------- the brief of a project ----------
@@ -560,14 +564,20 @@ final class SiteBrief
 
     // ---------- the executor ----------
 
-    /** agentStart.brief: null — an older executor, no site, or the former way of making. `build` — the run was started by the button of the card. */
-    public static function forRun(array $run, array $chat, bool $pictures = true): ?array
+    /** Are sites of this chat made by the brief. */
+    public static function byBrief(array $chat): bool
     {
-        if (!self::offered($chat) || self::way((int)$chat['ai_project_id']) !== 'brief') {
+        return self::offered($chat) && self::way((int)$chat['ai_project_id']) === 'brief';
+    }
+
+    /** agentStart.brief: null — an older executor, no site, or the former way of making. `build` — the run was started by the button of the card. */
+    public static function forRun(array $run, array $chat, bool $pictures = true, string $set = SiteSets::BASE): ?array
+    {
+        if (!self::byBrief($chat)) {
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::known(self::forModel(self::get((int)$chat['ai_project_id'])), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))];
+        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))];
     }
 
     /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */
@@ -583,18 +593,18 @@ final class SiteBrief
      * agentBrief: a change gathered by the assistant (merge), `build: true` — the site is going to be made: the look is chosen and nothing is
      * missing, or it is said what is; `pictures` — the executor makes and checks them; `plain` — the generator cannot work now; `made: true` — the site was made. Whatever is said by the person is believed to the executor, which has checked it.
      */
-    public static function report(array $chat, array $data): array
+    public static function report(array $chat, array $data, string $set = SiteSets::BASE): array
     {
         $project = (int)$chat['ai_project_id'];
-        if (!self::offered($chat) || self::way($project) !== 'brief') {
+        if (!self::byBrief($chat)) {
             throw new BadRequestHttpException();
         }
         if (!array_diff_key($data, ['op' => 1, 'id' => 1, 'run' => 1, 'lease' => 1])) {
             // Nothing to change: the brief as it is now, the person may have corrected the card during the work.
-            return ['brief' => self::forModel(self::get($project)), 'told' => []];
+            return ['brief' => self::forModel(self::get($project), $set), 'told' => []];
         }
         $button = SiteBuild::byButton(Space::of($chat));
-        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button): array {
+        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button, $set): array {
             [$brief, $told] = self::merge($brief, $data);
             if (!empty($data['again']) && $brief['state'] === 'made' && $button) {
                 // Another site instead of this one: it is built by the button again, and the card tells what it takes.
@@ -603,7 +613,7 @@ final class SiteBrief
             if (isset($data['plain'])) {
                 $brief['plain'] = (bool)$data['plain'];
             }
-            if (self::ready($brief) && (!empty($data['build']) || !empty($data['again']) || $brief['look'])) {
+            if (!SiteSets::free($set) && self::ready($brief) && (!empty($data['build']) || !empty($data['again']) || $brief['look'])) {
                 $brief = self::look($project, $brief, !empty($data['pictures']));
             }
             if (!empty($data['build']) && self::ready($brief)) {
@@ -615,7 +625,7 @@ final class SiteBrief
         });
         // The window takes the card anew by this event.
         ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
-        return ['brief' => self::known(self::forModel($brief), !empty($data['pictures'])), 'told' => $told];
+        return ['brief' => self::known(self::forModel($brief, $set), !empty($data['pictures'])), 'told' => $told];
     }
 
     // ---------- the window ----------

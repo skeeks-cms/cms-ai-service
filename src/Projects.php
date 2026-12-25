@@ -706,7 +706,7 @@ final class Projects
         if (!$project) {
             return ['project' => null, 'canEdit' => false, 'canManage' => false] + ProjectRulesStore::blank();
         }
-        return ['project' => (int)$project['id'], 'canEdit' => $project['state'] === self::ACTIVE, 'canManage' => self::manages($project)] + ProjectRulesStore::get((int)$project['id']);
+        return ['project' => (int)$project['id'], 'canEdit' => $project['state'] === self::ACTIVE, 'canManage' => self::manages($project)] + (Space::isClient() ? [] : ['siteSet' => SiteSets::of((int)$project['id'])]) + ProjectRulesStore::get((int)$project['id']);
     }
 
     /** A member saves the rules and skills over $data['revision']; the time limit of a run — the author or an administrator. */
@@ -722,7 +722,18 @@ final class Projects
             }
             ProjectRulesStore::saveRunMinutes($id, $data['runMinutes']);
         }
-        ProjectRulesStore::save($id, self::user(), (int)($data['revision'] ?? 0), $data['instructions'] ?? null, $data['skills'] ?? null);
+        $set = array_key_exists('siteSet', $data) && $data['siteSet'] !== SiteSets::of($id) ? (string)$data['siteSet'] : null;
+        if ($set !== null) {
+            // The studio's own matter, whatever the client's window sends.
+            if (Space::isClient()) {
+                throw new ForbiddenHttpException();
+            }
+            self::require($id, self::MANAGE);
+        }
+        Yii::$app->db->transaction(static function () use ($id, $data, $set): void {
+            $set === null || SiteSets::choose($id, $set);
+            ProjectRulesStore::save($id, self::user(), (int)($data['revision'] ?? 0), $data['instructions'] ?? null, $data['skills'] ?? null);
+        });
         return self::settings($id);
     }
 

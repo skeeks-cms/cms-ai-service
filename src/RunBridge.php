@@ -339,7 +339,8 @@ final class RunBridge
                     return ['revert' => Reverts::items($run), 'cancel' => $cancel];
                 }
                 $site = RunTargets::issued((int)$run['id']);
-                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2) : null;
+                $set = $site && !empty($data['brief']) && SiteBrief::byBrief($chat) ? SiteSets::forRun($run, (int)$chat['ai_project_id'], !empty($data['skillFiles'])) : SiteSets::BASE;
+                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2, $set) : null;
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
@@ -349,7 +350,7 @@ final class RunBridge
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
                     // An executor that knows of the brief says so; for an older one sites are made the former way.
-                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $brief ? 'brief' : 'kit'), 'brief' => $brief,
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $brief ? 'brief' : 'kit', $set), 'brief' => $brief,
                     // What the project is and the record the chat is about, for the engine: data written by employees, never orders
                     // (skeeks-ai-runner).
                     // The project's site: its name when the run works with it, or why it is closed.
@@ -372,9 +373,9 @@ final class RunBridge
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentSkillFile':
                 // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.
-                return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null)];
+                return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null, $run['site_set'] ?? null)];
             case 'agentBrief':
-                return SiteBrief::report($chat, $data);
+                return SiteBrief::report($chat, $data, SiteSets::known($run['site_set'] ?? null));
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':

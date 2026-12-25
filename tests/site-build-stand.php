@@ -17,8 +17,10 @@ use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\RunActions;
 use skeeks\cms\ai\service\RunBridge;
 use skeeks\cms\ai\service\RunJobHandler;
+use skeeks\cms\ai\service\RunTargets;
 use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\SiteBuild;
+use skeeks\cms\ai\service\SiteSets;
 use skeeks\cms\ai\service\Space;
 use skeeks\cms\ai\service\TargetKind;
 use skeeks\cms\ai\service\UnitAccount;
@@ -47,7 +49,7 @@ final class BuildSite extends TargetKind
 
     public function issue(int $id, int $seconds, string $ref): array
     {
-        return ['key' => 'k', 'expires_at' => time() + $seconds];
+        return ['key' => 'test-key-of-a-site', 'expires_at' => time() + $seconds];
     }
 
     public function revoke(int $id, string $ref): void
@@ -446,6 +448,41 @@ try {
     $t2 = $client(0, $t1['deal'], $tester);
     [$d2] = $gather($t2);
     $ok(ChatApi::findRun((int)$build($t2, $d2)['id'])['free'] === 'build' && $right($t1)['owner'] === 'site:quick_site:' . $t1['site'] && $right($t2)['owner'] === 'site:quick_site:' . $t2['site'], 'an employee builds site after site');
+
+    // Sets of skills (docs/site-sets.md): with any of them the studio pays the same, for a client and for an employee who makes six sites in a row.
+    $with = static function (array $c, string $set) use ($say, $bridge, $row, $fields, $tokens, $build): array {
+        SiteSets::choose($c['project'], $set);
+        $can = ['brief' => 2, 'skillFiles' => 1];
+        $sent = $say($c, 'Сделай сайт кофейни');
+        $chat = (int)$sent['chatId'];
+        // The key of the site, as the job of the run gives it: without one there is no brief and no set.
+        RunTargets::prepare(ChatApi::findRun($sent['id']), $row($chat), 600);
+        $bridge('agentStart', $sent['id'], $can);
+        $bridge('agentBrief', $sent['id'], ['pictures' => 1, 'kind' => 'venue', 'set' => $fields]);
+        $bridge('agentFinish', $sent['id'], ['text' => 'Бриф готов'] + $tokens);
+        $run = (int)$build($c, $chat)['id'];
+        RunTargets::prepare(ChatApi::findRun($run), $row($chat), 600);
+        $start = $bridge('agentStart', $run, $can);
+        $bridge('agentBrief', $run, ['pictures' => 1, 'build' => true]);
+        $bridge('agentBrief', $run, ['pictures' => 1, 'made' => true]);
+        $bridge('agentFinish', $run, ['text' => 'Готово'] + $tokens);
+        return [ChatApi::findRun($sent['id']), ChatApi::findRun($run), $start, ChatApi::chat($chat)['brief']];
+    };
+    $paid = static fn(array $c, string $set, array $r): bool => $r[0]['free'] === 'talk' && $r[1]['free'] === 'build' && $r[0]['site_set'] === $set && $r[1]['site_set'] === $set && (int)$r[1]['account_id'] === $account($studio)
+        && $r[2]['free'] === ['mode' => 'build', 'only' => true] && $r[3]['state'] === 'made' && $right($c)['state'] === 'done' && SiteBrief::get($c['project'])['built'];
+    $before = $balance($studio);
+    $deal = null;
+    foreach (['craft', 'base', 'four', 'craft', 'base', 'four'] as $set) {
+        $next = $client(0, $deal, $tester);
+        $deal = $next['deal'];
+        $ok($paid($next, $set, $with($next, $set)), "an employee, one after another — $set: free, by the button, the site is told as made");
+    }
+    foreach (['craft', 'four'] as $set) {
+        $next = $client(0);
+        $r = $with($next, $set);
+        $ok($paid($next, $set, $r) && $balance($next['deal']) === 0 && !preg_match('/craft|four|lookBy|taste/', json_encode($r[3], JSON_UNESCAPED_UNICODE)), "a client — $set: his balance is not touched, the card says nothing of the set");
+    }
+    $ok($balance($studio) === $before - 16 * $cost, 'the studio has paid for all of it, no more and no less than without the sets');
 
     // ---------- the day ----------
     $params['units']['siteBuild']['perDay'] = (int)(new Query())->from(SiteBuild::TABLE)->count();
