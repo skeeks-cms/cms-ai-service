@@ -1091,6 +1091,27 @@ final class ChatApi
         }
     }
 
+    /**
+     * @internal of this package: a chat of the signed-in employee begun by the program, without a run (SiteOrders). Inside a transaction of the caller.
+     *
+     * @param array<int,array{0:string,1:string}> $messages [role, text], the first one first
+     */
+    public static function begin(int $project, string $engine, string $title, array $messages): int
+    {
+        $scope = self::scope();
+        Projects::require($project, Projects::EDIT, true);
+        if (!in_array($engine, self::engines($scope['owner_id']), true)) {
+            throw new ForbiddenHttpException('Движок недоступен для этой учётной записи.');
+        }
+        $db = Yii::$app->db;
+        $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $project, 'engine' => $engine, 'title' => $title, 'updated_at' => time()])->execute();
+        $chat = (int)$db->lastInsertID;
+        foreach ($messages as [$role, $text]) {
+            $db->createCommand()->insert(self::MESSAGE, ['chat_id' => $chat, 'role' => $role, 'text' => $text, 'created_at' => time()])->execute();
+        }
+        return $chat;
+    }
+
     private static function createRun(array $chat, int $messageId, string $requestKey, ?array $confirmation, ?string $free = null, ?array $on = null): int
     {
         $db = Yii::$app->db;
@@ -1103,6 +1124,9 @@ final class ChatApi
         $space = Space::of($chat);
         if ($space !== null && $confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site') {
             throw new ConflictHttpException('Это действие выполнить нельзя.');
+        }
+        if ($confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site' && SiteOrders::ofProject((int)$chat['ai_project_id'])) {
+            throw new ConflictHttpException('В проекте по брифу клиента помощник работает только с сайтом. Для CRM начните чат вне этого проекта.');
         }
         $mode = ['space_deal_id' => $space, 'approval' => $auto ? Approval::AUTO : null];
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
@@ -1119,7 +1143,7 @@ final class ChatApi
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
             'engine' => $on['engine'], 'model' => ($on['model'] ?? '') !== '' ? $on['model'] : null, 'effort' => ($on['effort'] ?? '') !== '' ? $on['effort'] : null, 'status' => 'queued', 'state' => '{}',
-            'time_limit' => $limit, 'credential' => RunCredentials::allowed($mode) ? RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)) : null,
+            'time_limit' => $limit, 'credential' => RunCredentials::allowed($mode + ['ai_project_id' => $chat['ai_project_id']]) ? RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)) : null,
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
         ] + $mode)->execute();
         $runId = (int)$db->lastInsertID;

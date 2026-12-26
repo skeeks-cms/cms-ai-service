@@ -7,3 +7,4 @@
 .sx-site-talk__table th, .sx-site-talk__table td { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--sx-color-border); text-align: left; vertical-align: top; }
 .sx-site-talk__table th { font-weight: 500; }
 .sx-site-talk__table thead th { color: var(--sx-color-text-muted); font-size: 12px; }
+.sx-site-talk__orders { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--sx-color-border); }

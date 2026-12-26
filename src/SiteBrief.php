@@ -433,6 +433,10 @@ final class SiteBrief
         $missing = array_merge(self::missing($brief)['blocking'], self::missing($brief)['absent']);
         foreach (array_unique([...self::CARD, ...array_keys(array_filter($now, static fn(array $f, string $n): bool => $f['from'] !== 'chosen' && ($n !== 'pages.drawing' || !isset($brief['look']['drawing'])), ARRAY_FILTER_USE_BOTH))]) as $field) {
             [$title, $type, $more] = self::field($field);
+            if ($field === 'goal.action' && isset($now['goal.words']['v'])) {
+                // The same thing in his own words is the next line.
+                continue;
+            }
             $f = $now[$field] ?? null;
             if ($f !== null && $f['v'] === null && !array_filter($missing, static fn(array $m) => in_array($field, $m['fields'], true))) {
                 // «Нет» about something the site can do without is no line of the card.
@@ -532,6 +536,12 @@ final class SiteBrief
     public static function get(int $project): array
     {
         return self::row($project)['data'] ?? self::blank();
+    }
+
+    /** The brief of a guest becomes that of the project (SiteOrders); one that is there already stays. */
+    public static function adopt(int $project, array $brief): void
+    {
+        self::change($project, null, static fn(array $now): array => [$now === self::blank() ? $brief : $now, []]);
     }
 
     /** One change under the lock of the project; $revision — of the card the person has seen, null — of the assistant's own. */

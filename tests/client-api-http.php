@@ -227,7 +227,7 @@ try {
     foreach (['files', 'file', 'archive'] as $op) {
         $calls[$op . ' of a project'] = [['project' => $p, 'path' => 'a.txt'], null];
     }
-    foreach (['message' => ['message' => 'x', 'clientKey' => str_repeat('z', 20)], 'steer' => ['runId' => $run, 'message' => 'x'], 'cancel' => ['runId' => $run], 'confirm' => ['id' => 'x'], 'reject' => ['id' => 'x'], 'memory-save' => ['id' => 'x'], 'memory-dismiss' => ['id' => 'x'], 'approval' => ['mode' => 'ask'], 'revert' => ['message' => $message], 'rename' => ['title' => 'x'],
+    foreach (['message' => ['message' => 'x', 'clientKey' => str_repeat('z', 20)], 'steer' => ['runId' => $run, 'message' => 'x'], 'cancel' => ['runId' => $run], 'confirm' => ['id' => 'x'], 'reject' => ['id' => 'x'], 'brief-save' => ['revision' => 1, 'field' => 'about.name', 'value' => 'x'], 'brief-build' => ['revision' => 1], 'memory-save' => ['id' => 'x'], 'memory-dismiss' => ['id' => 'x'], 'approval' => ['mode' => 'ask'], 'revert' => ['message' => $message], 'rename' => ['title' => 'x'],
         'pin' => ['pinned' => true], 'move' => ['project' => null], 'delete' => [], 'file-delete' => ['path' => 'a.txt'], 'file-transfer' => [], 'file-refresh' => [], 'file-dismiss' => [], 'file-save' => ['id' => $file, 'path' => 'a.txt']] as $op => $data) {
         $calls[$op] = [[], $data + ['chatId' => $chat]];
     }
@@ -250,7 +250,7 @@ try {
     $ok($before == [(new Query())->from(ChatApi::CHAT)->where(['id' => $chat])->one(), (new Query())->from(Projects::TABLE)->where(['id' => $p])->one()], 'and nothing of hers has changed');
     $named = array_keys((new ReflectionClassConstant(ClientApiController::class, 'OPERATIONS'))->getValue());
     $tried = array_unique(array_map(static fn(string $n): string => explode(' ', $n)[0], array_keys($calls)));
-    $ok(array_values(array_diff($named, $tried, ['profiles', 'logout', 'request', 'sidebar', 'search', 'projects', 'project-create', 'project-sites', 'file-upload', 'trash-restore'])) === [], 'every operation that takes a number is in this list');
+    $ok(array_values(array_diff($named, $tried, ['profiles', 'logout', 'request', 'talk-person', 'talk-send', 'sidebar', 'search', 'projects', 'project-create', 'project-sites', 'file-upload', 'trash-restore'])) === [], 'every operation that takes a number is in this list');
     $ok($api($veraKey, 'file-upload', $pb + ['project' => $p, 'path' => 'a.txt'], 'x', ['Content-Type: application/octet-stream'])['status'] === 404 && $api($veraKey, 'search', $pb + ['q' => 'окна'])['json']['chats'] === [] && $api($veraKey, 'sidebar', $pb)['json']['projects'] === [], 'an upload, the search and the lists');
     foreach (['records', 'payers', 'link', 'settings', 'account', 'send', 'index'] as $op) {
         $ok($api($annaKey, $op, $pa)['status'] === 404, "an operation that is not in the list: $op");
@@ -325,7 +325,7 @@ try {
         $ok($closed['status'] === 403 && $closed['json']['code'] === 'door_closed' && str_contains($closed['json']['error'], 'скоро откроется') && $api($late['access_token'], 'message', ['profile' => 'personal'], ['message' => 'x', 'clientKey' => str_repeat('q', 20)])['json']['code'] === 'door_closed', 'a person who is not listed signs in and is told that the door is closed');
         $reached = [];
         foreach ((new ReflectionClassConstant(ClientApiController::class, 'OPERATIONS'))->getValue() as $op => [$method, $needs]) {
-            if ($op === 'logout' || $op === 'request') {
+            if (in_array($op, ['logout', 'request', 'talk-person', 'talk-send'], true)) {
                 continue;
             }
             foreach ($needs ? ['personal', (string)$a] : [null] as $profile) {

@@ -46,6 +46,11 @@ final class TestSiteTarget extends TargetKind
             'state' => $site['state'] ?? self::READY, 'status' => $site['status'] ?? 'Работает', 'reason' => $site['reason'] ?? null];
     }
 
+    public function exists(int $id): bool
+    {
+        return $this->site($id) !== null;
+    }
+
     public function issue(int $id, int $seconds, string $ref): array
     {
         self::$calls[] = ['issue', $id, $ref, $seconds];
@@ -88,6 +93,50 @@ final class TestSiteTarget extends TargetKind
             throw new RuntimeException('the platform did not answer');
         }
         unset(self::$keys[$ref]);
+    }
+
+    // ---------- new sites of clients (SiteOrders); `owner` of a site — ['company' => n] or ['user' => n], `site_code` — its code ----------
+
+    /** Employees who may make sites. @var int[] */
+    public static array $makers = [];
+    /** Runs in make(): 'before' the site is there, 'after' it. @var array<string,callable> */
+    public static array $break = [];
+
+    public function makes(int $user): ?array
+    {
+        return in_array($user, self::$makers, true) ? ['domain' => 'sites.example.test'] : null;
+    }
+
+    public function codeFor(string $name): string
+    {
+        return 'site-' . substr(md5($name), 0, 6);
+    }
+
+    public function make(string $code, array $owner, int $user): int
+    {
+        if (!preg_match('/^[a-z0-9-]+$/D', $code) || in_array($code, array_column(self::$sites, 'site_code'), true)) {
+            throw new RuntimeException('Адрес «' . $code . '» занят или написан неверно.');
+        }
+        isset(self::$break['before']) && (self::$break['before'])();
+        $id = max(array_merge([700], array_keys(self::$sites))) + 1;
+        self::$sites[$id] = ['name' => $code . '.sites.example.test', 'url' => 'https://' . $code . '.sites.example.test', 'address' => 'https://' . $code . '.sites.example.test', 'users' => [$user], 'owner' => $owner, 'site_code' => $code];
+        isset(self::$break['after']) && (self::$break['after'])();
+        return $id;
+    }
+
+    public function made(string $code, array $owner): ?int
+    {
+        foreach (self::$sites as $id => $site) {
+            if (($site['site_code'] ?? null) === $code && $site['owner'] === $owner) {
+                return $id;
+            }
+        }
+        return null;
+    }
+
+    public function forOwner(array $owner, int $user): array
+    {
+        return array_column(array_map(static fn(int $id, array $s): array => [$id, $s['name']], array_keys($own = array_filter(self::$sites, static fn(array $s): bool => ($s['owner'] ?? null) === $owner && in_array($user, $s['users'], true))), $own), 1, 0);
     }
 
     private function ask(array $data): array

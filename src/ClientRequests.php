@@ -154,7 +154,7 @@ final class ClientRequests
     }
 
     /** Confirmed contacts the deal would accept: an old one it finds wrong must not cost the whole request. @return string[] */
-    private static function contacts(string $table, int $user, string $model): array
+    public static function contacts(string $table, int $user, string $model): array
     {
         return array_values(array_filter(array_map('strval', (new Query())->from($table)->where(['cms_user_id' => $user, 'is_approved' => 1])->select('value')->orderBy(['sort' => SORT_ASC, 'id' => SORT_ASC])->limit(5)->column()),
             static fn(string $value): bool => (new $model(['value' => $value]))->validate(['value'])));

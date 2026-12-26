@@ -122,6 +122,43 @@ abstract class TargetKind extends BaseObject
         return [];
     }
 
+    // ---------- a new site for a client (SiteOrders); a kind without them is only chosen ----------
+
+    /** May the employee make a site of this kind: `domain` — what follows the code in its address; null — no. */
+    public function makes(int $user): ?array
+    {
+        return null;
+    }
+
+    /** A free code of an address like the name. */
+    public function codeFor(string $name): string
+    {
+        return '';
+    }
+
+    /**
+     * A new site of the client, its number; it may be still being made. Whose it is, is written down at once. \RuntimeException with words for the employee —
+     * refused, nothing is made.
+     *
+     * @param array{company?:int,user?:int} $owner
+     */
+    public function make(string $code, array $owner, int $user): int
+    {
+        throw new \RuntimeException('Создать сайт этого вида здесь нельзя.');
+    }
+
+    /** The site of this client with this code: whether make() had been done before the process was cut short. @param array{company?:int,user?:int} $owner */
+    public function made(string $code, array $owner): ?int
+    {
+        return null;
+    }
+
+    /** Sites of the client open to the employee. @param array{company?:int,user?:int} $owner @return array<int,string> number => name */
+    public function forOwner(array $owner, int $user): array
+    {
+        return [];
+    }
+
     /** Records a project made for this site is linked to: [[code of LinkKind, number], …]. Closed ones are skipped by the caller. */
     public function links(int $id): array
     {

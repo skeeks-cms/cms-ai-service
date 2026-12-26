@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service;
 
+use skeeks\cms\models\CmsUser;
 use Yii;
 use yii\db\Expression;
 use yii\db\Query;
@@ -11,7 +12,6 @@ use yii\web\BadRequestHttpException;
 use yii\web\ConflictHttpException;
 use yii\web\HttpException;
 use yii\web\NotFoundHttpException;
-use yii\web\ServiceUnavailableHttpException;
 
 /**
  * A talk of a guest of skeeks-site.ru with the assistant before the sign-in (docs/site-talk.md; platform-plan hosting/skeeks-site-talk.md). The
@@ -23,6 +23,8 @@ use yii\web\ServiceUnavailableHttpException;
  *   save  {key, field, value}                      a line corrected by the person, without the model
  *   send  {key, name, phone|email, consent, text?} the deal, once
  *   drop  {key}                                    the words are erased now
+ *
+ * A person who has signed in after the talk sends it by himself (sendAs): who he is, his key says and nothing else.
  *
  * The talk is encrypted with the key, the database has only its hash: neither the CRM nor a backup of its base can read it. An alien key, an
  * old one and one that never was are the same 404. Words of a guest are never written to a journal: every failure here is a code.
@@ -88,21 +90,44 @@ final class SiteTalk
         if (!self::installed()) {
             return ['on' => false, 'form' => ['reason' => 'off']];
         }
+        return self::quietly(static fn(): array => match ($data['op'] ?? null) {
+            'state' => self::state($data),
+            'say' => self::say($data),
+            'save' => self::save($data),
+            'send' => self::send($data),
+            'drop' => self::drop($data),
+            default => throw new BadRequestHttpException('Нет такого действия.'),
+        });
+    }
+
+    /** The person of a key given to the site, for the page: his name and where he will be answered, not whole — the page may be open on somebody else's computer. */
+    public static function person(CmsUser $user): array
+    {
+        $contacts = SiteRequests::contactsOf((int)$user->id);
+        $hidden = static fn(string $phone): string => '•••-' . substr((string)preg_replace('/\D/', '', $phone), -4, 2) . '-' . substr((string)preg_replace('/\D/', '', $phone), -2);
+        return ['name' => SiteRequests::nameOf($user), 'contacts' => array_merge(array_map($hidden, $contacts['phones']), array_map(static fn(string $mail): string => mb_substr($mail, 0, 1) . '•••' . strstr($mail, '@'), $contacts['emails']))];
+    }
+
+    /** «Отправить» of a person who has signed in: the same deal of the same talk, his own. */
+    public static function sendAs(array $data, CmsUser $user): array
+    {
+        if (!self::installed()) {
+            throw new NotFoundHttpException('Разговор не найден.');
+        }
+        return self::quietly(static fn(): array => self::send($data, $user));
+    }
+
+    /** Words of a guest reach no journal: a failure is a code and a place. */
+    private static function quietly(callable $do): array
+    {
         try {
-            return match ($data['op'] ?? null) {
-                'state' => self::state($data),
-                'say' => self::say($data),
-                'save' => self::save($data),
-                'send' => self::send($data),
-                'drop' => self::drop($data),
-                default => throw new BadRequestHttpException('Нет такого действия.'),
-            };
+            return $do();
         } catch (HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
             // The message of a database error holds the values: only what has failed and where.
             Yii::error('SkeekS Сайт: разговор, ' . get_class($e) . ' ' . $e->getCode() . ' ' . basename($e->getFile()) . ':' . $e->getLine(), self::class);
-            throw new ServiceUnavailableHttpException('Не получилось. Повторите через минуту.');
+            throw new HttpException(503, 'Не получилось. Повторите через минуту.');
         }
     }
 
@@ -178,7 +203,7 @@ final class SiteTalk
             if ($form === 'busy') {
                 // Nothing is broken: the page says so and sends the same message again. It is kept, unanswered.
                 self::keep($row, $key, $talk);
-                throw new ServiceUnavailableHttpException('Сейчас много разговоров. Повторите через несколько секунд.');
+                throw new HttpException(503, 'Сейчас много разговоров. Повторите через несколько секунд.');
             }
             $form === null || self::count(['form_' . (in_array($form, ['off', 'cost', 'answer'], true) ? $form : 'engine') => 1]);
             $ready = SiteBrief::ready($talk['brief']);
@@ -225,7 +250,7 @@ final class SiteTalk
     }
 
     /** The deal. It works with the talk switched off as well: what has been written is never lost. */
-    private static function send(array $data): array
+    private static function send(array $data, ?CmsUser $user = null): array
     {
         $key = self::key($data);
         $row = self::find($key);
@@ -245,8 +270,8 @@ final class SiteTalk
             for ($try = 1; ; $try++) {
                 try {
                     // In a transaction of its own the ingestion does not write the failed statement, that is the words, to the journal.
-                    Yii::$app->db->transaction(static function () use ($request, $brief, $row): void {
-                        SiteRequests::create($request, $brief);
+                    Yii::$app->db->transaction(static function () use ($request, $brief, $row, $user): void {
+                        SiteRequests::create($request, $brief, $user);
                         Yii::$app->db->createCommand()->update(self::TABLE, ['state' => 'sent', 'data' => null], ['id' => $row['id']])->execute();
                     });
                     break;
@@ -347,7 +372,7 @@ final class SiteTalk
         }
         $db = Yii::$app->db;
         if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 5)', [':n' => self::LOCK])->queryScalar()) {
-            throw new ServiceUnavailableHttpException('Сейчас много разговоров. Повторите через несколько секунд.');
+            throw new HttpException(503, 'Сейчас много разговоров. Повторите через несколько секунд.');
         }
         try {
             $now = time();
@@ -405,12 +430,12 @@ final class SiteTalk
         $first = null;
         for ($try = 1; ; $try++) {
             [$answer, $unheard, $spoke, $untold] = self::ask($system, $messages, $heard, $talk['brief']);
-            $turn = $answer === null ? ['hard' => 'Ответ не был одним объектом JSON по схеме.'] : self::take($talk, $answer, $unheard, $spoke, (string)end($heard));
+            $turn = $answer === null ? ['hard' => 'Ответ не был одним объектом JSON по схеме.'] : self::take($talk, $answer, $unheard, $spoke, (string)end($heard), $terms);
             $first ??= $turn;
             if (empty($turn['hard']) && empty($turn['soft'])) {
                 $untold = array_filter($untold, static fn($t): bool => is_string($t) && !str_contains(SiteTalkRules::json($talk['brief']['fields']), trim(SiteTalkRules::json($t), '"')));
                 if ($try === 1 && $untold) {
-                    [$answer, $turn] = self::reminded($talk, $system, $messages, $heard, $answer, $turn, $untold);
+                    [$answer, $turn] = self::reminded($talk, $system, $messages, $heard, $answer, $turn, $untold, $terms);
                 }
                 break;
             }
@@ -452,14 +477,14 @@ final class SiteTalk
      * The person has told something the answer says nothing of: the model is reminded once, his words are erased with the talk and nobody will find them later.
      * It may be no fact at all, so whatever comes of it, the first answer is good enough.
      */
-    private static function reminded(array &$talk, string $system, array $messages, array $heard, array $answer, array $turn, array $untold): array
+    private static function reminded(array &$talk, string $system, array $messages, array $heard, array $answer, array $turn, array $untold, string $terms): array
     {
         $good = $talk;
         $messages[] = ['role' => 'assistant', 'text' => SiteTalkRules::json($answer)];
         $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => 'Человек это рассказал, а в set этого нет: «' . implode('», «', array_slice($untold, 0, 5)) . '». Что из этого факт о его деле — запиши в content.facts его словами, каждый отдельной строкой. Не факт — не записывай. Дай весь ответ заново.'])];
         try {
             [$again, $unheard, $spoke] = self::ask($system, $messages, $heard, $talk['brief']);
-            $next = $again === null ? [] : self::take($talk, $again, $unheard, $spoke, (string)end($heard));
+            $next = $again === null ? [] : self::take($talk, $again, $unheard, $spoke, (string)end($heard), $terms);
             if ($next && empty($next['hard']) && empty($next['soft'])) {
                 return [$again, $next];
             }
@@ -500,7 +525,7 @@ final class SiteTalk
      * What of one answer is taken into the brief. hard — it cannot be shown at all; soft — words for the model of what is wrong; lost — fields
      * that were not taken: [field => why]; ask — what the reply asks of.
      */
-    private static function take(array &$talk, array $answer, array $unheard, bool $spoke, string $last): array
+    private static function take(array &$talk, array $answer, array $unheard, bool $spoke, string $last, string $terms): array
     {
         $reply = $answer['reply'] ?? null;
         if (!is_string($reply) || trim($reply) === '' || mb_strlen($reply) > 1500 || !mb_check_encoding($reply, 'UTF-8')) {
@@ -578,7 +603,8 @@ final class SiteTalk
         $about = $brief['fields'];
         $subject = implode(' ', array_map(static fn(string $f): string => is_string($about[$f]['v'] ?? null) ? $about[$f]['v'] : '', ['about.what', 'about.name']))
             . ' ' . implode(' ', array_column($about['content.facts']['v'] ?? [], 'title'));
-        $soft = array_filter([SiteTalkRules::betrayed($reply, $subject)]);
+        $before = array_column(array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'assistant'), 'text');
+        $soft = array_filter([SiteTalkRules::betrayed($reply, $subject), SiteTalkRules::promised($reply, $terms, $before, $last)]);
         foreach ($lost as $field => $why) {
             $soft[] = $field . ' не записано: ' . $why . '. Человек этого не говорил — убери из set и из reply. Сказал неясно — не пиши, что записано, а переспроси только об этом и назови поле в ask.';
         }
@@ -618,7 +644,7 @@ final class SiteTalk
         if ($missing) {
             return [$missing[0]['fields'] === ['kind'] ? 'Расскажите, пожалуйста, для чего нужен сайт: о вас, о компании, о заведении, магазин или событие?' : 'Чтобы собрать сайт, не хватает: ' . $missing[0]['why'] . '. Напишите, пожалуйста.', $missing[0]['fields'] === ['kind'] ? [] : [$missing[0]['fields'][0]]];
         }
-        return ['Проверьте, что получилось. Строку можно поправить прямо в списке, а потом отправить.', []];
+        return ['Проверьте, что получилось. Строку можно поправить прямо в списке. Потом отправьте, и мы соберём сайт.', []];
     }
 
     /** One call to the executor. @return array{0:?array,1:array,2:bool,3:string[]} the answer, or null for one that is no good; the unheard fields; is there a number in the last words; what they tell and neither the brief nor the answer has */
