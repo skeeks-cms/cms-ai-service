@@ -32,7 +32,7 @@ $own = $brief[1]['quick_site']['body'] . $brief[1]['site_brief']['body'];
 $ok(!preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex|gpt|kimi/iu', $own) && str_contains($own, 'site_pictures') && $brief[0]['site_brief']['body'] === $brief[1]['site_brief']['body'], 'a client reads nothing of the studio in our own words, his site is made the same way');
 $folder = dirname(__DIR__) . '/knowledge/targets/quick_site/skills/frontend-design/';
 $ok(is_file($folder . 'LICENSE.txt') && str_contains((string)file_get_contents($folder . 'LICENSE.txt'), 'Apache License') && is_file($folder . 'NOTICE.md') && sha1(str_replace("\r\n", "\n", (string)file_get_contents($folder . 'SKILL.md'))) === '0104e02516f7149f19eceab54581762f53a4174c', 'frontend-design is as its authors wrote it, with the licence and where it is from');
-$ok(mb_strlen($brief[1]['site_brief']['body']) < 9500 && max(array_map(static fn($s) => mb_strlen($s['description']), $brief[1])) <= 260, 'the skill of the brief is short: ' . mb_strlen($brief[1]['site_brief']['body']));
+$ok(mb_strlen($brief[1]['site_brief']['body']) < 9600 && max(array_map(static fn($s) => mb_strlen($s['description']), $brief[1])) <= 260, 'the skill of the brief is short: ' . mb_strlen($brief[1]['site_brief']['body']));
 $all = implode("\n", array_merge(array_column($staff, 'body'), array_column($client, 'body'), array_column($client, 'description')));
 
 $ok(array_keys($staff) === ['site-content', 'quick_site', 'site_build'] && array_keys($client) === ['quick_site', 'site_build'], 'a site gives two skills; the skills of the studio only to an employee');

@@ -48,7 +48,7 @@ foreach (array_keys(SiteSets::titles()) as $set) {
     $t = $inPasses($set);
     $ok(str_contains($t, 'site_plan') && !preg_match('/Снимков — два|обычно 4–8|закажи все сразу|в уме, без лишних|^\[[а-я_ a-z]+\] /mu', $t) && !str_contains($text($run($set)), 'site_plan'), "$set: in passes nothing is told of one go, and the other way round");
 }
-$ok(str_contains($inPasses('four'), 'Чисел автора не держись') && !str_contains($text($four), 'Чисел автора') && str_contains($inPasses('four'), 'Ничего не выдумывай') && str_contains($inPasses('base'), 'look обязателен'), 'the numbers of the author are put aside in passes only; the truth and the look of the program stay');
+$ok(str_contains($inPasses('four'), 'Чисел автора не держись') && !str_contains($text($four), 'Чисел автора') && str_contains($inPasses('four'), 'ничего не выдумывай') && str_contains($inPasses('base'), 'look обязателен'), 'the numbers of the author are put aside in passes only; the truth and the look of the program stay');
 $ok(str_contains($craft['site_brief']['body'], 'прочитай site_craft') && str_replace("- До вёрстки прочитай site_craft: картинки, буквы, кнопки, движение, первый экран.\n", '', $craft['site_brief']['body']) === $base['site_brief']['body'], 'the set with site_craft has one line more');
 
 // ---------- whose choice the look is ----------
