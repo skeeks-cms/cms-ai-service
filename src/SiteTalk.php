@@ -430,12 +430,12 @@ final class SiteTalk
         $first = null;
         for ($try = 1; ; $try++) {
             [$answer, $unheard, $spoke, $untold] = self::ask($system, $messages, $heard, $talk['brief']);
-            $turn = $answer === null ? ['hard' => 'Ответ не был одним объектом JSON по схеме.'] : self::take($talk, $answer, $unheard, $spoke, (string)end($heard));
+            $turn = $answer === null ? ['hard' => 'Ответ не был одним объектом JSON по схеме.'] : self::take($talk, $answer, $unheard, $spoke, (string)end($heard), $terms);
             $first ??= $turn;
             if (empty($turn['hard']) && empty($turn['soft'])) {
                 $untold = array_filter($untold, static fn($t): bool => is_string($t) && !str_contains(SiteTalkRules::json($talk['brief']['fields']), trim(SiteTalkRules::json($t), '"')));
                 if ($try === 1 && $untold) {
-                    [$answer, $turn] = self::reminded($talk, $system, $messages, $heard, $answer, $turn, $untold);
+                    [$answer, $turn] = self::reminded($talk, $system, $messages, $heard, $answer, $turn, $untold, $terms);
                 }
                 break;
             }
@@ -477,14 +477,14 @@ final class SiteTalk
      * The person has told something the answer says nothing of: the model is reminded once, his words are erased with the talk and nobody will find them later.
      * It may be no fact at all, so whatever comes of it, the first answer is good enough.
      */
-    private static function reminded(array &$talk, string $system, array $messages, array $heard, array $answer, array $turn, array $untold): array
+    private static function reminded(array &$talk, string $system, array $messages, array $heard, array $answer, array $turn, array $untold, string $terms): array
     {
         $good = $talk;
         $messages[] = ['role' => 'assistant', 'text' => SiteTalkRules::json($answer)];
         $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => 'Человек это рассказал, а в set этого нет: «' . implode('», «', array_slice($untold, 0, 5)) . '». Что из этого факт о его деле — запиши в content.facts его словами, каждый отдельной строкой. Не факт — не записывай. Дай весь ответ заново.'])];
         try {
             [$again, $unheard, $spoke] = self::ask($system, $messages, $heard, $talk['brief']);
-            $next = $again === null ? [] : self::take($talk, $again, $unheard, $spoke, (string)end($heard));
+            $next = $again === null ? [] : self::take($talk, $again, $unheard, $spoke, (string)end($heard), $terms);
             if ($next && empty($next['hard']) && empty($next['soft'])) {
                 return [$again, $next];
             }
@@ -525,7 +525,7 @@ final class SiteTalk
      * What of one answer is taken into the brief. hard — it cannot be shown at all; soft — words for the model of what is wrong; lost — fields
      * that were not taken: [field => why]; ask — what the reply asks of.
      */
-    private static function take(array &$talk, array $answer, array $unheard, bool $spoke, string $last): array
+    private static function take(array &$talk, array $answer, array $unheard, bool $spoke, string $last, string $terms): array
     {
         $reply = $answer['reply'] ?? null;
         if (!is_string($reply) || trim($reply) === '' || mb_strlen($reply) > 1500 || !mb_check_encoding($reply, 'UTF-8')) {
@@ -603,7 +603,8 @@ final class SiteTalk
         $about = $brief['fields'];
         $subject = implode(' ', array_map(static fn(string $f): string => is_string($about[$f]['v'] ?? null) ? $about[$f]['v'] : '', ['about.what', 'about.name']))
             . ' ' . implode(' ', array_column($about['content.facts']['v'] ?? [], 'title'));
-        $soft = array_filter([SiteTalkRules::betrayed($reply, $subject)]);
+        $before = array_column(array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'assistant'), 'text');
+        $soft = array_filter([SiteTalkRules::betrayed($reply, $subject), SiteTalkRules::promised($reply, $terms, $before, $last)]);
         foreach ($lost as $field => $why) {
             $soft[] = $field . ' не записано: ' . $why . '. Человек этого не говорил — убери из set и из reply. Сказал неясно — не пиши, что записано, а переспроси только об этом и назови поле в ask.';
         }
@@ -643,7 +644,7 @@ final class SiteTalk
         if ($missing) {
             return [$missing[0]['fields'] === ['kind'] ? 'Расскажите, пожалуйста, для чего нужен сайт: о вас, о компании, о заведении, магазин или событие?' : 'Чтобы собрать сайт, не хватает: ' . $missing[0]['why'] . '. Напишите, пожалуйста.', $missing[0]['fields'] === ['kind'] ? [] : [$missing[0]['fields'][0]]];
         }
-        return ['Проверьте, что получилось. Строку можно поправить прямо в списке, а потом отправить.', []];
+        return ['Проверьте, что получилось. Строку можно поправить прямо в списке. Потом отправьте, и мы соберём сайт.', []];
     }
 
     /** One call to the executor. @return array{0:?array,1:array,2:bool,3:string[]} the answer, or null for one that is no good; the unheard fields; is there a number in the last words; what they tell and neither the brief nor the answer has */

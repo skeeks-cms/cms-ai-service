@@ -1,14 +1,30 @@
-/* «Лимиты подключений»: for administrators, above the list of services. Colours — semantic tokens, both themes. */
+/* «Лимиты подключений»: for administrators, above the list of services. One card for every connection. Colours — semantic tokens, both themes. */
 .sx-ai-limits-block { margin-bottom: 16px; }
-.sx-ai-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 32px; }
-.sx-ai-limits__engine { min-width: 0; }
-.sx-ai-limits__engine p { margin: 0; }
-.sx-ai-limits__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 6px; }
-.sx-ai-limits__head form { margin: 0; }
+.sx-ai-limits-block form { margin: 0; }
+.sx-ai-limits__note { margin: 0 0 16px; padding: 8px 12px; border-radius: 8px; background: var(--sx-color-success-soft); color: var(--sx-color-success-on-soft); }
+.sx-ai-limits__note.is-error { background: var(--sx-color-danger-soft); color: var(--sx-color-danger-on-soft); }
+.sx-ai-limits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 900px) { .sx-ai-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1700px) { .sx-ai-limits { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.sx-ai-limits__engine { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 16px; border: 1px solid var(--sx-color-border); border-radius: 12px; }
+.sx-ai-limits__engine p, .sx-ai-limits__engine dl { margin: 0; }
+.sx-ai-limits__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sx-ai-limits__head h3 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
+.sx-ai-limits__told { display: grid; flex: 1; align-content: start; gap: 10px; }
+.sx-ai-limits__balance strong { font-size: 24px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .sx-ai-limits ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
-.sx-ai-limits li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 2px 12px; }
+.sx-ai-limits li { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 2px 12px; }
 .sx-ai-limits li small { grid-column: 2; }
-.sx-ai-limits__bar { display: block; max-width: 200px; height: 6px; margin: 4px 0; overflow: hidden; border-radius: 3px; background: var(--sx-color-border); }
+.sx-ai-limits__bar { display: block; height: 6px; margin: 4px 0; overflow: hidden; border-radius: 3px; background: var(--sx-color-border); }
 .sx-ai-limits__bar i { display: block; height: 100%; border-radius: inherit; background: var(--sx-color-success); }
 .sx-ai-limits__bar.is-warning i { background: var(--sx-color-warning); }
 .sx-ai-limits__bar.is-danger i { background: var(--sx-color-danger); }
+.sx-ai-limits table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sx-ai-limits th, .sx-ai-limits td { padding: 5px 0; border-bottom: 1px solid var(--sx-color-border); font-weight: 400; text-align: left; }
+.sx-ai-limits thead th { color: var(--sx-color-text-muted); font-size: 12px; }
+.sx-ai-limits tr > :not(:first-child) { padding-left: 12px; text-align: right; white-space: nowrap; }
+.sx-ai-limits dl { display: grid; gap: 4px; }
+.sx-ai-limits dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.sx-ai-limits dt { font-weight: 400; color: var(--sx-color-text-muted); }
+.sx-ai-limits dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sx-ai-limits dd small { display: block; white-space: normal; }

@@ -10,6 +10,7 @@ foreach (['SiteKinds', 'SiteBrief', 'SiteLook'] as $class) {
     require dirname(__DIR__) . '/src/' . $class . '.php';
 }
 
+use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\SiteKinds;
 use skeeks\cms\ai\service\SiteLook;
 
@@ -154,6 +155,55 @@ $ok($fixed['hero'] === 'cover', 'a first screen named by the person stays, howev
 $again = SiteLook::pick(['kind' => 'venue', 'photos' => true], [], 'z', [$look]);
 $ok($near($look, $again) === 0, '«Сделай по-другому»: nothing of the former look');
 $ok(SiteLook::pick(['kind' => 'venue', 'photos' => true], [$look], 'q') === SiteLook::pick(['kind' => 'venue', 'photos' => true], [$look], 'q'), 'the same question has the same answer');
+
+// ---------- to the point (trials of 26.12.2026: a restorer in cobalt and glass, a river in lilac and lemon) ----------
+$said = ['реставратор мебели в Примерске' => 'wood', 'Прокат байдарок на реке Примерке' => 'water', 'кофейня «Полустанок» в бывшей железнодорожной кассе' => 'food', 'Бухгалтер для кафе и ресторанов' => 'abstract', 'психолог для взрослых' => 'abstract',
+    'кафе на берегу озера' => 'food', 'студия флористики, букеты' => 'green', 'укладка плитки' => 'stone', 'ремонт квартир под ключ' => 'stone', 'автосервис' => 'metal', 'пошив штор' => 'cloth', 'походы в горы' => 'nature', 'груминг собак' => 'animals',
+    'детский праздник' => 'children', 'автор детективов' => '', 'свадьба Ани и Пети' => '', 'горничные по вызову' => '', 'деревня Ивановка' => '', 'репетитор по английскому' => '', 'сырьё для заводов' => '', 'садитесь поудобнее' => '', 'горный велосипед напрокат' => 'nature', 'маркетплейс' => ''];
+$wrong = array_filter($said, static fn($code, $text) => SiteLook::subject([$text]) !== $code, ARRAY_FILTER_USE_BOTH);
+$ok(!$wrong, 'the subject by the words of the person, ' . count($said) . ' of them' . ($wrong ? ': ' . json_encode(array_map(static fn($t) => [$t, SiteLook::subject([$t])], array_keys($wrong)), JSON_UNESCAPED_UNICODE) : ''));
+$ok(SiteLook::subject(['Полустанок', '', 'эспрессо; сырник; кофе']) === 'food' && SiteLook::subject([]) === '', 'no subject in the first text — the next one is asked');
+$told = static fn(array $fields): string => SiteBrief::taste(['kind' => 'company', 'fields' => array_map(static fn($v) => ['v' => $v, 'from' => 'said', 'k' => 'company'], $fields)] + SiteBrief::blank())['subject'];
+$ok($told(['about.what' => 'прокат байдарок на реке']) === 'water' && $told(['about.name' => 'Полустанок', 'content.goods' => [['title' => 'Капучино'], ['title' => 'Кофе в зёрнах']]]) === 'food' && $told(['about.what' => 'свадьба', 'content.facts' => [['title' => 'Гуляем на берегу реки']]]) === 'water', 'the brief gives the subject to the choice: his thing, then what he sells, then his facts');
+$made = ['photos' => true, 'made' => true, 'own' => false, 'drawing' => false];
+$many = static fn(array $for): array => array_merge(...array_map(static fn($s) => $series($for + $made, "s$s", 12), range(0, 9)));
+$seen = static fn(array $looks, string $axis): array => array_values(array_unique(array_column($looks, $axis)));
+$river = $many(['kind' => 'company', 'subject' => 'water', 'moods' => ['calm', 'fresh']]);
+$ok(!array_diff($seen($river, 'palette'), ['sea', 'mint', 'sky', 'dew', 'paper-ink']) && count($seen($river, 'palette')) >= 3 && !in_array('light', $seen($river, 'manner'), true), 'boats, «спокойно и свежо» — 120 sites in ' . implode(', ', $seen($river, 'palette')) . '; ' . implode(', ', $seen($river, 'manner')));
+$master = $many(['kind' => 'resume', 'subject' => 'wood', 'moods' => ['strict', 'loud']]);
+$ok(!array_diff($seen($master, 'palette'), ['clay', 'honey', 'fir', 'coal', 'paper-ink']) && !array_diff($seen($master, 'manner'), ['texture', 'still', 'flatlay', 'scene', 'gouache']), 'a restorer of furniture, «строго и с характером» — ' . implode(', ', $seen($master, 'palette')) . '; ' . implode(', ', $seen($master, 'manner')));
+$cafe = $many(['kind' => 'venue', 'subject' => 'food', 'food' => true, 'moods' => ['warm', 'calm']]);
+$ok(!array_diff($seen($cafe, 'palette'), ['clay', 'honey', 'berry']) && count($seen($cafe, 'palette')) >= 2, 'a café, «тепло и спокойно» — ' . implode(', ', $seen($cafe, 'palette')) . '; ' . implode(', ', $seen($cafe, 'manner')));
+$subjects = ['water', 'wood', 'food', 'green', 'stone', 'metal', 'cloth', 'nature', 'animals', 'children', ''];
+$few = 99;
+foreach ($subjects as $subject) {
+    foreach (SiteKinds::codes() as $kind) {
+        foreach ([false, true] as $own) {
+            foreach (array_merge([[]], array_map(static fn($m) => [$m], SiteLook::MOODS), [['calm', 'fresh'], ['strict', 'loud']]) as $moods) {
+                foreach (['', 'dark', 'light'] as $tone) {
+                    $fit = SiteLook::fit(['kind' => $kind, 'subject' => $subject, 'moods' => $moods, 'tone' => $tone, 'own' => $own] + $made);
+                    $few = min($few, count($fit['manner']));
+                    if (in_array('light', $fit['manner'], true) || !$fit['manner'] || !$fit['palette'] || ($tone !== '' && array_filter($fit['palette'], static fn($p) => $dark(['palette' => $p] + $sites[0]) !== ($tone === 'dark')))) {
+                        $ok(false, "$subject, $kind, " . implode('+', $moods) . ", $tone: " . json_encode($fit['palette']) . json_encode($fit['manner']));
+                    }
+                }
+            }
+        }
+    }
+}
+$ok($few >= 2, "every subject, kind, mood and tone has a colour and at least $few manners; an abstraction for none of them, the tone he has named is kept");
+$ok(in_array('light', SiteLook::fit(['kind' => 'company', 'subject' => 'abstract'] + $made)['manner'], true) && SiteLook::fit(['kind' => 'resume', 'subject' => 'wood', 'fixed' => ['manner' => 'light']] + $made)['manner'] === ['light'], 'an abstraction — for a trade with nothing to show, or by the word of the person');
+$hue = static fn(string $h): array => SiteLook::fit(['kind' => 'company', 'subject' => 'water', 'hue' => $h] + $made)['palette'];
+$ok($hue('violet') === ['plum', 'lilac'] && $hue('green') === ['fir', 'mint', 'dew'], 'a colour he has asked for himself is stronger than the subject');
+$near4 = 0;
+foreach (array_chunk($master, 12) as $row) {
+    foreach ($row as $i => $l) {
+        $near4 += $i && $l['manner'] === $row[$i - 1]['manner'] ? 1 : 0;
+    }
+}
+$ok(!$near4, 'with few to choose from a manner still never stands twice in a row');
+$old = SiteLook::fit(['kind' => 'resume', 'moods' => ['strict']] + $made);
+$ok(in_array('cobalt', $old['palette'], true) && in_array('light', $old['manner'], true), 'a look made before the subjects is still a good one: old sites keep their colours');
 
 if (in_array('--net', $argv, true)) {
     $urls = [];
