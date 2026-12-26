@@ -119,15 +119,34 @@ try {
     [$id2, $start] = $press();
     $ok($id2 !== $id && isset($start['brief']['passes']) && !isset($card()['paused']), '«Дальше» is the same button');
     $tell($id2, ['paused' => null]);
+    $ok(!isset($card()['polishing']) && $code(fn() => SiteBrief::save($chat, 0, 'enough', true)) === 409, 'nothing to stop before the site is ready');
     $tell($id2, ['made' => true]);
+    // «Хватит» and what every round has taken.
+    $ok($card()['polishing'] === true && empty($bridge('agentHeartbeat', $id2, ['acceptsNotes' => true])['enough']), 'ready and being polished: he may say that it is enough');
+    $bridge('agentEvent', $id2, ['text' => 'Круг 1 готов', 'type' => 'step', 'usage' => ['input' => 1000000, 'cached' => 500000, 'output' => 50000, 'images' => 1, 'model' => 'm-strong']]);
+    $bridge('agentEvent', $id2, ['text' => 'Круг без расхода', 'type' => 'step']);
+    $events = array_column(ChatApi::chat($chat)['events'], 'text');
+    $ok(in_array('Круг 1 готов. Потрачено: 6,3 млн юнитов', $events, true) && in_array('Круг без расхода', $events, true), 'the progress says what is spent so far: ' . implode(' | ', array_slice($events, -2)));
+    SiteBrief::save($chat, 0, 'enough', true);
+    $ok(!isset($card()['polishing']) && $bridge('agentHeartbeat', $id2, ['acceptsNotes' => true])['enough'] === true && $bridge('agentEvent', $id2, ['text' => 'x'])['enough'] === true, 'once, and the executor hears it with any word of its own');
     $tell($id2, ['paused' => 'review']);
     $bridge('agentFinish', $id2, ['text' => 'Сайт готов']);
     $ok($card()['state'] === 'made' && $card()['paused'] === true && isset($card()['level']), 'a site already made may wait for its polish');
     [$id3, $start] = $press();
+    $ok(empty($bridge('agentHeartbeat', $id3, ['acceptsNotes' => true])['enough']), 'the next run begins anew');
     $ok(isset($start['brief']['passes']) && (int)ChatApi::findRun($id3)['time_limit'] === 6000 && $start['brief']['first'] === false, 'and goes on with all its time');
     $tell($id3, ['paused' => null]);
     $bridge('agentFinish', $id3, ['text' => 'Готово']);
     $ok(!isset($card()['paused'], $card()['level']), 'then there is nothing to choose any more');
+
+    // ---------- «собери» in the chat ----------
+    Yii::$app->params['cmsAi']['models']['m-weak'] = ['title' => 'Terra', 'engine' => 'codex', 'input' => 2, 'cached' => 0.1, 'output' => 10, 'efforts' => ['low', 'high']];
+    $of = static fn(string $model, string $effort, array $level): array => SiteLevel::chat(['engine' => 'codex', 'model' => $model, 'effort' => $effort], ['level' => $level + ['level' => 'strong']]);
+    $astra = ['engine' => 'codex', 'model' => 'm-strong', 'effort' => 'high'];
+    $ok($of('m-weak', 'high', $astra) === ['title' => 'Сильный · Terra', 'offer' => 'Сильный · Astra'], 'the card has a stronger model than the chat: ' . json_encode($of('m-weak', 'high', $astra), JSON_UNESCAPED_UNICODE));
+    $ok($of('m-strong', 'high', $astra)['offer'] === null && $of('m-strong', 'high', ['model' => 'm-weak'] + $astra)['offer'] === null && $of('m-weak', 'high', [])['offer'] === null, 'the same, a weaker one, or none chosen: nothing to offer');
+    $ok($of('m-strong', 'low', $astra)['offer'] !== null, 'the same model thinking harder is stronger');
+    $ok($of('m-weak', 'high', ['model' => 'm-free'] + $astra)['offer'] !== null, 'without a price they cannot be compared: his own choice is offered');
 
     // ---------- in one go ----------
     [$p, $chat, $id] = $begin('Пекарня', ['approval' => 'auto']);

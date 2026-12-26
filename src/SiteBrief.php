@@ -65,6 +65,8 @@ final class SiteBrief
     public const ANSWERS = 'answers';
     /** …and for the choice of an employee, how strong the site is made (SiteLevel). */
     public const LEVEL = 'level';
+    /** …and for «Хватит»: no more rounds of polish, the last good state stays. */
+    public const ENOUGH = 'enough';
     private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];
     /** What may come from a sample: values of closed lists only, so nothing written on a stranger's page gets into the brief. */
     private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
@@ -608,7 +610,7 @@ final class SiteBrief
             // The site is made in passes (SitePasses). Told for a site already made too: its last pass may have been cut off by a crash.
             + ($passes && Approval::ofRun($run) && SitePasses::on($chat, true, true) ? ['passes' => ['on' => true, 'parallel' => SitePasses::config()['parallel']] + (Space::of($chat) === null ? SiteLevel::forRun(self::get((int)$chat['ai_project_id'])) : [])] : [])
             // Nothing is counted in a build of the studio (SiteLevel).
-            + (Space::of($chat) === null ? ['unbounded' => true] : []);
+            + (SiteLevel::offered($chat) ? ['unbounded' => true, 'level' => SiteLevel::chat($chat, self::get((int)$chat['ai_project_id']))] : []);
     }
 
     /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */
@@ -707,6 +709,8 @@ final class SiteBrief
             + (($row['data']['questions']['run'] ?? 0) && ChatApi::working((int)$chat['id']) && (int)(ChatApi::activeRun((int)$chat['id'])['id'] ?? 0) === (int)$row['data']['questions']['run'] ? ['questions' => $row['data']['questions']['items']] : [])
             + (!empty($row['data']['paused']) && !ChatApi::working((int)$chat['id']) ? ['paused' => true] : [])
             + (SiteLevel::offered($chat) && ($row['data']['state'] !== 'made' || !empty($row['data']['paused'])) ? ['level' => SiteLevel::view($chat, $row['data'])] : [])
+            // Ready and still being polished: he may say that it is enough, once.
+            + ($row['data']['state'] === 'made' && SiteLevel::offered($chat) && ($going = ChatApi::activeRun((int)$chat['id'])) && !Reverts::is($going) && SitePasses::builds($going) && (int)($row['data']['enough'] ?? 0) !== (int)$going['id'] ? ['polishing' => true] : [])
             // The words of the card about the time: only the first site takes that long (SitePasses).
             + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => SiteLevel::offered($chat) ? SiteLevel::usual($row['data']) : '30–50'] : []);
     }
@@ -728,6 +732,15 @@ final class SiteBrief
             self::change($project, $revision, static fn(array $brief): array => [['level' => $level] + $brief, []]);
             return ['brief' => self::view(ChatApi::find($chatId))];
         }
+        if ($field === self::ENOUGH) {
+            $run = ChatApi::activeRun($chatId);
+            if (!$run || !SiteLevel::offered($chat) || !SitePasses::builds($run) || self::get($project)['state'] !== 'made') {
+                throw new ConflictHttpException('Доводка уже закончилась.');
+            }
+            self::change($project, null, static fn(array $brief): array => [['enough' => (int)$run['id']] + $brief, []]);
+            ChatApi::event($run, 'step', 'Хватит: заканчиваю на последнем удачном виде');
+            return ['brief' => self::view(ChatApi::find($chatId))];
+        }
         if ($field === self::ANSWERS) {
             return self::answer($chat, $value);
         }
@@ -745,6 +758,12 @@ final class SiteBrief
             ChatApi::steer($chatId, (int)$run['id'], 'Поправил бриф: ' . ($field === 'kind' ? 'вид сайта' : self::title($field)) . ' — ' . mb_substr($field === 'kind' ? SiteKinds::of($brief['kind'])['title'] : self::show($field, $brief['fields'][$field]['v']), 0, 1200), true);
         }
         return ['brief' => self::view(ChatApi::find($chatId))];
+    }
+
+    /** For the executor, with every heartbeat of a build: ['enough' => true] or nothing. */
+    public static function enough(array $run, array $chat): array
+    {
+        return SitePasses::config() !== null && SitePasses::builds($run) && (int)(self::get((int)$chat['ai_project_id'])['enough'] ?? 0) === (int)$run['id'] ? ['enough' => true] : [];
     }
 
     /** The answer to the questions asked during a build: his own words for the run, once. Taken by a build the studio pays for too — it was asked for. */

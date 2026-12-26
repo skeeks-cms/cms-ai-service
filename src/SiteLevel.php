@@ -179,6 +179,36 @@ final class SiteLevel
         return $text . ', ' . $share[0] . '–' . $share[1] . ' % пятичасового лимита' . ($used === null ? '' : ' (свободно ' . max(0, 100 - (int)ceil($used)) . ' %)') . '.' . ($used !== null && $share[1] > 100 - $used ? ' Лимита может не хватить: тогда сборка прервётся, а «Собрать сайт» после обновления лимита продолжит её с того же места.' : '');
     }
 
+    /** «3,1 млн юнитов»: what a run has taken so far, by the tokens the executor tells in the middle of it; null — nothing to tell or it is not for this person. */
+    public static function spent(array $run, $usage): ?string
+    {
+        if (!is_array($usage) || Space::of($run) !== null) {
+            return null;
+        }
+        $rates = RunUnits::rates(ModelCatalog::resolve((string)$run['engine'], is_string($usage['model'] ?? null) && $usage['model'] !== '' ? $usage['model'] : (string)($run['model'] ?? '')));
+        $int = static fn(string $key): int => max(0, (int)($usage[$key] ?? 0));
+        return $rates === null ? null : self::millions(RunUnits::tokenUnits($int('input'), $int('cached'), $int('output'), $rates, RunUnits::factor((string)$run['engine'])) + $int('images') * RunUnits::config()['perImage']) . ' млн юнитов';
+    }
+
+    /** For an order «собери» in the chat: what it would be made on, and what is chosen on the card when that is stronger. */
+    public static function chat(array $chat, array $brief): array
+    {
+        $engine = (string)$chat['engine'];
+        $model = (string)($chat['model'] ?? '');
+        $level = self::of($brief);
+        $rank = static function (string $engine, string $model, string $effort): array {
+            $rates = RunUnits::rates(ModelCatalog::resolve($engine, $model));
+            return [$rates['output'] ?? null, (int)array_search($effort, ModelCatalog::EFFORTS, true)];
+        };
+        $offer = null;
+        if ($level['engine'] !== null && [$level['engine'], $level['model'], $level['effort']] !== [$engine, $model, (string)($chat['effort'] ?? '')]) {
+            [$chosen, $here] = [$rank($level['engine'], $level['model'], $level['effort']), $rank($engine, $model, (string)($chat['effort'] ?? ''))];
+            // A model without a price cannot be compared: he has chosen it for the build, so it is his button.
+            $offer = $chosen[0] === null || $here[0] === null || $chosen > $here ? self::title($brief, $level['engine'], $level['model']) : null;
+        }
+        return ['title' => self::title($brief, $engine, $model), 'offer' => $offer];
+    }
+
     private static function millions(float $units): string
     {
         $value = $units / 1000000;

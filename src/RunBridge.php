@@ -388,7 +388,7 @@ final class RunBridge
             case 'agentBacked':
                 return Reverts::end($run, $data);
             case 'agentHeartbeat':
-                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + SiteBrief::enough($run, $chat);
             case 'agentRelease':
                 // The executor stops gracefully: the next observation hands the run to a new delivery with this checkpoint.
                 $checkpoint = $data['checkpoint'] ?? null;
@@ -408,9 +408,10 @@ final class RunBridge
                 if ($text === '' || !preg_match('/^[a-z_]{1,24}$/D', $type)) {
                     throw new BadRequestHttpException();
                 }
-                ChatApi::event($run, $type, $text);
+                $spent = SiteLevel::spent($run, $data['usage'] ?? null);
+                ChatApi::event($run, $type, $text . ($spent === null ? '' : '. Потрачено: ' . $spent));
                 // Only an executor that declares it reads the notes gets them; otherwise they start a follow-up run.
-                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + SiteBrief::enough($run, $chat);
             case 'workspaceIndex':
                 // The draft's state goes to the chat, a change of the project to the pointer; the last report stays on the run.
                 $index = self::workspaceIndex($data);

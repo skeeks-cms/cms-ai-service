@@ -972,7 +972,7 @@ final class ChatApi
     /** The run of the chat that is queued or going: [id, status, created_at], null — none; the caller has checked the chat. */
     public static function activeRun(int $chatId): ?array
     {
-        return (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->select(['id', 'status', 'created_at'])->orderBy(['id' => SORT_DESC])->one() ?: null;
+        return (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->select(['id', 'chat_id', 'kind', 'status', 'state', 'cancel_requested_at', 'created_at'])->orderBy(['id' => SORT_DESC])->one() ?: null;
     }
 
     /** A run of the chat is queued or going. */
