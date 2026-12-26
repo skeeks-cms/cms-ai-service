@@ -13,7 +13,8 @@ use yii\db\Query;
  * read anew at the full one. A short answer of the strongest model in a long chat cost 414 thousand units that way.
  *
  * The window says it under the composer before a message is sent and offers a new chat; nothing is refused here. The estimate is the size
- * of the last call of the model (cms_ai_run.context.lastInput) at the input price of the model that is chosen, without the cache.
+ * of the last call of the model (cms_ai_run.context.lastInput) at the input price of the model that is chosen, without the cache; a chat larger than the bound of
+ * the ordinary price — at the price of such a call (ModelCatalog::long).
  *
  *     'cmsAi' => ['resume' => [
  *         'minutes' => 60,     // the break after which it is said; 0 — never
@@ -67,6 +68,7 @@ final class ChatResume
         $costs = [];
         foreach ($models as $key => $model) {
             $rates = RunUnits::rates($model);
+            $rates = $rates !== null && $size > (ModelCatalog::long($model)['from'] ?? PHP_INT_MAX) ? RunUnits::longRates($model) : $rates;
             $units = $rates === null ? 0 : RunUnits::tokenUnits($size, 0, 0, $rates, RunUnits::factor((string)$chat['engine']));
             if ($units > 0 && $units >= $enough) {
                 $costs[$key] = ['units' => $units, 'text' => UnitNotice::number(self::rounded($units))];
