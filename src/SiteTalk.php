@@ -23,6 +23,7 @@ use yii\web\NotFoundHttpException;
  *   save  {key, field, value}                      a line corrected by the person, without the model
  *   send  {key, name, phone|email, consent, text?} the deal, once
  *   drop  {key}                                    the words are erased now
+ *   look  {key}                                    has a site he likes been looked at (SiteTalkLooks); picture {key, n} — the picture of it
  *
  * A person who has signed in after the talk sends it by himself (sendAs): who he is, his key says and nothing else.
  *
@@ -31,7 +32,7 @@ use yii\web\NotFoundHttpException;
  * Whatever is not possible — a limit, the money, the engine, the switch — is `form: {reason}`: the page gives way to the ordinary form.
  *
  *     'cmsAi' => ['client' => ['siteTalk' => ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100,
- *         'dayCost' => 1.0, 'price' => ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2]]]]     // dollars; the price — of a million tokens
+ *         'dayCost' => 1.0, 'samples' => 3, 'looksPerVisitor' => 10, 'looksPerDay' => 60, 'price' => ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2]]]]     // dollars; the price — of a million tokens
  */
 final class SiteTalk
 {
@@ -40,7 +41,7 @@ final class SiteTalk
     public const SWITCH = '{{%cms_ai_site_talk_switch}}';
     public const JOB_TYPE = 'cms-ai.site-talk';
     public const KEEP = 86400;
-    private const DEFAULTS = ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100, 'dayCost' => 1.0];
+    private const DEFAULTS = ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100, 'dayCost' => 1.0, 'samples' => 3, 'looksPerVisitor' => 10, 'looksPerDay' => 60];
     private const PRICE = ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2];
     /** Words of one talk altogether: they all have to fit into the deal. */
     private const TOTAL = 12000;
@@ -96,6 +97,8 @@ final class SiteTalk
             'save' => self::save($data),
             'send' => self::send($data),
             'drop' => self::drop($data),
+            'look' => self::look($data),
+            'picture' => self::picture($data),
             default => throw new BadRequestHttpException('Нет такого действия.'),
         });
     }
@@ -195,7 +198,7 @@ final class SiteTalk
             $form = self::closed();
             if ($form === null) {
                 try {
-                    self::answer($talk, $terms);
+                    self::answer($talk, $terms, $row);
                 } catch (TalkDown $e) {
                     $form = $e->reason;
                 }
@@ -289,6 +292,37 @@ final class SiteTalk
         }
     }
 
+    /** Asked by the page while a site is being looked at. The talk is taken only when there is something to put into it. */
+    private static function look(array $data): array
+    {
+        $key = self::key($data);
+        $row = self::find($key);
+        $talk = self::open($row, $key);
+        $ready = $row['state'] === 'talk' ? SiteTalkLooks::ready($talk) : [];
+        if ($ready) {
+            $row = self::hold($row, $key);
+            try {
+                $talk = self::open($row, $key);
+                SiteTalkLooks::put($talk, $ready);
+                self::keep($row, $key, $talk);
+            } finally {
+                self::release($row);
+            }
+        }
+        return ['talk' => self::view($row, $talk)];
+    }
+
+    private static function picture(array $data): array
+    {
+        $key = self::key($data);
+        foreach (self::open(self::find($key), $key)['samples'] as $s) {
+            if ($s['n'] === ($data['n'] ?? null) && isset($s['picture'])) {
+                return ['picture' => $s['picture']];
+            }
+        }
+        throw new NotFoundHttpException('Снимка нет.');
+    }
+
     private static function drop(array $data): array
     {
         $key = self::key($data);
@@ -314,7 +348,7 @@ final class SiteTalk
 
     private static function open(array $row, string $key): array
     {
-        $blank = ['messages' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
+        $blank = ['messages' => [], 'samples' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
         if ((string)$row['data'] === '') {
             return $blank;
         }
@@ -415,18 +449,19 @@ final class SiteTalk
     // ---------- the answer ----------
 
     /** Asks the model, checks, asks once more if it is no good; the talk is changed only by what the program has taken. */
-    private static function answer(array &$talk, string $terms): void
+    private static function answer(array &$talk, string $terms, array $row): void
     {
         $consent = (string)($talk['consent']['document'] ?? '');
         $system = SiteTalkRules::system($terms, $consent);
         $heard = array_values(array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
+        $picked = SiteTalkLooks::pick($talk, (string)end($heard));
         $messages = [];
         foreach ($talk['messages'] as $i => $m) {
-            $messages[] = $m['role'] === 'user' ? ['role' => 'user', 'text' => SiteTalkRules::json(['message' => $m['text']] + ($i === count($talk['messages']) - 1 ? SiteTalkRules::state($talk['brief'], $talk['asks']) : []))]
+            $messages[] = $m['role'] === 'user' ? ['role' => 'user', 'text' => SiteTalkRules::json(['message' => $m['text']] + ($i === count($talk['messages']) - 1 ? SiteTalkRules::state($talk['brief'], $talk['asks']) + SiteTalkLooks::state($talk, (string)end($heard)) + ($picked ? ['program' => 'Ответ о сайте уже записан, это видно в brief.'] : []) : []))]
                 : ['role' => 'assistant', 'text' => SiteTalkRules::json($m['raw'] ?? ['reply' => $m['text']])];
         }
         $before = $talk['brief'];
-        unset($talk['kept']);
+        $talk['kept'] = $picked;
         $first = null;
         for ($try = 1; ; $try++) {
             [$answer, $unheard, $spoke, $untold] = self::ask($system, $messages, $heard, $talk['brief']);
@@ -464,6 +499,8 @@ final class SiteTalk
         if (SiteTalkRules::asksWho((string)end($heard)) && !str_contains($reply, $consent)) {
             $reply = SiteTalkRules::about($consent) . ' ' . $reply;
         }
+        $more = SiteTalkLooks::begin($talk, $row, $answer['look'] ?? null, (string)end($heard), $heard, $reply);
+        $reply .= $more !== '' ? ' ' . $more : '';
         $talk['again'] = array_values(array_unique(array_merge(array_keys($lost), array_intersect(array_keys($first['lost'] ?? []), $asked))));
         [$talk['brief']] = SiteBrief::merge($talk['brief'], ['ask' => array_values(array_diff($asked, $talk['brief']['kind'] === null ? [] : SiteBrief::rules($talk['brief'])['skip']))]);
         foreach ($asked as $field) {
@@ -569,6 +606,15 @@ final class SiteTalk
             }
             try {
                 $value = $field === 'content.facts' ? self::facts($brief['fields'][$field]['v'] ?? null, $value) : $value;
+                if ($field === 'look.moves') {
+                    $value = SiteTalkLooks::moves($talk, $brief, $value, array_column(array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user'), 'text'));
+                    if ($value === null) {
+                        $lost[$field] = 'такого приёма человек не выбирал и не называл';
+                        continue;
+                    }
+                } elseif ($field === 'look.samples') {
+                    $value = array_values(array_unique(array_merge($brief['fields'][$field]['v'] ?? [], array_filter((array)$value, 'is_string'))));
+                }
             } catch (BadRequestHttpException $e) {
                 $lost[$field] = $e->getMessage();
                 continue;
@@ -688,7 +734,7 @@ final class SiteTalk
     // ---------- the money and the numbers ----------
 
     /** Millionths of a dollar, up. */
-    private static function cost(array $usage): int
+    public static function cost(array $usage): int
     {
         $price = (array)(Clients::params()['siteTalk']['price'] ?? []) + self::PRICE;
         return (int)ceil($usage['input'] * $price['input'] + $usage['cached'] * $price['cached'] + $usage['output'] * $price['output']);
@@ -710,13 +756,13 @@ final class SiteTalk
     }
 
     /** By one statement: two calls at once do not both take the last of the day. */
-    private static function reserve(int $cost): bool
+    public static function reserve(int $cost): bool
     {
         self::count([]);
         return (bool)Yii::$app->db->createCommand('UPDATE ' . self::DAY . ' SET [[spent]] = [[spent]] + :c WHERE [[day]] = :d AND [[spent]] + :c2 <= :b', [':c' => $cost, ':c2' => $cost, ':d' => self::today(), ':b' => self::budget()])->execute();
     }
 
-    private static function count(array $numbers): void
+    public static function count(array $numbers): void
     {
         $columns = array_map(static fn(int $n): Expression => new Expression('0'), $numbers);
         Yii::$app->db->createCommand()->upsert(self::DAY, ['day' => self::today()] + $columns, false)->execute();
@@ -756,12 +802,13 @@ final class SiteTalk
         $has = static fn(string $field): bool => isset($brief['fields'][$field]) || $asked($field) > 0;
         $tired = $missing && !array_filter($missing, static fn(array $m): bool => $m['fields'] === ['kind'] || max(array_map($asked, $m['fields'])) < 2);
         return ['state' => 'talk',
-            'messages' => array_map(static fn(array $m): array => ['role' => $m['role'], 'text' => SiteContacts::show($m['text'], $talk['marks'])], $talk['messages']),
+            'messages' => array_map(static fn(array $m): array => ['role' => $m['role'], 'text' => SiteContacts::show($m['text'], $talk['marks'])] + (isset($m['sample']) ? ['sample' => $m['sample']] : []), $talk['messages']),
             'options' => $last['options'] ?? [],
             'rows' => array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['by'] !== 'chosen')),
             'missing' => array_column($missing, 'why'), 'ready' => !$missing,
             // Nothing more to ask, or no use in asking again: the list is shown by itself.
-            'finish' => !$missing && ($brief['decide'] || ((SiteTalkRules::told($brief) || $asked('content.facts') > 0) && $has('photos'))), 'stuck' => $tired,
+            'finish' => !$missing && !SiteTalkLooks::looking($talk) && !in_array('look.moves', $last['ask'] ?? [], true) && ($brief['decide'] || ((SiteTalkRules::told($brief) || $asked('content.facts') > 0) && $has('photos'))), 'stuck' => $tired,
+            'samples' => SiteTalkLooks::view($talk), 'looking' => SiteTalkLooks::looking($talk),
             'left' => max(0, (int)self::setting('messages') - (int)$row['said']),
             'phone' => SiteContacts::first($brief, 'contact.phone', $talk['marks']), 'email' => SiteContacts::first($brief, 'contact.email', $talk['marks']),
             'until' => (int)$row['created_at'] + self::KEEP];

@@ -104,8 +104,10 @@ php yii cms-ai-client/site                                                   # �
 | `save` | `key`, `field`, `value` — строка, пустая: этого нет | `talk` |
 | `send` | `key`, `name`, `phone` или `email`, `consent`, `text` — слова из формы, если разговор не закончен | `accepted` |
 | `drop` | `key` | `dropped` |
+| `look` | `key` | `talk`: спрашивать раз в 2–3 секунды, пока `talk.looking` |
+| `picture` | `key`, `n` образца | `picture` — `data:image/jpeg;base64,…`; нет снимка — 404 |
 
-`talk`: `state` (`talk`, `sent`), `messages` [`role`, `text`], `options`, `rows` — строки брифа, как на карточке в чате, `missing`, `ready`, `finish` — пора показать список, `stuck` — больше не спрашиваем, `left` — сколько сообщений осталось, `phone`, `email` — чем заполнить форму, `until`, `form.reason` — показать форму: `off`, `cost`, `engine`, `answer`, `length`; у неначатого ещё `limit`, `day`.
+`talk`: `state` (`talk`, `sent`), `messages` [`role`, `text`, `sample`? — номер образца, снимок которого показать], `samples` [`n`, `host`, `state`: `looking`, `done`, `failed`, `closed`; `sign`, `picture` — есть ли снимок], `looking`, `options`, `rows` — строки брифа, как на карточке в чате, `missing`, `ready`, `finish` — пора показать список, `stuck` — больше не спрашиваем, `left` — сколько сообщений осталось, `phone`, `email` — чем заполнить форму, `until`, `form.reason` — показать форму: `off`, `cost`, `engine`, `answer`, `length`; у неначатого ещё `limit`, `day`.
 
 ### Отправка вошедшим
 

@@ -13,7 +13,7 @@ final class SiteTalkRules
     /** What is asked in a talk with a guest; the rest of the scheme is for a project with files and a site. What is his alone is one list, content.facts: scenes of the site are made of its lines (SiteBrief::scenes). */
     public const FIELDS = ['about.what', 'about.name', 'about.audience', 'content.facts', 'goal.action', 'goal.words', 'contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'contact.hours',
         'content.experience', 'content.skills', 'content.education', 'content.works', 'content.services', 'content.goods', 'content.program', 'content.date', 'content.reviews',
-        'photos', 'look.tone', 'look.colors', 'look.mood', 'look.avoid', 'look.samples', 'shop.needs', 'shop.showcase'];
+        'photos', 'look.tone', 'look.colors', 'look.mood', 'look.avoid', 'look.samples', 'look.moves', 'shop.needs', 'shop.showcase'];
 
     /** An example of an answer the program can read, for a question asked again. */
     public const EXAMPLES = ['contact.phone' => '+7 900 000-00-00', 'contact.email' => 'имя@пример.рф', 'contact.messenger' => 'Telegram @имя', 'contact.address' => 'Тестовая улица, 5', 'contact.hours' => 'каждый день с 8:00 до 20:00',
@@ -35,6 +35,9 @@ final class SiteTalkRules
 - content.works — только названные работы или ссылки. Для компании пиши «клиенты», «гости» — для заведения и события.
 - В set — только сказанное человеком. Ничего не придумывай и не считай за него: ни услуг, ни цен, ни дат, ни часов, ни фактов, ни отзывов. Числа — ровно те, что он назвал. Дату оставь так, как он сказал.
 - Метки вида [телефон 1], [почта 1], [мессенджер 1] стоят вместо настоящих данных: записывай метку в поле как есть. Меток, которых не было в словах человека, не бывает. Прислать контакт ещё раз не проси.
+- Человек дал ссылку на сайт, который ему нравится: она в links. Можно открыть — назови адрес в look, скажи, что открываешь его, и спроси о деле, а не о том, что нравится: программа посмотрит сайт и спросит сама. Нельзя — скажи прямо и попроси описать словами, что там нравится. Его собственный сайт и ссылки на работы — не образец.
+- samples — сайты, которые программа уже посмотрела. Человек ответил, что ему нравится, — запиши в look.moves эти приёмы из «увиденное» дословно, а своё — его словами. Не понравился цвет, фон или настроение — look.tone, look.colors, look.mood или look.avoid его словами: они главнее увиденного. Сам не решай, что ему понравилось.
+- Просит сделать точь-в-точь как чужой сайт — объясни по-доброму: возьмём приём и настроение, а тексты, картинки, логотип, товары и точные цвета у него будут свои.
 - Магазин: на этом сайте витрина до {goods} товаров, заказ по связи. Нужна корзина, оплата на сайте или остатки — запиши в shop.needs, скажи сразу, что здесь этого нет, это делает SkeekS Платформа, и спроси, подходит ли витрина для начала. Подходит — shop.showcase: "yes".
 - Не говори, что сайт готов, запущен или что его можно запускать. В конце — «отправьте, и мы соберём сайт», без срока.
 - {terms} Говори о цене и бесплатных днях, только если спросили или один раз в самом конце; уже сказал — не повторяй. Других обещаний, сроков и скидок не давай; не знаешь — ответит сотрудник.
@@ -44,7 +47,7 @@ final class SiteTalkRules
 TEXT;
 
     private const ANSWER = <<<'TEXT'
-Ответ — только JSON: {"kind":"{kinds}","words":"для other — вид своими словами","set":{"поле":"значение"},"none":["поля, которых, по словам человека, нет"],"forget":["прежняя строка content.facts, которая больше не верна"],"ask":["поля, о которых спрашиваешь в reply, до двух"],"decide":false,"reply":"текст человеку","options":["до 4 коротких вариантов ответа, если уместны"],"done":false}. В set — только новое или изменённое из последнего сообщения.
+Ответ — только JSON: {"kind":"{kinds}","words":"для other — вид своими словами","set":{"поле":"значение"},"none":["поля, которых, по словам человека, нет"],"forget":["прежняя строка content.facts, которая больше не верна"],"ask":["поля, о которых спрашиваешь в reply, до двух"],"look":["адрес из links, если это образец"],"decide":false,"reply":"текст человеку","options":["до 4 коротких вариантов ответа, если уместны"],"done":false}. В set — только новое или изменённое из последнего сообщения.
 TEXT;
 
     public static function system(string $terms, string $consent): string
@@ -116,7 +119,7 @@ TEXT;
                 return true;
             }
         }
-        return (bool)preg_match('/\b(doNotAsk|mayAsk|shop\.showcase|about\.\w+|content\.\w+|contact\.\w+)\b/', $reply);
+        return (bool)preg_match('/\b(doNotAsk|mayAsk|shop\.showcase|about\.\w+|content\.\w+|contact\.\w+|look\.\w+)\b/', $reply);
     }
 
     /** Whose models they are: the page names nobody (a decision of the owner 25.12.2026), only the document of the consent does. */
