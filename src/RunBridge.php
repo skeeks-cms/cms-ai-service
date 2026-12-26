@@ -69,7 +69,8 @@ final class RunBridge
         $reported = is_string($usage['model'] ?? null) ? trim($usage['model']) : '';
         $model = ModelCatalog::resolve((string)$run['engine'], $reported !== '' ? $reported : (string)($run['model'] ?? ''));
         $engineCost = !empty($usage['costKnown']) && is_numeric($usage['costUsd'] ?? null) ? (float)$usage['costUsd'] : null;
-        [$usd, $source] = ModelCatalog::estimate($model, $input, $cached, $output, $engineCost);
+        $long = self::longCalls($usage['long'] ?? null, $model, $input, $cached, $output);
+        [$usd, $source] = ModelCatalog::estimate($model, $input, $cached, $output, $engineCost, $long);
         $row = [
             'model' => $model !== '' ? $model : null,
             'tokens_input' => $input, 'tokens_cached' => $cached, 'tokens_output' => $output,
@@ -83,7 +84,25 @@ final class RunBridge
         if (array_key_exists('images', $run)) {
             $row['images'] = min(self::MAX_IMAGES, $int(is_numeric($usage['images'] ?? null) ? $usage['images'] : 0));
         }
+        if (array_key_exists('long_calls', $run)) {
+            $row += ['long_calls' => $long['calls'] ?? 0, 'long_input' => $long['input'] ?? 0, 'long_cached' => $long['cached'] ?? 0, 'long_output' => $long['output'] ?? 0];
+        }
         Yii::$app->db->createCommand()->update(ChatApi::RUN, $row, ['id' => $run['id']])->execute();
+    }
+
+    /**
+     * usage.long: the calls larger than agentStart.context.longFrom, a part of the run's tokens. Only by the bound of the very model that has worked: another
+     * one (the engine has named not the one expected) goes by the ordinary price rather than by a wrong one.
+     */
+    public static function longCalls($long, string $model, int $input, int $cached, int $output): array
+    {
+        $price = ModelCatalog::long($model);
+        if ($price === null || !is_array($long) || ($long['from'] ?? null) !== $price['from'] || !is_int($long['calls'] ?? null) || $long['calls'] < 1) {
+            return [];
+        }
+        $part = static fn(string $key, int $most): int => max(0, min($most, (int)(is_int($long[$key] ?? null) ? $long[$key] : 0)));
+        $of = $part('input', $input);
+        return ['calls' => min(1000000, $long['calls']), 'input' => $of, 'cached' => min($of, $part('cached', $cached)), 'output' => $part('output', $output)];
     }
 
     /** Context of the last model call, kept as JSON with integer fields only. */
@@ -96,10 +115,12 @@ final class RunBridge
         foreach (['rules', 'catalog', 'skills', 'attachments', 'conversation', 'tools'] as $key) {
             $parts[$key] = max(0, (int)($context['parts'][$key] ?? 0));
         }
-        // window: the size of the model's context the engine itself reported (Claude Code, Codex), 0 when it did not.
+        // window: the size of the model's context, 0 when nobody has told it; compactAt — where the history is folded up; source — who has told (ChatContext).
+        $source = in_array($context['source'] ?? null, ['engine', 'docs', 'settings'], true) ? ['source' => $context['source']] : [];
+        $at = max(0, min(100000000, (int)($context['compactAt'] ?? 0)));
         return json_encode(['lastInput' => max(0, (int)($context['lastInput'] ?? 0)),
             'lastCached' => max(0, (int)($context['lastCached'] ?? 0)), 'window' => max(0, min(100000000, (int)($context['window'] ?? 0))),
-            'parts' => $parts], JSON_THROW_ON_ERROR);
+            'parts' => $parts] + ($at > 0 ? ['compactAt' => $at] : []) + $source, JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -371,6 +392,8 @@ final class RunBridge
                     'memory' => MemoryProposal::offered($chat) ? ['limit' => ProjectRulesStore::MAX_LENGTH] : null,
                     // Who has written the order: the executor speaks of «сотрудник» or of the client by it (skeeks-ai-runner).
                     'audience' => Space::of($run) !== null ? 'client' : 'employee',
+                    // The bound of the ordinary price of this model, for the executor to count larger calls apart; «Сжать» — for this run only.
+                    'context' => ['longFrom' => ModelCatalog::long(ModelCatalog::resolve((string)$run['engine'], (string)($run['model'] ?? '')))['from'] ?? null, 'compact' => !empty($run['compact'])],
                     // The studio pays for it (SiteBuild): nothing but the site comes out of such a run.
                     'free' => SiteBuild::forRun($run, $chat),
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));

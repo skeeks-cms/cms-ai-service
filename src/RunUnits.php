@@ -14,6 +14,8 @@ use yii\db\Query;
  *
  *     units = ceil(((I − C) × input + C × cached + O × output) × factor) + images × perImage + browserCalls × perBrowserCall
  *
+ * Tokens of calls the supplier counts at another price for their size (ModelCatalog::long, cms_ai_run.long_*) go by that price, the rest by the ordinary one.
+ *
  * I — the whole input (the cache included), C — its cached part, O — output (reasoning included), as cms_ai_run keeps
  * them. Project params, all optional:
  *
@@ -78,9 +80,18 @@ final class RunUnits
     public static function rates(string $model): ?array
     {
         $row = $model === '' ? null : (ModelCatalog::models()[$model] ?? null);
-        if (!is_array($row)) {
-            return null;
-        }
+        return is_array($row) ? self::ratesOf($row) : null;
+    }
+
+    /** The same of a call larger than ModelCatalog::long()['from']; null — it has no price of its own. */
+    public static function longRates(string $model): ?array
+    {
+        $row = ModelCatalog::long($model);
+        return $row === null ? null : self::ratesOf($row);
+    }
+
+    private static function ratesOf(array $row): ?array
+    {
         $rate = static fn($v) => is_numeric($v) && (float)$v >= 0 ? (int)round((float)$v * self::MICRO) : null;
         $input = $rate($row['input'] ?? null);
         $output = $rate($row['output'] ?? null);
@@ -93,9 +104,9 @@ final class RunUnits
 
     /**
      * ceil(((input − cached) × rateInput + cached × rateCached + output × rateOutput) × factor) in whole units, exactly:
-     * rates and the factor are micro-units.
+     * rates and the factor are micro-units. $long — the part of these tokens that goes by $longRates: input, cached, output.
      */
-    public static function tokenUnits(int $input, int $cached, int $output, array $rates, int $factor): int
+    public static function tokenUnits(int $input, int $cached, int $output, array $rates, int $factor, array $long = [], ?array $longRates = null): int
     {
         $clamp = static fn(int $v) => max(0, min(self::MAX_TOKENS, $v));
         $input = $clamp($input);
@@ -103,7 +114,16 @@ final class RunUnits
         $output = $clamp($output);
         $whole = 0;
         $fraction = 0; // micro-units
-        foreach ([[$input - $cached, $rates['input']], [$cached, $rates['cached']], [$output, $rates['output']]] as [$tokens, $rate]) {
+        $parts = [[$input - $cached, $rates['input']], [$cached, $rates['cached']], [$output, $rates['output']]];
+        if ($longRates !== null && $long) {
+            // Never more than there is: the parts are reported apart from the totals.
+            $ownOutput = min($output, $clamp((int)$long['output']));
+            $ownCached = min($cached, $clamp((int)$long['cached']));
+            $ownFresh = min($input - $cached, max(0, $clamp((int)$long['input']) - $clamp((int)$long['cached'])));
+            $parts = [[$input - $cached - $ownFresh, $rates['input']], [$cached - $ownCached, $rates['cached']], [$output - $ownOutput, $rates['output']],
+                [$ownFresh, $longRates['input']], [$ownCached, $longRates['cached']], [$ownOutput, $longRates['output']]];
+        }
+        foreach ($parts as [$tokens, $rate]) {
             $whole += $tokens * intdiv($rate, self::MICRO);
             $fraction += $tokens * ($rate % self::MICRO);
         }
@@ -152,7 +172,8 @@ final class RunUnits
             if ($rates === null) {
                 return ['units' => null, 'basis' => 'unpriced'] + $result;
             }
-            return ['units' => self::tokenUnits($input, $cached, $output, $rates, $factor) + $extra, 'basis' => 'tokens'] + $result;
+            return ['units' => self::tokenUnits($input, $cached, $output, $rates, $factor, self::longOf($run), self::longRates($model)) + $extra, 'basis' => 'tokens',
+                'longCalls' => self::longRates($model) === null ? 0 : (int)($run['long_calls'] ?? 0)] + $result;
         }
         // No tokens: an engine that refused before its first call, or a run stopped before any work, spent nothing.
         if ((int)$run['model_calls'] === 0 && (int)$run['tool_calls'] === 0 && in_array($run['status'], ['failed', 'canceled'], true)) {
@@ -165,6 +186,12 @@ final class RunUnits
         $seconds = max(0, (int)($run['finished_at'] ?? $run['updated_at'] ?? time()) - (int)$started);
         $byTime = intdiv($seconds * $config['perMinute'] + 59, 60);
         return ['units' => max($config['minimum'], $byTime) + $extra, 'basis' => 'time', 'seconds' => $seconds] + $result;
+    }
+
+    /** The tokens of the run's long calls; [] — none (or code installed before m270102_100000). */
+    private static function longOf(array $run): array
+    {
+        return (int)($run['long_calls'] ?? 0) > 0 ? ['input' => (int)$run['long_input'], 'cached' => (int)$run['long_cached'], 'output' => (int)$run['long_output']] : [];
     }
 
     /**

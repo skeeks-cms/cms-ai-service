@@ -139,6 +139,13 @@ try {
     $bridge('agentFinish', $id3, ['text' => 'Готово']);
     $ok(!isset($card()['paused'], $card()['level']), 'then there is nothing to choose any more');
 
+    // Dear calls count at their own price in the progress too.
+    Yii::$app->params['cmsAi']['models']['m-strong']['long'] = ['from' => 272000, 'input' => 16, 'cached' => 0.8, 'output' => 60];
+    $use = ['input' => 1000000, 'cached' => 0, 'output' => 0, 'model' => 'm-strong'];
+    $spent = static fn(array $more = []): ?string => SiteLevel::spent(ChatApi::findRun($id3), $more + $use);
+    $ok($spent() === '8 млн юнитов' && $spent(['long' => ['from' => 272000, 'calls' => 2, 'input' => 500000, 'cached' => 0, 'output' => 0]]) === '12 млн юнитов', 'a call above the bound costs twice: ' . $spent() . ', ' . $spent(['long' => ['from' => 272000, 'calls' => 2, 'input' => 500000, 'cached' => 0, 'output' => 0]]));
+    unset(Yii::$app->params['cmsAi']['models']['m-strong']['long']);
+
     // ---------- «собери» in the chat ----------
     Yii::$app->params['cmsAi']['models']['m-weak'] = ['title' => 'Terra', 'engine' => 'codex', 'input' => 2, 'cached' => 0.1, 'output' => 10, 'efforts' => ['low', 'high']];
     $of = static fn(string $model, string $effort, array $level): array => SiteLevel::chat(['engine' => 'codex', 'model' => $model, 'effort' => $effort], ['level' => $level + ['level' => 'strong']]);

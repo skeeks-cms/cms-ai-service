@@ -185,9 +185,11 @@ final class SiteLevel
         if (!is_array($usage) || Space::of($run) !== null) {
             return null;
         }
-        $rates = RunUnits::rates(ModelCatalog::resolve((string)$run['engine'], is_string($usage['model'] ?? null) && $usage['model'] !== '' ? $usage['model'] : (string)($run['model'] ?? '')));
+        $model = ModelCatalog::resolve((string)$run['engine'], is_string($usage['model'] ?? null) && $usage['model'] !== '' ? $usage['model'] : (string)($run['model'] ?? ''));
+        $rates = RunUnits::rates($model);
         $int = static fn(string $key): int => max(0, (int)($usage[$key] ?? 0));
-        return $rates === null ? null : self::millions(RunUnits::tokenUnits($int('input'), $int('cached'), $int('output'), $rates, RunUnits::factor((string)$run['engine'])) + $int('images') * RunUnits::config()['perImage']) . ' млн юнитов';
+        $long = RunBridge::longCalls($usage['long'] ?? null, $model, $int('input'), $int('cached'), $int('output'));
+        return $rates === null ? null : self::millions(RunUnits::tokenUnits($int('input'), $int('cached'), $int('output'), $rates, RunUnits::factor((string)$run['engine']), $long, RunUnits::longRates($model)) + $int('images') * RunUnits::config()['perImage']) . ' млн юнитов';
     }
 
     /** For an order «собери» in the chat: what it would be made on, and what is chosen on the card when that is stronger. */
