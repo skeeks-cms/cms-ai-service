@@ -86,7 +86,7 @@ try {
     preg_match('/Примерно (\d+)–(\d+) минут[аы]?, ([\d,]+)–([\d,]+) млн/u', $quick = $guess(['level' => 'quick']), $q);
     preg_match('/Примерно (\d+)–(\d+) минут[аы]?, ([\d,]+)–([\d,]+) млн/u', $max = $guess(['level' => 'max']), $m);
     $f = static fn(string $v): float => (float)str_replace(',', '.', $v);
-    $ok($f($q[4]) < $f($s[3]) && $f($s[4]) < $f($m[4]) && $f($s[3]) > 7 && $f($s[4]) < 17 && $f($q[4]) < 4.5, "what the trials took, by the price of the model: $quick $strong $max");
+    $ok($f($q[4]) < $f($s[3]) && $f($s[4]) < $f($m[4]) && $f($s[3]) > 5.5 && $f($s[3]) < 6.6 && $f($s[4]) > 13 && $f($s[4]) < 17 && $f($q[4]) < 4.5 && $s[1] === '18' && $s[2] === '54', "what the trials and the first whole build (18 minutes, 6.24 million, one round) took, by the price of the model: $quick $strong $max");
     $ok($guess(['rounds' => 0]) !== $strong && str_contains($guess(['minutes' => 40]), '–40 минут') && str_contains($guess([], 'm-free'), 'не задана цена'), 'his own number of rounds and minutes; a model without a price is told so');
     $ok(str_contains($strong, 'пока неизвестно'), 'no figures of the limit — said so');
     $db->createCommand()->delete(EngineLimits::TABLE, ['engine' => 'codex'])->execute();
@@ -95,7 +95,7 @@ try {
     $db->createCommand()->update(ChatApi::RUN, ['finished_at' => time() - 60000], ['engine' => 'codex'])->execute();
     $db->createCommand()->update(ChatApi::RUN, ['finished_at' => time() - 600, 'units' => 9350000], ['id' => $id])->execute();
     [$whole, $used] = SiteLevel::window('codex');
-    $ok(abs($whole - 17000000) < 1 && $used === 55.0 && preg_match('/(\d+)–(\d+) % пятичасового лимита \(свободно 45 %\)\. Лимита может не хватить/u', $guess([]), $w) && $w[1] > 40 && $w[2] < 100, 'the share by our own runs in this very period: ' . $guess([]));
+    $ok(abs($whole - 17000000) < 1 && $used === 55.0 && preg_match('/(\d+)–(\d+) % пятичасового лимита \(свободно 45 %\)\. Лимита может не хватить/u', $guess([]), $w) && $w[1] > 30 && $w[2] < 100, 'the share by our own runs in this very period: ' . $guess([]));
     $limit(4);
     $ok(SiteLevel::window('codex') === null, 'a period hardly begun says nothing');
     Yii::$app->params['cmsAi']['engineLimits']['fiveHourUnits'] = ['codex' => 17000000];

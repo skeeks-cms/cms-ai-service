@@ -31,9 +31,12 @@ final class SiteLevel
     ];
     /**
      * What a build takes, by the trials of 26.12.2026 on gpt-6.3-astra: tokens (new input, cached, output), pictures and minutes from – to. The units follow the price of the model chosen; another
-     * model works another way, so it is a guess and is called one.
+     * model works another way, so it is a guess and is called one. The first whole build (one round, a site of one page) took 18 minutes and 6.24 million units, less than the trials of its passes had
+     * promised: one build moves the lower end only (the minutes here, SPREAD), the upper one stays until there are more.
      */
-    private const COST = ['one' => [90000, 1500000, 35000, 5, [6, 12]], 'core' => [180000, 3000000, 60000, 8, [20, 30]], 'round' => [100000, 2700000, 40000, 3, [9, 12]]];
+    private const COST = ['one' => [90000, 1500000, 35000, 5, [6, 12]], 'core' => [180000, 3000000, 60000, 8, [12, 30]], 'round' => [100000, 2700000, 40000, 3, [6, 12]]];
+    /** The units of a build in passes from – to, as a part of COST: the lower end by the first whole build. In one go the trials differed by a tenth. */
+    private const SPREAD = [0.64, 1.1];
     /** The share of the limit is told only from figures of our own: a window that is hardly begun says nothing. */
     private const LEAST_USED = 10;
 
@@ -85,7 +88,7 @@ final class SiteLevel
         return $level['minutes'] ?? self::LEVELS[$level['level']]['minutes'];
     }
 
-    /** «30–54»: minutes of the card while the site is being made. */
+    /** «18–54»: minutes of the card while the site is being made. */
     public static function usual(array $brief): string
     {
         $level = self::of($brief);
@@ -168,8 +171,8 @@ final class SiteLevel
         if ($rates === null) {
             return $text . '. Расход этой модели не посчитать: для неё не задана цена.';
         }
-        // A tenth either way: the trials differed by that and more.
-        [$from, $to] = [$low['units'] * 0.9, $high['units'] * 1.1];
+        $spread = $quick ? [0.9, 1.1] : self::SPREAD;
+        [$from, $to] = [$low['units'] * $spread[0], $high['units'] * $spread[1]];
         $text .= ', ' . self::millions($from) . '–' . self::millions($to) . ' млн юнитов';
         $window = self::window($engine);
         if ($window === null) {
