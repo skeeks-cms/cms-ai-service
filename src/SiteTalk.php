@@ -587,7 +587,7 @@ final class SiteTalk
     {
         $good = $talk;
         $messages[] = ['role' => 'assistant', 'text' => SiteTalkRules::json($answer)];
-        $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => 'Человек это рассказал, а в set этого нет: «' . implode('», «', array_slice($untold, 0, 5)) . '». Что из этого факт о его деле — запиши в content.facts его словами, каждый отдельной строкой. Не факт — не записывай. Дай весь ответ заново.'])];
+        $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => 'Человек это рассказал, а в set этого нет: «' . implode('», «', array_slice($untold, 0, 5)) . '». Что из этого факт о его деле — запиши в content.facts его словами, каждый отдельной строкой. Просьба о самом сайте, что показать или чего пока не писать, — не факт: её место в pages.ideas или pages.refused. Остальное не записывай. Дай весь ответ заново.'])];
         try {
             [$again, $unheard, $spoke] = self::ask($system, $messages, $heard, $talk['brief']);
             $next = $again === null ? [] : self::take($talk, $again, $unheard, $spoke, (string)end($heard), $terms);
@@ -741,7 +741,11 @@ final class SiteTalk
                         continue;
                     }
                 } elseif ($field === 'look.samples') {
-                    $value = array_values(array_unique(array_merge($brief['fields'][$field]['v'] ?? [], array_filter((array)$value, 'is_string'))));
+                    $new = SiteTalkLooks::samples($talk, array_filter((array)$value, 'is_string'), $last);
+                    if (!$new) {
+                        continue;
+                    }
+                    $value = array_values(array_unique(array_merge($brief['fields'][$field]['v'] ?? [], $new)));
                 }
             } catch (BadRequestHttpException $e) {
                 $lost[$field] = $e->getMessage();
@@ -823,7 +827,7 @@ final class SiteTalk
             $ways[] = ['Уточните, пожалуйста: ' . implode('; ', array_map(static fn(string $f): string => SiteBrief::title($f) . (isset(SiteTalkRules::EXAMPLES[$f]) ? ', например «' . SiteTalkRules::EXAMPLES[$f] . '»' : ''), $fields)) . '.', $fields];
         }
         $words = SiteTalkSense::words($talk);
-        if (SiteTalkSense::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !$begins && !array_filter($talk['samples'], static fn(array $s): bool => $s['state'] === 'done')) {
+        if (SiteTalkSense::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !$begins && !SiteTalkOwn::unclear($talk, (string)end($words)) && !array_filter($talk['samples'], static fn(array $s): bool => $s['state'] === 'done')) {
             $ways[] = !SiteTalkLooks::looking($talk) && $talk['samples'] ? ['Самого сайта мы так и не видели, поэтому о его цветах и стиле не скажем. Опишите его словами, и мы это учтём.', []] : (SiteTalkLooks::looking($talk) ? ['Сайт ещё открывается. Как только посмотрим, расскажем, что увидели.', []] : ['Самого сайта мы не видели. Расскажите, пожалуйста, что в нём нравится: цвета, настроение, какой-то приём?', ['look.moves']]);
         }
         foreach (SiteTalkSense::asksAboutSite((string)end($words)) ? array_reverse($talk['samples']) : [] as $s) {

@@ -135,6 +135,61 @@ try {
     $r = $say($g, 'Цены изменились');
     $ok($row($r, 'contact.address') === 'Лесная улица, 1' && !str_contains((string)$row($r, 'content.services'), '900') && str_contains($last($r)['text'], 'старые цены не берём'), 'сказанное в разговоре новее старого сайта; старых цен нет', $r['json']['talk']['rows']);
 
+    // ---------- his own, said in a turn of his own ----------
+    $clean();
+    $g = $guest();
+    $looks([$payload]);
+    $phrase = 'У нас уже есть сайт https://example.org, он наш, но старый. Хотим новый, современный. Посмотри и скажи, что не так';
+    // The model has taken it for a sample in both ways it can.
+    $script(['look' => ['https://example.org'], 'set' => ['look.samples' => ['https://example.org']], 'reply' => 'Сейчас посмотрю ваш сайт, это до минуты. Чем вы занимаетесь?', 'ask' => ['about.what']]);
+    $r = $say($g, $phrase);
+    $ok(count($asked()) === 1 && $asked()[0]['own'] === true && $r['json']['talk']['samples'][0]['own'] === true && $r['json']['talk']['looking'] === true, 'живая фраза: открыт один раз и как свой', $asked());
+    $ok($row($r, 'pages.current') === 'https://example.org' && $row($r, 'look.samples') === null && (int)$day()['looks'] === 0 && !str_contains($last($r)['text'], 'Это ваш сайт или пример'), 'в брифе — нынешний сайт, образцов нет, лишнего вопроса нет', $r['json']['talk']);
+    $script($extract);
+    $r = $look($g);
+    $ok(str_contains($last($r)['text'], 'Посмотрели ваш сайт example.org') && $r['json']['talk']['options'] === ['Да, всё верно', 'Кое-что изменилось'] && $row($r, 'look.samples') === null, 'дальше — ход своего сайта: что нашли и верно ли', $last($r));
+
+    // ---------- «Посмотри» and not a word of whose ----------
+    foreach ([[], ['look' => ['https://example.org'], 'set' => ['look.samples' => ['https://example.org']]]] as $named) {
+        $clean();
+        $g = $guest();
+        $looks([$payload]);
+        $script($named + ['reply' => 'Хорошо. Чем вы занимаетесь?', 'ask' => ['about.what']]);
+        $r = $say($g, 'Посмотри https://example.org');
+        $ok(!$asked() && str_ends_with($last($r)['text'], 'Это ваш сайт или пример, который нравится?') && $r['json']['talk']['options'] === ['Это наш сайт', 'Пример, который нравится'] && $row($r, 'look.samples') === null && $row($r, 'pages.current') === null,
+            $named ? 'модель назвала его образцом, а человек этого не говорил: всё равно вопрос' : '«посмотри» без слов, чей он: вопрос с кнопками', $r['json']['talk']);
+    }
+    $sent = $seen();
+    $ok(str_contains(end($sent[count($sent) - 1]['messages'])['content'], 'программа спросит сама') && count($sent) > 0, 'модели сказано не обещать просмотр');
+    $script(['reply' => 'Сейчас посмотрю сайт.']);
+    $r = $say($g, 'Пример, который нравится');
+    $ok(count($asked()) === 1 && empty($asked()[0]['own']) && $row($r, 'look.samples') === 'https://example.org', 'ответил «пример» — открыт как образец', $r['json']['talk']);
+    // Asked for a site he likes, he sends the link alone: that is the answer.
+    $clean();
+    $g = $guest();
+    $looks([null]);
+    $script(['reply' => 'Панели, ясно. Есть сайт, который вам нравится? Пришлите ссылку.']);
+    $say($g, 'Продаём панели');
+    $script(['look' => ['https://example.org'], 'reply' => 'Сейчас посмотрю сайт, это до полуминуты.']);
+    $r = $say($g, 'https://example.org');
+    $ok(count($asked()) === 1 && empty($asked()[0]['own']) && !str_contains($last($r)['text'], 'Это ваш сайт или пример'), 'спросили о сайте, который нравится, — голая ссылка и есть ответ', $r['json']['talk']);
+    // Said something of it: the model decides, as before.
+    $clean();
+    $g = $guest();
+    $looks([null]);
+    $script(['look' => ['https://example.org'], 'reply' => 'Сейчас посмотрю сайт, это до полуминуты.']);
+    $r = $say($g, 'Посмотри https://example.org, у них классная анимация');
+    $ok(count($asked()) === 1 && empty($asked()[0]['own']), 'сказал, что в нём хорошо, — образец без вопроса', $r['json']['talk']);
+
+    // ---------- a wish about the site is not a fact ----------
+    $clean();
+    $script();
+    $g = $guest();
+    $script(['set' => ['about.what' => 'Сэндвич-панели', 'pages.refused' => ['цены пока не указывать']], 'reply' => 'Хорошо, цен пока не будет. Чем вы отличаетесь от других?', 'ask' => ['content.facts']]);
+    $r = $say($g, 'Продаём сэндвич-панели. Цены пока не указывай, они меняются');
+    $sent = json_encode($seen(), JSON_UNESCAPED_UNICODE);
+    $ok(str_contains((string)$row($r, 'pages.refused'), 'цены пока не указывать') && $row($r, 'content.facts') === null && str_contains($sent, 'просит пока не писать — pages.refused'), 'просьба не писать цены — в «Не нужно на сайте», а не в фактах; правило модели сказано', $r['json']['talk']['rows']);
+
     // ---------- whose it is ----------
     $clean();
     $g = $guest();

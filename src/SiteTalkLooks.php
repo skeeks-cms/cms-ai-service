@@ -70,8 +70,9 @@ TEXT;
     public static function state(array $talk, string $last): array
     {
         $links = [];
+        $unclear = SiteTalkOwn::unclear($talk, $last);
         foreach (array_diff_key(self::links($last), self::known($talk)) as $address) {
-            $links[] = ['адрес' => $address, 'можно' => self::closed($address) ? 'не откроется: соцсеть, маркетплейс или страница со входом, попроси описать словами' : (count(self::opened($talk)) >= (int)SiteTalk::setting('samples') ? 'больше сайтов в разговоре не открыть, попроси описать словами' : 'откроется, если назвать в look')];
+            $links[] = ['адрес' => $address, 'можно' => self::closed($address) ? 'не откроется: соцсеть, маркетплейс или страница со входом, попроси описать словами' : (count(self::opened($talk)) >= (int)SiteTalk::setting('samples') ? 'больше сайтов в разговоре не открыть, попроси описать словами' : ($unclear ? 'чей это сайт, человек не сказал: программа спросит сама, в look не называй и посмотреть не обещай' : 'откроется, если назвать в look'))];
         }
         $samples = array_map(static fn(array $s): array => ['сайт' => $s['host'], 'что с ним' => ['looking' => 'программа смотрит, ответит сама', 'done' => 'посмотрели'][$s['state']] ?? 'не открылся'] + (($s['about'] ?? []) ? ['как он выглядит' => $s['about']] : []) + (($s['moves'] ?? []) ? ['увиденное' => $s['moves']] : []), array_values(array_filter($talk['samples'], static fn(array $s): bool => empty($s['own']) || $s['state'] !== 'done')));
         return SiteTalkOwn::state($talk) + ($links ? ['links' => $links] : []) + ($samples ? ['samples' => $samples] : []);
@@ -98,17 +99,33 @@ TEXT;
         $heard = SiteTalkSense::words($talk);
         $mine = self::links($last);
         $all = self::links(implode("\n", $heard));
-        $wanted = $mine && ((preg_match(self::LIKED, $last) && !SiteTalkOwn::says($last))) ? $mine : [];
+        $wanted = $mine && self::liked($last) && !SiteTalkOwn::says($last) ? $mine : [];
         trim($last) === SiteTalkOwn::LIKED && $talk['whose'] && $wanted = self::links($talk['whose']);
         if (!$mine && SiteTalkSense::asksAboutSite($last)) {
             foreach ($heard as $words) {
                 SiteTalkOwn::says($words) || $wanted += self::links($words);
             }
         }
-        foreach (is_array($named) ? array_filter($named, 'is_string') : [] as $address) {
+        $not = SiteTalkOwn::wanted($talk, $last) + (SiteTalkOwn::unclear($talk, $last) ? $mine : []);
+        foreach (is_array($named) ? array_filter($named, static fn($a): bool => is_string($a) && !isset($not[self::same($a)])) : [] as $address) {
             $wanted += array_intersect_key($all, [self::same($address) => 1]);
         }
         return array_slice(array_diff_key($wanted, self::known($talk)), 0, 2, true);
+    }
+
+    public static function liked(string $text): bool
+    {
+        return (bool)preg_match(self::LIKED, $text);
+    }
+
+    /** Samples the model has written down with this answer, without a site that is his own and one of which nothing has been said yet. @param string[] $links */
+    public static function samples(array $talk, array $links, string $last): array
+    {
+        $not = SiteTalkOwn::wanted($talk, $last) + (SiteTalkOwn::unclear($talk, $last) ? self::links($last) : []);
+        foreach ($talk['samples'] as $s) {
+            empty($s['own']) || $not += [self::same($s['url']) => $s['url']];
+        }
+        return array_values(array_filter($links, static fn(string $l): bool => !isset($not[self::same($l)])));
     }
 
     /** Will anything be opened: the reply may say so. */
