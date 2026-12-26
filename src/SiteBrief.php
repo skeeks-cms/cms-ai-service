@@ -61,6 +61,8 @@ final class SiteBrief
         'look.font' => ['Шрифт', 'text', 200], 'pages.list' => ['Страницы', 'list', 80], 'pages.own' => ['Свой приём', 'text', 400], 'pages.heading' => ['Мысль заголовка', 'text', 300], 'pages.drop' => ['Старые разделы', 'list', 80],
         // Agreed upon in a talk or said by himself: wishes for the build, not facts to stand on.
         'pages.ideas' => ['Идеи для сайта', 'list', 300], 'pages.refused' => ['Не нужно на сайте', 'list', 300],
+        // Words of a talk no field has taken, as they were said.
+        'pages.said' => ['Сказано дополнительно', 'list', 300],
         'shop.needs' => ['Нужно магазину', 'many', null], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
     ];
     private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];

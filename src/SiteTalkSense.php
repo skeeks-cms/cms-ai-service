@@ -59,10 +59,17 @@ final class SiteTalkSense
         foreach ($talk['messages'] as $m) {
             $m['role'] === 'assistant' && $before = $m;
         }
-        if ($before !== null && (($contact && self::asksContact($before['text'], $before['ask'] ?? [])) || self::same($reply, $before['text']))) {
+        // He has said «хватит», and without a contact there is nobody to answer: it is asked again.
+        if ($before !== null && (($contact && !$talk['brief']['decide'] && self::asksContact($before['text'], $before['ask'] ?? [])) || self::same($reply, $before['text']))) {
             $soft[] = 'Этот вопрос ты только что задал. Ответь на то, что сказал человек, и спроси о другом или не спрашивай.';
         }
         return $soft;
+    }
+
+    /** Does it speak of opening a site: «сейчас посмотрю сайт», «открываю a.ru». */
+    public static function opens(string $sentence): bool
+    {
+        return (bool)preg_match('/(?<!\p{L})' . self::SOON . '(?!\p{L})/ui', $sentence);
     }
 
     /** Is one of the questions the one put last time. */

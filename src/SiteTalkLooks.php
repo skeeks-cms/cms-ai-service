@@ -272,7 +272,7 @@ TEXT;
             $signs = array_merge($strings($answer['signs'] ?? null), array_slice($strings($answer['motion'] ?? null), 0, 1));
             $sign = self::first(implode(', ', array_slice($signs, 0, 3)));
             $about = self::about(is_array($answer['facts'] ?? null) ? $answer['facts'] : [], (string)($answer['seen']['hue'] ?? ''), array_merge($strings($answer['acts'] ?? null), $strings($answer['motion'] ?? null)));
-            $theme = is_string($said['theme'] ?? null) ? self::clean($said['theme'], '') : null;
+            $theme = is_string($said['theme'] ?? null) && !self::torn($said['theme'], (string)($answer['words'] ?? '')) ? self::clean($said['theme'], '') : null;
             $s = ['state' => 'done', 'about' => $about, 'theme' => $theme, 'sign' => $sign, 'moves' => array_values(array_filter(array_merge([$sign], $moves))), 'picture' => self::picture($answer['picture'] ?? null)] + $s;
             $seen = !empty($s['own']) ? [] : array_filter(['look.tone' => $answer['seen']['tone'] ?? null, 'look.hue' => $answer['seen']['hue'] ?? null, 'look.density' => $answer['seen']['density'] ?? null,
                 'look.mood' => array_slice(array_values(array_intersect($strings($said['mood'] ?? null), self::MOODS)), 0, 2)]);
@@ -375,10 +375,46 @@ TEXT;
         return is_string($value) && strlen($value) < 200000 && preg_match('~^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$~D', $value) ? $value : null;
     }
 
+    /** «…изводство оборудования»: the model has lost the beginning of a word that is whole on the page. */
+    private static function torn(string $text, string $page): bool
+    {
+        if (!preg_match('/^\P{L}*(\p{L}{4,})/u', $text, $m)) {
+            return true;
+        }
+        $word = preg_quote(mb_substr($m[1], 0, max(4, mb_strlen($m[1]) - 2)), '/');
+        return !preg_match('/(?<!\p{L})' . $word . '/ui', $page) && preg_match('/(?<!\p{L})\p{L}{1,5}' . $word . '/ui', $page) === 1;
+    }
+
+    /**
+     * How long a look takes is the program's to say: a term the model names beside «посмотрю» is left out, whatever it is, and the right one is put there when something is really opened.
+     */
+    public static function timed(string $reply, bool $begins): string
+    {
+        $unit = '(полу\p{L}+|((пар\p{L}+|несколько|один|одн\p{L}+|дв\p{L}+|три|пять|десять|\d+)\s+)?(секунд|минут|час)(?!\p{L}*ов\p{L}*\s+работ)\p{L}*)';
+        $term = '/[,—–\s-]*(?<!\p{L})((это|обычно|всего|буквально)\s+)*((займ[её]т|уйд[её]т|нужн\p{L}|потребуется)\s+)?(до|около|примерно|меньше|не\s+больше|за|через|в\s+течение)\s+' . $unit . '(?!\p{L})/ui';
+        $said = false;
+        $lines = [];
+        if (!SiteTalkSense::opens($reply)) {
+            return $reply;
+        }
+        foreach (SiteTalkSaid::sentences($reply) as $sentence) {
+            if (SiteTalkSense::opens($sentence)) {
+                $sentence = (string)preg_replace($term, '', $sentence);
+                if ($begins && !$said && !str_ends_with($sentence, '?')) {
+                    $sentence = rtrim($sentence, '.!…') . '. Обычно это меньше минуты.';
+                    $said = true;
+                }
+            }
+            $lines[] = $sentence;
+        }
+        return implode(' ', $lines);
+    }
+
     /** A device in a few words of its own, or null: the model has read a stranger's page, and the page may have wanted to be heard. */
     public static function clean(string $text, string $page): ?string
     {
-        $text = trim((string)preg_replace('/\s+/u', ' ', $text), " \t.;,–—-");
+        // Not trim(): it cuts bytes, and «р» ends with a byte of the dash.
+        $text = (string)preg_replace('/^[\s.;,–—-]+|[\s.;,–—-]+$/u', '', (string)preg_replace('/\s+/u', ' ', $text));
         $length = mb_strlen($text);
         if ($length < 6 || $length > 90 || str_word_count(strtr($text, ['_' => ' '])) > 40 || preg_match('/[\p{N}₽$€%@#<>{}\[\]|\\\\=_*`]|:\/\/|www\.|[\p{L}\p{N}-]\.[\p{L}]{2,}/u', $text) || !preg_match('/\p{Cyrillic}{3}/u', $text)) {
             return null;

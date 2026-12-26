@@ -66,6 +66,9 @@ final class SiteTalkIdeas
                     if ($idea['n'] !== $n || $idea['state'] === $what) {
                         continue;
                     }
+                    if ($what === 'refused' && SiteTalkSaid::agrees($last)) {
+                        continue;
+                    }
                     if ($what === 'agreed' && $said !== true && !($said === null && count(array_intersect(self::stems($idea['idea']), self::stems($last))) >= 2)) {
                         $soft[] = 'На идею ' . $n . ' человек не соглашался: не пиши, что она взята.';
                         continue;
@@ -83,7 +86,34 @@ final class SiteTalkIdeas
                 unset($idea);
             }
         }
+        if ($said === true && SiteTalkSaid::agrees($last)) {
+            $brief = self::taken($talk, $brief);
+        }
         return [$brief, $soft];
+    }
+
+    /** «Идея хорошая, добавь»: said to the last reply, whether or not the model has named the idea there and heard the yes. */
+    private static function taken(array &$talk, array $brief): array
+    {
+        $at = null;
+        foreach ($talk['messages'] as $i => $m) {
+            $m['role'] === 'assistant' && $at = $i;
+        }
+        if ($at === null || isset($talk['messages'][$at]['picks']) || isset($talk['messages'][$at]['own'])) {
+            return $brief;
+        }
+        $of = array_filter($talk['ideas'], static fn(array $i): bool => ($i['at'] ?? null) === $at);
+        $idea = $of ? null : SiteTalkSaid::proposed($talk['messages'][$at]['text']);
+        if ($idea !== null && SiteTalkRules::betrayed($idea, '') === null && count($talk['ideas']) < self::MAX) {
+            $talk['ideas'][] = ['n' => count($talk['ideas']) + 1, 'idea' => $idea, 'state' => 'offered', 'at' => $at];
+        }
+        foreach ($talk['ideas'] as &$one) {
+            if (($one['at'] ?? null) === $at && $one['state'] === 'offered') {
+                $one['state'] = 'agreed';
+                $brief = self::add($brief, 'pages.ideas', [$one['idea']]);
+            }
+        }
+        return $brief;
     }
 
     /** Ideas of the reply the person is going to read: only those that are really in it. */
@@ -96,7 +126,7 @@ final class SiteTalkIdeas
             if (count($own) < 2 || mb_strlen($idea) > 300 || $near || count($talk['ideas']) >= self::MAX || SiteTalkRules::betrayed($idea, '') !== null || count(array_intersect($own, self::stems($reply))) < 0.4 * count($own)) {
                 continue;
             }
-            $talk['ideas'][] = ['n' => count($talk['ideas']) + 1, 'idea' => $idea, 'state' => 'offered'];
+            $talk['ideas'][] = ['n' => count($talk['ideas']) + 1, 'idea' => $idea, 'state' => 'offered', 'at' => count($talk['messages'])];
         }
         $topic = $answer['topic'] ?? null;
         is_string($topic) && isset(self::TOPICS[$topic]) && str_contains($reply, '?') && !in_array($topic, $talk['topics'], true) && $talk['topics'][] = $topic;
@@ -112,14 +142,20 @@ final class SiteTalkIdeas
 
     /**
      * Lines of the person's own: wishes for the site, what he does not want, questions he is asked with his answers. null — none of it is in his words.
+     * $part — something of it was not, and is left out.
      * @param string[] $heard
      */
-    public static function own(array $brief, string $field, $value, array $heard): ?array
+    public static function own(array $brief, string $field, $value, array $heard, bool &$part = false): ?array
     {
         $said = self::stems(implode(' ', $heard));
-        $his = static fn(string $text, float $part): bool => ($own = self::stems($text)) && count(array_intersect($own, $said)) >= $part * count($own);
+        $all = preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower(implode(' ', $heard)), $m) ? array_flip($m[0]) : [];
+        // «Да, год»: too short for stems, then every word has to be his.
+        $short = static fn(string $text): bool => preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($text), $w) && !array_diff_key(array_flip($w[0]), $all);
+        $his = static fn(string $text, float $least): bool => ($own = self::stems($text)) ? count(array_intersect($own, $said)) >= $least * count($own) : $short($text);
         if ($field !== 'content.faq') {
-            $good = array_values(array_filter(is_array($value) ? $value : [$value], static fn($v): bool => is_string($v) && mb_strlen($v) <= 300 && $his($v, 0.6)));
+            $given = is_array($value) ? $value : [$value];
+            $good = array_values(array_filter($given, static fn($v): bool => is_string($v) && mb_strlen($v) <= 300 && $his($v, 0.6)));
+            $part = count($good) < count($given);
             return $good ? self::add($brief, $field, $good)['fields'][$field]['v'] : null;
         }
         try {
@@ -129,6 +165,7 @@ final class SiteTalkIdeas
         }
         // The question may be put by the assistant, the answer is the person's.
         $good = array_filter($rows, static fn(array $r): bool => isset($r['text']) ? $his($r['text'], 0.65) : $his($r['title'], 0.6));
+        $part = count($good) < count($rows);
         if (!$good) {
             return null;
         }
@@ -136,9 +173,22 @@ final class SiteTalkIdeas
         return array_slice(array_values($all), 0, 20);
     }
 
-    private static function add(array $brief, string $field, array $lines): array
+    /** The same said in another order is the same line: of the two the fuller one stays. */
+    public static function add(array $brief, string $field, array $lines): array
     {
-        $value = array_slice(array_values(array_unique(array_merge($brief['fields'][$field]['v'] ?? [], $lines))), 0, self::MAX);
+        $value = [];
+        foreach (array_merge($brief['fields'][$field]['v'] ?? [], $lines) as $line) {
+            $own = self::stems($line);
+            foreach ($value as $i => $old) {
+                $of = self::stems($old);
+                if ($line === $old || ($own && $of && count(array_intersect($own, $of)) >= 0.8 * min(count($own), count($of)) && min(count($own), count($of)) >= 2)) {
+                    $value[$i] = count($own) > count($of) ? $line : $old;
+                    continue 2;
+                }
+            }
+            $value[] = $line;
+        }
+        $value = array_slice($value, 0, self::MAX);
         return SiteBrief::merge($brief, ['set' => [['field' => $field, 'value' => $value, 'from' => 'said']]])[0];
     }
 
