@@ -106,6 +106,11 @@ php yii cms-ai-client/site                                                   # �
 | `drop` | `key` | `dropped` |
 | `look` | `key` | `talk`: спрашивать раз в 2–3 секунды, пока `talk.looking` |
 | `picture` | `key`, `n` образца | `picture` — `data:image/jpeg;base64,…`; нет снимка — 404 |
+| `unfile` | `key`, `n` | `talk` без этого файла; нет такого — 404 |
+
+**Файл** (с «Не выпущено») — тот же адрес, `multipart/form-data`: `data` — JSON с `key`, `file` (имя, как у человека), `visitor`, `browser`, `page`, `utm`, для нового разговора ещё `consent`; `file` — сам файл. Ответ: `n` — номер файла и `talk`, или `form: {reason}`, как у `say`. Отказ словами: 400 — не тот вид или файлов уже десять, 413 — больше 10 МБ, 429 — предел адреса или суток, 503 — нет места. В `say` номера идут списком `files`.
+
+В `state` есть `files: {max, size}` или `null` — файлы не принимаются. В `talk`: `files` — `[{n, name, kind, size, for, title, sent, read}]` (`sent` — ушёл с сообщением, `read` — у документа есть текст), у сообщения `files` — имена, `offer: {can, gap}` — можно ли предлагать «Создать сайт» и чего ещё нет.
 
 `talk`: `state` (`talk`, `sent`), `messages` [`role`, `text`, `sample`? — номер образца, снимок которого показать], `samples` [`n`, `host`, `state`: `looking`, `done`, `failed`, `closed`; `sign`, `picture` — есть ли снимок], `looking`, `options`, `rows` — строки брифа, как на карточке в чате, `missing`, `ready`, `finish` — пора показать список, `stuck` — больше не спрашиваем, `left` — сколько сообщений осталось, `phone`, `email` — чем заполнить форму, `until`, `form.reason` — показать форму: `off`, `cost`, `engine`, `answer`, `length`; у неначатого ещё `limit`, `day`.
 

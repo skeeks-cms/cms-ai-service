@@ -128,6 +128,16 @@ final class ClientApiController extends Controller
         }
         SiteRequests::authorize(Yii::$app->request->headers->get('Authorization'));
         if ($op === self::SITE_TALK) {
+            // A file comes beside the same JSON, as with a message of a client.
+            if ($file = UploadedFile::getInstanceByName('file')) {
+                if ($file->error !== UPLOAD_ERR_OK) {
+                    throw new HttpException(in_array($file->error, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 413 : 503, 'Файл не загрузился. Повторите или приложите файл поменьше.');
+                }
+                $data = $this->fields();
+                // The key of the talk and the name of the file must not get into a journal with the variables of a request.
+                $_POST = $_FILES = [];
+                return SiteTalk::file($data, is_string($data['file'] ?? null) ? $data['file'] : '', $file->tempName);
+            }
             return SiteTalk::run($this->body());
         }
         SiteRequests::create($this->body());
