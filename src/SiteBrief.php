@@ -56,7 +56,7 @@ final class SiteBrief
         'look.drawing' => ['Рисунок', 'one', ['yes' => 'простая графика', 'none' => 'без рисунка']], 'pages.drawing' => ['Что нарисовать', 'text', 200], 'look.manner' => ['Манера картинок', 'one', null],
         'look.tone' => ['Светлый или тёмный', 'one', ['light' => 'светлый', 'dark' => 'тёмный']], 'look.colors' => ['Цвета', 'text', 200],
         'look.hue' => ['Направление цвета', 'one', ['neutral' => 'нейтральный', 'green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый']],
-        'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое']],
+        'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое', 'fresh' => 'свежее']],
         'look.density' => ['Плотность', 'one', ['airy' => 'много воздуха', 'dense' => 'плотно']], 'look.avoid' => ['Чего не хочется', 'text', 300], 'look.samples' => ['Образцы', 'list', 300],
         'look.font' => ['Шрифт', 'text', 200], 'pages.list' => ['Страницы', 'list', 80], 'pages.own' => ['Свой приём', 'text', 400], 'pages.heading' => ['Мысль заголовка', 'text', 300], 'pages.drop' => ['Старые разделы', 'list', 80],
         'shop.needs' => ['Нужно магазину', 'many', null], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
@@ -341,7 +341,14 @@ final class SiteBrief
         $now = self::current($brief);
         $v = static fn(string $f) => $now[$f]['v'] ?? null;
         $way = self::pictures($brief);
-        return ['kind' => $brief['kind'], 'photos' => $way === 'made' || $v('photos') === 'own', 'made' => $way === 'made', 'food' => self::tasty($now), 'fixed' => $way === 'made' && $v('look.manner') !== null ? ['manner' => $v('look.manner')] : [], 'own' => $v('photos') === 'own', 'drawing' => $way === 'drawn', 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? []];
+        return ['kind' => $brief['kind'], 'photos' => $way === 'made' || $v('photos') === 'own', 'made' => $way === 'made', 'food' => self::tasty($now), 'fixed' => $way === 'made' && $v('look.manner') !== null ? ['manner' => $v('look.manner')] : [], 'own' => $v('photos') === 'own', 'drawing' => $way === 'drawn', 'tone' => $v('look.tone') ?? '', 'hue' => $v('look.hue') ?? '', 'moods' => $v('look.mood') ?? [], 'subject' => self::subject($now)];
+    }
+
+    /** What the site is about (SiteLook::subject): first by what the person has called his thing, then by its name, by what he makes and sells, by his facts. */
+    private static function subject(array $now): string
+    {
+        $titles = static fn(string $f): string => implode('; ', array_column($now[$f]['v'] ?? [], 'title'));
+        return SiteLook::subject(array_filter([$now['about.what']['v'] ?? '', $now['about.name']['v'] ?? '', $titles('content.services') . '; ' . $titles('content.goods'), $titles('content.works') . '; ' . $titles('content.skills'), $titles('content.facts')]));
     }
 
     /** Food, drink or a material one wants to touch: such a site is best shown by a photo (SiteLook, food). */
@@ -551,7 +558,8 @@ final class SiteBrief
         if ($brief['look'] ? !array_key_exists('manner', $brief['look']) && ($now['look.drawing']['v'] ?? null) !== 'yes' : !$pictures) {
             $taste = ['photos' => in_array($now['photos']['v'] ?? null, ['own', 'make'], true)] + array_diff_key($taste, ['made' => 1, 'own' => 1, 'drawing' => 1, 'fixed' => 1]);
         }
-        $fit = SiteLook::fit($taste);
+        // A look already made is good by either rule, with the subject or as before there were any: a word added to the brief does not repaint a site that stands.
+        $fit = array_merge_recursive(SiteLook::fit($taste), SiteLook::fit(array_diff_key($taste, ['subject' => 1])));
         $bad = $brief['look'] ? array_filter(SiteLook::AXES, static fn(string $axis) => in_array($axis, ['hero', 'fonts', 'palette', 'motion'], true) && !in_array($brief['look'][$axis], $fit[$axis], true)) : [];
         foreach ($brief['look'] ? ['made' => 'manner', 'drawing' => 'drawing'] : [] as $need => $axis) {
             $has = $brief['look'][$axis] ?? null;
@@ -582,7 +590,7 @@ final class SiteBrief
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))];
+        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'moodsAll' => SiteLook::MOODS, 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))];
     }
 
     /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */

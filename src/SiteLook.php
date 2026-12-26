@@ -18,7 +18,7 @@ final class SiteLook
 {
     public const TABLE = '{{%cms_ai_site_look}}';
     public const AXES = ['hero', 'fonts', 'palette', 'order', 'footer', 'motion', 'manner', 'drawing'];
-    public const MOODS = ['calm', 'loud', 'strict', 'warm', 'classic', 'tech', 'playful'];
+    public const MOODS = ['calm', 'loud', 'strict', 'warm', 'classic', 'tech', 'playful', 'fresh'];
     /** How many of the last sites are looked at, and for how many of them a value is not repeated while there is another. */
     public const RECENT = 12;
     private const REST = ['hero' => 6, 'fonts' => 10, 'palette' => 5, 'order' => 3, 'footer' => 1, 'motion' => 2, 'manner' => 4, 'drawing' => 3];
@@ -49,50 +49,52 @@ final class SiteLook
         'unbounded-golos' => ['Unbounded', 'Golos Text', ['loud', 'tech', 'playful'], 'Unbounded:wght@400;700&family=Golos+Text:wght@400;600'],
         'oswald-ptserif' => ['Oswald', 'PT Serif', ['strict', 'loud'], 'Oswald:wght@400;600&family=PT+Serif:wght@400;700'],
         'playfair-commissioner' => ['Playfair Display', 'Commissioner', ['classic', 'warm'], 'Playfair+Display:wght@400;700&family=Commissioner:wght@400;600'],
-        'cormorant-jost' => ['Cormorant', 'Jost', ['classic', 'calm'], 'Cormorant:wght@400;600&family=Jost:wght@400;600'],
-        'prata-manrope' => ['Prata', 'Manrope', ['classic', 'calm'], 'Prata&family=Manrope:wght@400;700'],
+        'cormorant-jost' => ['Cormorant', 'Jost', ['classic', 'calm', 'fresh'], 'Cormorant:wght@400;600&family=Jost:wght@400;600'],
+        'prata-manrope' => ['Prata', 'Manrope', ['classic', 'calm', 'fresh'], 'Prata&family=Manrope:wght@400;700'],
         'yeseva-onest' => ['Yeseva One', 'Onest', ['warm', 'loud'], 'Yeseva+One&family=Onest:wght@400;600'],
         'literata-literata' => ['Literata', 'Literata', ['calm', 'classic'], 'Literata:wght@400;700'],
         'alegreya-alegreyasans' => ['Alegreya', 'Alegreya Sans', ['warm', 'classic'], 'Alegreya:wght@400;700&family=Alegreya+Sans:wght@400;700'],
         'vollkorn-rubik' => ['Vollkorn', 'Rubik', ['warm'], 'Vollkorn:wght@400;700&family=Rubik:wght@400;600'],
-        'spectral-ibmsans' => ['Spectral', 'IBM Plex Sans', ['calm', 'strict'], 'Spectral:wght@400;600&family=IBM+Plex+Sans:wght@400;600'],
+        'spectral-ibmsans' => ['Spectral', 'IBM Plex Sans', ['calm', 'strict', 'fresh'], 'Spectral:wght@400;600&family=IBM+Plex+Sans:wght@400;600'],
         'oldstandard-ptsans' => ['Old Standard TT', 'PT Sans', ['classic', 'strict'], 'Old+Standard+TT:wght@400;700&family=PT+Sans:wght@400;700'],
         'bitter-sofia' => ['Bitter', 'Sofia Sans', ['strict', 'warm'], 'Bitter:wght@400;700&family=Sofia+Sans:wght@400;600'],
         'piazzolla-golos' => ['Piazzolla', 'Golos Text', ['classic', 'loud'], 'Piazzolla:wght@400;700&family=Golos+Text:wght@400;600'],
-        'podkova-raleway' => ['Podkova', 'Raleway', ['warm', 'playful'], 'Podkova:wght@400;700&family=Raleway:wght@400;600'],
-        'forum-commissioner' => ['Forum', 'Commissioner', ['calm', 'classic'], 'Forum&family=Commissioner:wght@400;600'],
-        'philosopher-ysabeau' => ['Philosopher', 'Ysabeau', ['calm', 'warm'], 'Philosopher:wght@400;700&family=Ysabeau:wght@400;600'],
+        'podkova-raleway' => ['Podkova', 'Raleway', ['warm', 'playful', 'fresh'], 'Podkova:wght@400;700&family=Raleway:wght@400;600'],
+        'forum-commissioner' => ['Forum', 'Commissioner', ['calm', 'classic', 'fresh'], 'Forum&family=Commissioner:wght@400;600'],
+        'philosopher-ysabeau' => ['Philosopher', 'Ysabeau', ['calm', 'warm', 'fresh'], 'Philosopher:wght@400;700&family=Ysabeau:wght@400;600'],
         'russo-exo' => ['Russo One', 'Exo 2', ['tech', 'loud'], 'Russo+One&family=Exo+2:wght@400;600'],
         'dela-manrope' => ['Dela Gothic One', 'Manrope', ['loud', 'playful'], 'Dela+Gothic+One&family=Manrope:wght@400;700'],
-        'rubik-rubik' => ['Rubik', 'Rubik', ['playful', 'tech'], 'Rubik:wght@400;800'],
-        'geologica-literata' => ['Geologica', 'Literata', ['calm', 'tech'], 'Geologica:wght@300;700&family=Literata:wght@400;700'],
+        'rubik-rubik' => ['Rubik', 'Rubik', ['playful', 'tech', 'fresh'], 'Rubik:wght@400;800'],
+        'geologica-literata' => ['Geologica', 'Literata', ['calm', 'tech', 'fresh'], 'Geologica:wght@300;700&family=Literata:wght@400;700'],
         'sofiacond-ptserif' => ['Sofia Sans Extra Condensed', 'PT Serif', ['strict', 'loud'], 'Sofia+Sans+Extra+Condensed:wght@500;800&family=PT+Serif:wght@400;700'],
         'firacond-spectral' => ['Fira Sans Condensed', 'Spectral', ['strict', 'tech'], 'Fira+Sans+Condensed:wght@500;700&family=Spectral:wght@400;600'],
         'robotoslab-inter' => ['Roboto Slab', 'Inter Tight', ['strict', 'tech'], 'Roboto+Slab:wght@400;700&family=Inter+Tight:wght@400;600'],
-        'tenor-ptsans' => ['Tenor Sans', 'PT Sans', ['calm', 'classic'], 'Tenor+Sans&family=PT+Sans:wght@400;700'],
+        'tenor-ptsans' => ['Tenor Sans', 'PT Sans', ['calm', 'classic', 'fresh'], 'Tenor+Sans&family=PT+Sans:wght@400;700'],
         'oranienbaum-onest' => ['Oranienbaum', 'Onest', ['classic', 'loud'], 'Oranienbaum&family=Onest:wght@400;600'],
-        'comfortaa-nunito' => ['Comfortaa', 'Balsamiq Sans', ['playful', 'warm'], 'Comfortaa:wght@400;700&family=Balsamiq+Sans:wght@400;700'],
+        'comfortaa-nunito' => ['Comfortaa', 'Balsamiq Sans', ['playful', 'warm', 'fresh'], 'Comfortaa:wght@400;700&family=Balsamiq+Sans:wght@400;700'],
         'alumni-commissioner' => ['Alumni Sans', 'Commissioner', ['strict', 'loud'], 'Alumni+Sans:wght@400;700&family=Commissioner:wght@400;600'],
         'tektur-golos' => ['Tektur', 'Golos Text', ['tech'], 'Tektur:wght@400;700&family=Golos+Text:wght@400;600'],
-        'serif4-montserrat' => ['Source Serif 4', 'Montserrat', ['calm', 'strict'], 'Source+Serif+4:wght@400;700&family=Montserrat:wght@400;600'],
-        'gabriela-jost' => ['Gabriela', 'Jost', ['warm', 'playful'], 'Gabriela&family=Jost:wght@400;600'],
+        'serif4-montserrat' => ['Source Serif 4', 'Montserrat', ['calm', 'strict', 'fresh'], 'Source+Serif+4:wght@400;700&family=Montserrat:wght@400;600'],
+        'gabriela-jost' => ['Gabriela', 'Jost', ['warm', 'playful', 'fresh'], 'Gabriela&family=Jost:wght@400;600'],
     ];
 
     /** dark — the tone of the ground; hue — the direction a sample may point to. */
     private const PALETTE = [
-        'paper-ink' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['calm', 'strict', 'classic'], 'say' => 'холодная белая бумага, почти чёрные чернила, один насыщенный цвет только на действии'],
+        'paper-ink' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['calm', 'strict', 'classic', 'fresh'], 'say' => 'холодная белая бумага, почти чёрные чернила, один насыщенный цвет только на действии'],
         'fir' => ['dark' => true, 'hue' => 'green', 'moods' => ['calm'], 'say' => 'глубокая хвоя фоном, светлый текст, цвет лишайника на действии'],
         'cobalt' => ['dark' => false, 'hue' => 'blue', 'moods' => ['tech', 'loud', 'strict'], 'say' => 'чистый кобальт большими полями рядом с белым, без градиентов'],
         'berry' => ['dark' => false, 'hue' => 'red', 'moods' => ['warm', 'playful', 'classic'], 'say' => 'спелая ягода и бледно-розовый, тёмный текст с вишнёвым оттенком'],
         'sunflower' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['loud', 'playful', 'warm'], 'say' => 'жёлтое поле во весь экран и чёрный текст, белое только внутри блоков'],
         'night' => ['dark' => true, 'hue' => 'blue', 'moods' => ['strict', 'tech', 'calm'], 'say' => 'ночной синий фон, серо-голубой текст, тёплый огонёк на действии'],
         'clay' => ['dark' => false, 'hue' => 'orange', 'moods' => ['warm', 'classic'], 'say' => 'обожжённая глина полем, светлый песок, текст цвета мокрой земли'],
-        'mint' => ['dark' => false, 'hue' => 'green', 'moods' => ['calm', 'playful', 'tech'], 'say' => 'светлая мята и тёмная бутылочная зелень, без бежевого'],
+        'mint' => ['dark' => false, 'hue' => 'green', 'moods' => ['calm', 'playful', 'tech', 'fresh'], 'say' => 'светлая мята и тёмная бутылочная зелень, без бежевого'],
         'plum' => ['dark' => true, 'hue' => 'violet', 'moods' => ['classic', 'loud'], 'say' => 'тёмная слива фоном, сливочный текст, горчица точками'],
         'steel' => ['dark' => false, 'hue' => 'neutral', 'moods' => ['strict', 'tech'], 'say' => 'светлая сталь, графит, сигнальный оранжевый только там, где нажимают'],
         'lilac' => ['dark' => false, 'hue' => 'violet', 'moods' => ['playful', 'calm'], 'say' => 'бледная сирень и густой фиолетовый текст, лимонный на действии'],
         'coal' => ['dark' => true, 'hue' => 'neutral', 'moods' => ['loud', 'strict'], 'say' => 'тёплый уголь, белый текст, одно большое цветное поле из предмета сайта'],
-        'sea' => ['dark' => false, 'hue' => 'blue', 'moods' => ['calm'], 'say' => 'морская вода и мокрый песок, действие — цвета буя'],
+        'sea' => ['dark' => false, 'hue' => 'blue', 'moods' => ['calm', 'fresh'], 'say' => 'морская вода и мокрый песок, действие — цвета буя'],
+        'dew' => ['dark' => false, 'hue' => 'green', 'moods' => ['fresh', 'calm'], 'say' => 'утренний туман почти белым фоном, прохладная речная зелень полями, тёмно-зелёный текст, рассветный розово-оранжевый на действии'],
+        'sky' => ['dark' => false, 'hue' => 'blue', 'moods' => ['fresh', 'calm', 'playful'], 'say' => 'чистое утреннее небо светлым полем, белый рядом, тёмно-синий текст, коралловый на действии'],
         'honey' => ['dark' => false, 'hue' => 'yellow', 'moods' => ['warm', 'calm', 'classic'], 'say' => 'гречишный мёд большим полем, топлёное молоко рядом, каштановый текст, вишня на действии'],
         'tomato' => ['dark' => false, 'hue' => 'red', 'moods' => ['loud', 'playful', 'warm'], 'say' => 'томатный красный полями, белый и тёмно-зелёный, без кремового'],
     ];
@@ -142,16 +144,45 @@ final class SiteLook
      */
     private const MANNER = [
         'still' => ['title' => 'предметная съёмка', 'moods' => ['strict', 'tech', 'loud', 'classic', 'warm'], 'photo' => true, 'not' => ['shop', 'portfolio'], 'say' => 'одна вещь на чистом цветном фоне, выразительный свет', 'prompt' => 'Contemporary studio photograph, one object on a clean seamless coloured background, sculpted directional light, crisp shadow, premium editorial advertising quality'],
-        'texture' => ['title' => 'фактура крупно', 'moods' => ['calm', 'warm', 'strict', 'tech', 'classic'], 'photo' => true, 'say' => 'материал дела вплотную', 'prompt' => 'Macro photograph of the material filling the frame, raking light that brings out its texture, shallow depth of field, rich natural colour'],
-        'flatlay' => ['title' => 'раскладка сверху', 'moods' => ['tech', 'strict', 'playful', 'warm'], 'photo' => true, 'not' => ['shop'], 'say' => 'предметы дела на одной поверхности, точный порядок', 'prompt' => 'Top-down photograph, objects and ingredients arranged with precise spacing on one plain surface, soft daylight, modern editorial styling'],
-        'scene' => ['title' => 'кинокадр', 'moods' => ['calm', 'warm', 'classic', 'loud'], 'photo' => true, 'not' => ['portfolio'], 'say' => 'предмет или природа в живом свете, без людей и без узнаваемого места', 'prompt' => 'Cinematic photograph with nobody in it: a close scene on a table or an open landscape, natural golden or blue-hour light, shallow depth of field, no interior of a room, no building'],
-        'soft3d' => ['title' => 'мягкая 3D-графика', 'moods' => ['playful', 'tech', 'calm', 'loud', 'warm'], 'say' => 'объёмные простые формы, матовый материал, мягкий свет', 'prompt' => 'Contemporary soft 3D render, simple rounded shapes, matte tactile materials, large soft light, gentle shadows, clean background'],
-        'editorial' => ['title' => 'редакционная иллюстрация', 'moods' => ['strict', 'loud', 'tech', 'playful', 'classic', 'calm'], 'say' => 'плоские крупные формы, смелая композиция', 'prompt' => 'Contemporary flat editorial illustration, bold simplified shapes, confident composition with a lot of space, limited colours, subtle grain'],
-        'gouache' => ['title' => 'гуашь с тонкой линией', 'moods' => ['warm', 'calm', 'classic', 'loud', 'strict', 'playful'], 'say' => 'живописные плоскости и тонкий контур', 'prompt' => 'Contemporary gouache illustration with fine ink line, painterly flat planes, atmospheric light, visible paper grain, refined detail'],
-        'light' => ['title' => 'цвет и свет', 'moods' => ['calm', 'tech', 'loud', 'strict', 'classic', 'playful', 'warm'], 'say' => 'крупная абстракция: свет, стекло, перетекающий цвет', 'prompt' => 'Large-scale abstract composition of colour and light inspired by the subject, translucent layers, refraction, soft gradients with real depth, no recognisable object needed'],
+        'texture' => ['title' => 'фактура крупно', 'moods' => ['calm', 'warm', 'strict', 'tech', 'classic', 'fresh'], 'photo' => true, 'say' => 'материал дела вплотную', 'prompt' => 'Macro photograph of the material filling the frame, raking light that brings out its texture, shallow depth of field, rich natural colour'],
+        'flatlay' => ['title' => 'раскладка сверху', 'moods' => ['tech', 'strict', 'playful', 'warm', 'fresh'], 'photo' => true, 'not' => ['shop'], 'say' => 'предметы дела на одной поверхности, точный порядок', 'prompt' => 'Top-down photograph, objects and ingredients arranged with precise spacing on one plain surface, soft daylight, modern editorial styling'],
+        'scene' => ['title' => 'кинокадр', 'moods' => ['calm', 'warm', 'classic', 'loud', 'fresh'], 'photo' => true, 'not' => ['portfolio'], 'say' => 'предмет или природа в живом свете, без людей и без узнаваемого места', 'prompt' => 'Cinematic photograph with nobody in it: a close scene on a table or an open landscape, natural golden or blue-hour light, shallow depth of field, no interior of a room, no building'],
+        'soft3d' => ['title' => 'мягкая 3D-графика', 'moods' => ['playful', 'tech', 'calm', 'loud', 'warm', 'fresh'], 'say' => 'объёмные простые формы, матовый материал, мягкий свет', 'prompt' => 'Contemporary soft 3D render, simple rounded shapes, matte tactile materials, large soft light, gentle shadows, clean background'],
+        'editorial' => ['title' => 'редакционная иллюстрация', 'moods' => ['strict', 'loud', 'tech', 'playful', 'classic', 'calm', 'fresh'], 'say' => 'плоские крупные формы, смелая композиция', 'prompt' => 'Contemporary flat editorial illustration, bold simplified shapes, confident composition with a lot of space, limited colours, subtle grain'],
+        'gouache' => ['title' => 'гуашь с тонкой линией', 'moods' => ['warm', 'calm', 'classic', 'loud', 'strict', 'playful', 'fresh'], 'say' => 'живописные плоскости и тонкий контур', 'prompt' => 'Contemporary gouache illustration with fine ink line, painterly flat planes, atmospheric light, visible paper grain, refined detail'],
+        'light' => ['title' => 'цвет и свет', 'moods' => ['calm', 'tech', 'loud', 'strict', 'classic', 'playful', 'warm', 'fresh'], 'say' => 'крупная абстракция: свет, стекло, перетекающий цвет', 'prompt' => 'Large-scale abstract composition of colour and light inspired by the subject, translucent layers, refraction, soft gradients with real depth, no recognisable object needed'],
         'watercolor' => ['title' => 'акварель', 'moods' => ['classic'], 'only' => ['classic'], 'say' => 'по мокрому, много белой бумаги', 'prompt' => 'Loose wet-on-wet watercolour, soft bleeding edges, a lot of untouched white paper, a few precise dark accents'],
         'papercut' => ['title' => 'бумажная аппликация', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'слои цветной бумаги с настоящими тенями', 'prompt' => 'Layered cut-paper scene, coloured paper with real soft shadows between layers, crisp edges, shot straight on'],
         'riso' => ['title' => 'ризограф', 'moods' => ['playful'], 'only' => ['playful'], 'say' => 'два-три слоя краски со сдвигом и зерном', 'prompt' => 'Risograph print, three spot inks with slight misregistration, coarse grain, overlapping translucent shapes'],
+    ];
+    /**
+     * What the site is about, by the words of the person, and the colours and manners that belong to it (the owner's trials of 26.12.2026: a restorer of furniture had cobalt and shining
+     * glass, boats on a river — lilac and lemon). To be unlike the neighbours is worth less than to be to the point: the choice is made inside these lists, a repeat is better than a stranger.
+     * abstract — a trade with nothing to show: the only one that gets «цвет и свет» unasked. The words that stand first decide: «бухгалтер для кафе» is not about food.
+     */
+    private const SUBJECT = [
+        'water' => ['find' => '(?<!\\pL)(?:рек[аиеу](?!\\pL)|рекой|речн|озер|мор[еяю](?!\\pL)|морск|байдар|каяк|лод(?:к|оч)|катер|яхт|парус|сплав(?!\\pL*\\s+метал)|рыбал|плаван|бассейн|дайв|серф|сап(?!\\pL)|пляж)',
+            'palette' => ['sea', 'mint', 'sky', 'dew', 'paper-ink', 'fir', 'night'], 'manner' => ['scene', 'texture', 'gouache', 'editorial', 'watercolor', 'papercut', 'riso']],
+        'wood' => ['find' => '(?<!\\pL)(?:мебел|столяр|плотни|дерев(?!н|ен)|деревян|древес|краснодерев|шпон|паркет|резьб|бревен|бревн|сруб)',
+            'palette' => ['clay', 'honey', 'fir', 'coal', 'paper-ink'], 'manner' => ['texture', 'still', 'flatlay', 'scene', 'gouache', 'watercolor']],
+        'food' => ['find' => '(?<!\\pL)(?:кофе|кафе|чай(?!к)|чая|хлеб|пекар|пекл|булоч|выпеч|кондитер|десерт|торт|пирог|пирож|шоколад|сыр(?!\\pL|ь)|сыро[вд]|вин[оа](?!\\pL)|винн|пив[оан]|ресторан|бистро|столов|закусоч|еда(?!\\pL)|еды|мясн|мясо|мёд|мед(?!\\pL)|пасек|фрукт|овощ|ягод|специ[ия]|кулинар|повар|пицц|суши)',
+            'palette' => ['clay', 'honey', 'tomato', 'berry', 'sunflower', 'fir', 'coal', 'plum', 'paper-ink'], 'manner' => ['still', 'texture', 'flatlay', 'scene', 'gouache', 'editorial', 'watercolor', 'papercut', 'riso']],
+        'green' => ['find' => '(?<!\\pL)(?:цвет(?:ы|оч|ов(?!\\pL))|флорист|букет|сад(?!\\pL)|сада|садов|растени|питомник|рассад|ферм|теплиц|ландшафт|оранжере|трав[ыа])',
+            'palette' => ['fir', 'mint', 'dew', 'berry', 'honey', 'lilac', 'sunflower', 'paper-ink'], 'manner' => ['texture', 'still', 'flatlay', 'scene', 'gouache', 'editorial', 'watercolor', 'papercut', 'riso']],
+        'stone' => ['find' => '(?<!\\pL)(?:камен|камн|плитк|бетон|кирпич|керамик|гончар|глин|мрамор|гранит|стро(?:ит|йк)|кровл|фасад|штукатур|отделк|ремонт(?:\\pL*)\\s+(?:квартир|дом|помещ))',
+            'palette' => ['clay', 'steel', 'coal', 'honey', 'paper-ink'], 'manner' => ['texture', 'still', 'flatlay', 'scene', 'gouache', 'editorial']],
+        'metal' => ['find' => '(?<!\\pL)(?:металл|кузн|кова[нл]|сварк|сварщ|станк|станоч|станок|слесар|авто(?!р|ном|мат)|машин|мотоцикл|велосипед|двигател|инструмент(?!\\pL*\\s+музык)|электрик|механик)',
+            'palette' => ['steel', 'coal', 'night', 'cobalt', 'tomato', 'paper-ink'], 'manner' => ['still', 'texture', 'flatlay', 'scene', 'editorial', 'soft3d']],
+        'cloth' => ['find' => '(?<!\\pL)(?:ткан|шить|шью(?!\\pL)|швей|пошив|портн|ателье|вяза|вышив|войлок|шерст|кож(?:а|и|ан)(?!\\pL*\\s*врач)|одежд|обув|сумк)',
+            'palette' => ['clay', 'honey', 'berry', 'plum', 'lilac', 'paper-ink'], 'manner' => ['texture', 'still', 'flatlay', 'gouache', 'editorial', 'papercut', 'riso', 'watercolor']],
+        'nature' => ['find' => '(?<!\\pL)(?:гор(?:ы|ах|ам|н(?:ы|ол|ая|ое|ый))(?!\\pL*\\s*мастер)|поход|лес(?!\\pL)|леса|лесу|север|снег|снеж|зимник|турист|экскурс|кемпинг|природ)',
+            'palette' => ['fir', 'dew', 'sky', 'sea', 'night', 'paper-ink'], 'manner' => ['scene', 'texture', 'gouache', 'editorial', 'watercolor', 'papercut', 'riso']],
+        'animals' => ['find' => '(?<!\\pL)(?:собак|собач|щен[ок]|кошк|кошач|кот(?:а|ов|ят)|питомц|ветеринар|груминг|лошад|конюш|животн)',
+            'palette' => ['clay', 'honey', 'mint', 'sky', 'sunflower', 'paper-ink'], 'manner' => ['gouache', 'editorial', 'soft3d', 'texture', 'watercolor', 'papercut', 'riso']],
+        'children' => ['find' => '(?<!\\pL)(?:дет(?:и|ей|ск|ям|ьми)|ребен|ребён|малыш|игруш|школьник)',
+            'palette' => ['sunflower', 'tomato', 'mint', 'sky', 'lilac', 'berry'], 'manner' => ['soft3d', 'editorial', 'gouache', 'flatlay', 'papercut', 'riso']],
+        'abstract' => ['find' => '(?<!\\pL)(?:психолог|психотерап|коуч|юри(?:ст|дич)|адвокат|нотариус|бухгалт|аудит|консалт|консульт|программист|разработк|айти|it(?!\\pL)|аналитик|маркет(?!плейс)|страхов|финанс|переводчи|музык|танц|йог[аи]|медитац|дизайнер(?!\\pL*\\s+(?:мебел|интерьер|одежд)))',
+            'palette' => null, 'manner' => ['light', 'editorial', 'soft3d', 'gouache', 'still', 'texture', 'watercolor', 'papercut', 'riso']],
     ];
     /** What no picture has, whatever the manner is. */
     public const NEVER = 'Nobody in the picture, not even far away: no people, no faces, no hands. ' . self::NOTHING;
@@ -177,10 +208,55 @@ final class SiteLook
         return ['hero' => array_keys(self::HERO), 'fonts' => array_keys(self::FONTS), 'palette' => array_keys(self::PALETTE), 'order' => array_keys(self::ORDER), 'footer' => array_keys(self::FOOTER), 'motion' => array_keys(self::MOTION), 'manner' => array_keys(self::MANNER), 'drawing' => array_keys(self::DRAWING)];
     }
 
+    /** The subject of a site: the first of these texts that names one, in it — the one named first; '' — nothing known. @param string[] $texts */
+    public static function subject(array $texts): string
+    {
+        foreach ($texts as $text) {
+            $first = [];
+            foreach (self::SUBJECT as $code => $subject) {
+                if (preg_match('/' . $subject['find'] . '/iu', $text, $m, PREG_OFFSET_CAPTURE)) {
+                    $first[$code] = $m[0][1];
+                }
+            }
+            if ($first) {
+                asort($first);
+                return (string)array_key_first($first);
+            }
+        }
+        return '';
+    }
+
+    /** Palettes to the point: of the subject, then of the mood; what the person has named himself — the tone, the hue — is stronger than both. @return string[] */
+    private static function colours(array $for): array
+    {
+        $moods = $for['moods'] ?? [];
+        $list = array_filter(self::PALETTE, static fn(array $p) => ($for['tone'] ?? '') === '' || $p['dark'] === ($for['tone'] === 'dark'));
+        $list = array_filter($list, static fn(array $p) => ($for['hue'] ?? '') === $p['hue']) ?: $list;
+        $list = array_intersect_key($list, array_flip(self::SUBJECT[$for['subject']]['palette'] ?? array_keys($list))) ?: $list;
+        if ($moods) {
+            // «Спокойно и свежо» is both at once while there are two such. Then warmth and freshness decide: they are colours themselves; and nothing loud for a calm one.
+            $main = array_intersect($moods, ['warm', 'fresh']);
+            $quiet = static fn(array $p): bool => !in_array('calm', $moods, true) || in_array('loud', $moods, true) || in_array('calm', $p['moods'], true) || !in_array('loud', $p['moods'], true);
+            foreach ([
+                static fn(array $p): bool => !array_diff($moods, $p['moods']),
+                static fn(array $p): bool => (!$main || array_intersect($main, $p['moods'])) && array_intersect($moods, $p['moods']) && $quiet($p),
+                static fn(array $p): bool => (bool)array_intersect($main ?: $moods, $p['moods']),
+                static fn(array $p): bool => (bool)array_intersect($moods, $p['moods']),
+            ] as $suits) {
+                $close = array_filter($list, $suits);
+                if (count($close) >= 2) {
+                    return array_keys($close);
+                }
+            }
+        }
+        return array_keys($list);
+    }
+
     /**
      * Values of every axis that suit the site. $for: kind, photos (bool), tone (light, dark, ''), hue, moods, avoid — words the person does not want,
      * fixed — [axis => value] said by the person, motion (bool), made (bool) — pictures are made for the site, own (bool) — it has
-     * photos of the person, food (bool) — it is about food, drink or a material, drawing (bool) — it is drawn for by code; without the keys neither is spoken of.
+     * photos of the person, food (bool) — it is about food, drink or a material, drawing (bool) — it is drawn for by code; without the keys neither is spoken of;
+     * subject — a code of SUBJECT or '': colours and manners to the point; without the key — as before there were subjects: so a look already made is judged, or old sites would change their colours.
      *
      * @return array<string, string[]>
      */
@@ -196,8 +272,14 @@ final class SiteLook
             $moods = $for['moods'] ?? [];
             $manners = array_filter(self::MANNER, static fn(array $m, string $code) => !in_array($for['kind'] ?? '', $m['not'] ?? [], true) && (empty($for['own']) || empty($m['photo']) || $code === 'texture')
                 && (empty($m['only']) || array_intersect($m['only'], $moods)), ARRAY_FILTER_USE_BOTH);
+            $enough = 6;
+            if (isset($for['subject'])) {
+                $manners = $for['subject'] === 'abstract' ? $manners : array_diff_key($manners, ['light' => 1]);
+                $manners = array_intersect_key($manners, array_flip(self::SUBJECT[$for['subject']]['manner'] ?? array_keys($manners))) ?: $manners;
+                $enough = 3;
+            }
             $close = array_filter($manners, static fn(array $m) => array_intersect($m['moods'], $moods));
-            $fit['manner'] = array_keys(count($close) >= 6 ? $close : $manners);
+            $fit['manner'] = array_keys(count($close) >= $enough ? $close : $manners);
         }
         $fit['hero'] = array_keys(array_filter(self::HERO, static fn(array $h) => (!empty($for['made']) ? $h['photo'] : !$h['photo'] || !empty($for['photos'])) && !in_array($for['kind'] ?? '', $h['not'] ?? [], true)));
         $tone = $for['tone'] ?? '';
@@ -206,7 +288,7 @@ final class SiteLook
         $palettes = $hue ?: $palettes;
         // «Тепло» is not a night blue: a mood named by the person or seen in his words rules the colour while there is enough to choose from.
         $mood = array_filter($palettes, static fn(array $p) => array_intersect($p['moods'], $for['moods'] ?? []));
-        $fit['palette'] = array_keys(count($mood) >= 4 ? $mood : $palettes);
+        $fit['palette'] = isset($for['subject']) ? self::colours($for) : array_keys(count($mood) >= 4 ? $mood : $palettes);
         if (empty($for['photos'])) {
             $fit['motion'] = array_values(array_diff($fit['motion'], ['zoom', 'mask']));
         }
@@ -234,7 +316,10 @@ final class SiteLook
         foreach (['manner', 'drawing'] as $axis) {
             if (count($fit[$axis] ?? []) > 1) {
                 // The eye sees it first: what was just used is not tried at all, a price would let it through now and then.
-                $fit[$axis] = array_values(array_diff($fit[$axis], array_column(array_slice($recent, -self::REST[$axis]), $axis)));
+                // The latest are left out first and two always remain inside a subject: with few to the point one comes back sooner, a stranger is not taken instead.
+                foreach (array_reverse(array_column(array_slice($recent, -self::REST[$axis]), $axis)) as $used) {
+                    $fit[$axis] = count($fit[$axis]) > (isset($for['subject']) ? 2 : 1) ? array_values(array_diff($fit[$axis], [$used])) : $fit[$axis];
+                }
             }
         }
         $moods = $for['moods'] ?? [];
