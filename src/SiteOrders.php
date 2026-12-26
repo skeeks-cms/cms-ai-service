@@ -116,7 +116,9 @@ final class SiteOrders
                 'project' => $project && Projects::role($project) !== null ? ['id' => (int)$project['id'], 'name' => (string)$project['name'], 'state' => (string)$project['state']] : null,
                 'chat' => self::chatOf($row), 'site' => self::site($row)];
         }
-        return ['lead' => (int)$lead->id, 'rows' => SiteBrief::card($brief), 'missing' => array_column(SiteBrief::missing($brief)['blocking'], 'why'), 'order' => $order,
+        // Begun already — what the brief of the project has now: it could be filled in since.
+        $now = $row && $row['ai_project_id'] ? SiteBrief::get((int)$row['ai_project_id']) : $brief;
+        return ['lead' => (int)$lead->id, 'rows' => SiteBrief::card($brief), 'missing' => array_column(SiteBrief::missing($now['kind'] !== null ? $now : $brief)['blocking'], 'why'), 'order' => $order,
             'can' => (int)self::switched()['is_on'] === 1 && ($row['state'] ?? null) !== self::DONE && self::kind() !== null];
     }
 

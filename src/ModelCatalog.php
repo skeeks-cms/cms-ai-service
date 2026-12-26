@@ -17,6 +17,8 @@ use Yii;
  * list the models of the engine's family, the provider refuses them. engineModels, engineEfforts and engineContext
  * are looked up by the profile first, then by the engine key.
  * params cmsAi.engineTitles = ['claude-kimi' => 'Kimi'] — the name of a profile in the window.
+ * 'long' of a model — the price of a call larger than `from` tokens of input (the cache included), when the supplier counts the whole of such a call at another one:
+ *     'long' => ['from' => 272000, 'input' => 0.0, 'cached' => 0.0, 'output' => 0.0]
  * Prices are filled by the provider from the vendors' official price lists; an unknown price gives no estimate.
  */
 final class ModelCatalog
@@ -127,13 +129,30 @@ final class ModelCatalog
         return (string)(self::models()[$model]['title'] ?? $model);
     }
 
+    /** The price of a call larger than `from` tokens: ['from', 'input', 'cached', 'output'], null — the supplier has one price (or the row is not usable). */
+    public static function long(string $model): ?array
+    {
+        $long = self::models()[$model]['long'] ?? null;
+        if (!is_array($long) || !is_int($long['from'] ?? null) || $long['from'] < 1) {
+            return null;
+        }
+        $long['cached'] ??= $long['input'] ?? null;
+        foreach (['input', 'cached', 'output'] as $key) {
+            if (!is_numeric($long[$key] ?? null) || (float)$long[$key] < 0) {
+                return null;
+            }
+        }
+        return array_intersect_key($long, ['from' => 1, 'input' => 1, 'cached' => 1, 'output' => 1]);
+    }
+
     /**
      * Reference cost in USD: the engine's own figure when it reported one for every call,
      * else the catalog price; [null, null] when neither is known.
      *
+     * @param array $long the part of these tokens spent by calls of the price long(): input, cached, output
      * @return array [float|null $usd, string|null $source]
      */
-    public static function estimate(string $model, int $input, int $cached, int $output, ?float $engineCost): array
+    public static function estimate(string $model, int $input, int $cached, int $output, ?float $engineCost, array $long = []): array
     {
         if ($engineCost !== null) {
             return [round($engineCost, 6), 'engine'];
@@ -142,8 +161,13 @@ final class ModelCatalog
         if (!$price || !isset($price['input'], $price['output'])) {
             return [null, null];
         }
-        $cachedPrice = $price['cached'] ?? $price['input'];
-        $usd = (max(0, $input - $cached) * $price['input'] + $cached * $cachedPrice + $output * $price['output']) / 1000000;
+        $sum = static fn(array $p, int $i, int $c, int $o): float => max(0, $i - $c) * $p['input'] + $c * ($p['cached'] ?? $p['input']) + $o * $p['output'];
+        $dear = self::long($model);
+        if ($dear === null || !$long) {
+            $usd = $sum($price, $input, $cached, $output) / 1000000;
+        } else {
+            $usd = ($sum($price, $input - $long['input'], $cached - $long['cached'], $output - $long['output']) + $sum($dear, $long['input'], $long['cached'], $long['output'])) / 1000000;
+        }
         return [round($usd, 6), 'catalog'];
     }
 }

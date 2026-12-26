@@ -243,7 +243,7 @@ final class SiteTalk
             if ($told) {
                 throw new BadRequestHttpException('Проверьте строку «' . ($field === 'kind' ? 'Сайт' : SiteBrief::title($field)) . '»: так не записать.');
             }
-            $talk['brief'] = $brief;
+            $talk['brief'] = self::distinct($brief);
             $talk['again'] = array_values(array_diff($talk['again'], [$field]));
             self::keep($row, $key, $talk);
             return ['talk' => self::view($row, $talk)];
@@ -559,6 +559,44 @@ final class SiteTalk
     }
 
     /**
+     * A fact that says nothing but what a service, goods, the address, the hours or a contact says already is no fact: the site would tell it twice. Everything of the
+     * fact has to be in one such line, whatever the case and the way the price is written; a word more — and it stays.
+     */
+    private static function distinct(array $brief): array
+    {
+        $facts = $brief['fields']['content.facts']['v'] ?? null;
+        if (!is_array($facts)) {
+            return $brief;
+        }
+        $words = static function (string $text): array {
+            $text = (string)preg_replace('/(?<=\d)[\s\x{A0}\x{202F}](?=\d{3}(?!\d))/u', '', mb_strtolower(str_replace('ё', 'е', $text)));
+            preg_match_all('/\d+|\p{L}+/u', $text, $m);
+            // Words that only join the rest: «мы работаем с 8 до 20» is the hours.
+            $own = array_filter($m[0], static fn(string $w): bool => !preg_match('/^(\p{L}|мы|на|до|по|за|от|из|наш\p{L}*|руб\p{L}*|цена|цены|стоит|стоят|стоимость|адрес|телефон|почта|связь|звоните|пишите|часы|работаем|открыты|открыто|находимся|расположены|каждый|день|дня|ежедневно|утра|вечера)$/u', $w));
+            return array_unique(array_map(static fn(string $w): string => mb_strlen($w) > 3 && !ctype_digit($w) ? mb_substr($w, 0, max(3, mb_strlen($w) - 2)) : $w, $own));
+        };
+        $lines = [];
+        foreach (['content.services', 'content.goods'] as $field) {
+            foreach (is_array($brief['fields'][$field]['v'] ?? null) ? $brief['fields'][$field]['v'] : [] as $item) {
+                $lines[] = $words(implode(' ', array_filter([$item['title'], $item['text'] ?? '', $item['price'] ?? ''])));
+            }
+        }
+        foreach (['contact.address', 'contact.hours', 'contact.phone', 'contact.email', 'contact.messenger'] as $field) {
+            is_string($brief['fields'][$field]['v'] ?? null) && $lines[] = $words($brief['fields'][$field]['v']);
+        }
+        $left = array_values(array_filter($facts, static function (array $fact) use ($words, $lines): bool {
+            $said = $words($fact['title'] . ' ' . ($fact['text'] ?? ''));
+            return !$said || !array_filter($lines, static fn(array $line): bool => !array_diff($said, $line));
+        }));
+        if ($left) {
+            $brief['fields']['content.facts']['v'] = $left;
+        } else {
+            unset($brief['fields']['content.facts']);
+        }
+        return $brief;
+    }
+
+    /**
      * What of one answer is taken into the brief. hard — it cannot be shown at all; soft — words for the model of what is wrong; lost — fields
      * that were not taken: [field => why]; ask — what the reply asks of.
      */
@@ -644,6 +682,7 @@ final class SiteTalk
         if (($answer['decide'] ?? null) === true) {
             $brief['decide'] = true;
         }
+        $brief = self::distinct($brief);
         $talk['brief'] = $brief;
         $ask = array_slice(array_values(array_intersect(SiteTalkRules::FIELDS, array_filter(is_array($answer['ask'] ?? null) ? $answer['ask'] : [], 'is_string'))), 0, 2);
         $about = $brief['fields'];
