@@ -57,8 +57,10 @@ final class SiteBrief
         'look.tone' => ['Светлый или тёмный', 'one', ['light' => 'светлый', 'dark' => 'тёмный']], 'look.colors' => ['Цвета', 'text', 200],
         'look.hue' => ['Направление цвета', 'one', ['neutral' => 'нейтральный', 'green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый']],
         'look.mood' => ['Настроение', 'many', ['calm' => 'спокойное', 'loud' => 'громкое', 'strict' => 'строгое', 'warm' => 'тёплое', 'classic' => 'классическое', 'tech' => 'техничное', 'playful' => 'игривое', 'fresh' => 'свежее']],
-        'look.density' => ['Плотность', 'one', ['airy' => 'много воздуха', 'dense' => 'плотно']], 'look.avoid' => ['Чего не хочется', 'text', 300], 'look.samples' => ['Образцы', 'list', 300],
+        'look.density' => ['Плотность', 'one', ['airy' => 'много воздуха', 'dense' => 'плотно']], 'look.avoid' => ['Чего не хочется', 'text', 300], 'look.samples' => ['Образцы', 'list', 300], 'look.moves' => ['Приёмы образцов', 'list', 200], 'pages.current' => ['Нынешний сайт', 'text', 300],
         'look.font' => ['Шрифт', 'text', 200], 'pages.list' => ['Страницы', 'list', 80], 'pages.own' => ['Свой приём', 'text', 400], 'pages.heading' => ['Мысль заголовка', 'text', 300], 'pages.drop' => ['Старые разделы', 'list', 80],
+        // Agreed upon in a talk or said by himself: wishes for the build, not facts to stand on.
+        'pages.ideas' => ['Идеи для сайта', 'list', 300], 'pages.refused' => ['Не нужно на сайте', 'list', 300],
         'shop.needs' => ['Нужно магазину', 'many', null], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
     ];
     /** «field» of the card for the answer to the questions of a build (save). */
@@ -399,7 +401,7 @@ final class SiteBrief
         return match ($type) {
             'one' => $more[$value] ?? $value,
             'many' => implode(', ', array_map(static fn($v) => $more[$v] ?? $v, $value)),
-            'list' => implode(', ', $value),
+            'list' => implode(in_array($field, ['pages.ideas', 'pages.refused'], true) ? "\n" : ', ', $value),
             'items' => implode("\n", array_map(static fn(array $i) => self::line($field, $i), $value)),
             default => $value,
         };
@@ -413,6 +415,7 @@ final class SiteBrief
             'content.program' => $join(' — ', [$i['time'] ?? null, $join(', ', [$i['title'], $i['place'] ?? null])]),
             'content.experience', 'content.education' => $join(' — ', [$i['year'] ?? null, $join(', ', [$i['title'], $i['role'] ?? null, $i['place'] ?? null])]),
             'content.works' => $join(', ', [$i['title'], $i['role'] ?? null, $i['year'] ?? null]),
+            'content.faq' => $join(' — ', [$i['title'], mb_strimwidth($i['text'] ?? '', 0, 300, '…')]),
             'content.reviews' => $join(' — ', [$i['title'], mb_strimwidth($i['text'] ?? '', 0, 120, '…')]),
             default => $join(' — ', [$i['title'], $i['price'] ?? null]),
         };
@@ -449,6 +452,14 @@ final class SiteBrief
             if ($field === 'look.drawing' && isset($brief['look']['drawing'])) {
                 // One line for all of it: what is drawn and how, and the person may do without.
                 $rows[] = ['field' => $field, 'title' => $title, 'value' => implode(' — ', array_filter([$now['pages.drawing']['v'] ?? null, SiteLook::title('drawing', $brief['look']['drawing'])])), 'by' => $f['from'] ?? 'chosen', 'edit' => 'one', 'now' => 'yes', 'options' => $more];
+                continue;
+            }
+            if ($field === 'look.moves' && isset($now['look.samples']['v'])) {
+                // One line with the sites they are from.
+                continue;
+            }
+            if ($field === 'look.samples' && isset($f['v'], $now['look.moves']['v'])) {
+                $rows[] = ['field' => $field, 'title' => $title, 'value' => self::show($field, $f['v']) . "\nНравится: " . self::show('look.moves', $now['look.moves']['v']), 'by' => $f['from'], 'edit' => null];
                 continue;
             }
             if ($field === 'photos' && $f === null && isset($brief['look']['manner'])) {

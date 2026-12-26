@@ -71,11 +71,11 @@ final class SiteTalkView
             foreach (self::REASONS as $name => $title) {
                 (int)$day[$name] > 0 && $forms[] = $title . ' ' . (int)$day[$name];
             }
-            $cells = [(string)(int)$day['started'], (string)(int)$day['ready'], (string)(int)$day['sent'], $forms ? implode(', ', $forms) : '—', (string)(int)$day['refused'],
+            $cells = [(string)(int)$day['started'], (string)(int)$day['ready'], (string)(int)$day['sent'], (string)(int)($day['looks'] ?? 0), $forms ? implode(', ', $forms) : '—', (string)(int)$day['refused'],
                 self::money((int)$day['spent']) . ' из ' . self::money((int)round(SiteTalk::setting('dayCost') * 1000000))];
             $rows .= Html::tag('tr', Html::tag('th', Html::encode(UnitGate::date((int)UnitAccount::parseDay($day['day']))), ['scope' => 'row']) . implode('', array_map(static fn(string $c): string => Html::tag('td', Html::encode($c)), $cells)));
         }
-        $titles = ['День', 'Начато', 'Собран бриф', 'Отправлено', 'Перешло к форме', 'Отказано по пределу посетителя', 'Расход'];
+        $titles = ['День', 'Начато', 'Собран бриф', 'Отправлено', 'Открыто образцов', 'Перешло к форме', 'Отказано по пределу посетителя', 'Расход'];
         return Html::tag('div', Html::tag('table', Html::tag('thead', Html::tag('tr', implode('', array_map(static fn(string $t): string => Html::tag('th', $t, ['scope' => 'col']), $titles)))) . Html::tag('tbody', $rows), ['class' => 'sx-site-talk__table']),
             ['class' => 'sx-site-talk__days', 'tabindex' => 0, 'role' => 'region', 'aria-label' => 'Разговоры по дням']);
     }

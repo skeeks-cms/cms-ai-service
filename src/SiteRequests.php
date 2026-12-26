@@ -63,8 +63,10 @@ final class SiteRequests
      *
      * $user — the person who has signed in to send it: the deal is his, its contacts are the confirmed ones of his account. What he has typed is a line of
      * the text, never a contact (ClientRequests tells why), and is asked for only when the account has nothing to answer to.
+     *
+     * @return CmsLead|null the new deal; null — the request is here already
      */
-    public static function create(array $data, ?array $brief = null, ?CmsUser $user = null): void
+    public static function create(array $data, ?array $brief = null, ?CmsUser $user = null): ?CmsLead
     {
         $key = $data['key'] ?? null;
         $visitor = $data['visitor'] ?? null;
@@ -105,18 +107,22 @@ final class SiteRequests
         if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 10)', [':n' => self::LOCK])->queryScalar()) {
             throw new ConflictHttpException('Не получилось отправить заявку. Повторите через минуту.');
         }
+        if ($brief !== null) {
+            $brief = self::fitted($brief);
+            $text = $brief['text'];
+        }
         try {
             // The visitor may have come from another address the second time: the key alone tells the repeat.
             $today = (int)UnitAccount::parseDay(UnitAccount::format('Y-m-d', time()));
             if (self::sent()->andWhere(['like', 'l.source_ref', '%:' . strtr($key, ['_' => '\_']), false])->exists()) {
-                return;
+                return null;
             }
             $by = $phone->value !== '' ? $phone : $email;
             $samePhone = $user ? self::sent()->andWhere(['l.cms_user_id' => (int)$user->id])->andWhere(['>=', 'l.created_at', $today]) : self::sent()->innerJoin(['p' => $by::tableName()], 'p.cms_lead_id = l.id')->andWhere(['p.value' => $by->value])->andWhere(['>=', 'l.created_at', $today]);
             // The page opened anew has another key, but the same words with the same phone are the same request.
             foreach ($brief !== null ? [] : (clone $samePhone)->select('l.source_data')->column() as $source) {
                 if ((json_decode((string)$source, true)['text'] ?? null) === $text) {
-                    return;
+                    return null;
                 }
             }
             $config = (array)(Clients::params()['siteRequests'] ?? []);
@@ -129,11 +135,11 @@ final class SiteRequests
                 Yii::warning('SkeekS Сайт: the daily limit of requests is reached.', self::class);
                 throw new TooManyRequestsHttpException('Сегодня заявок слишком много. Отправьте, пожалуйста, завтра.');
             }
-            (new CmsLeadService())->createFromSource([
+            return (new CmsLeadService())->createFromSource([
                 'source_type' => CmsLead::SOURCE_API, 'source_name' => 'SkeekS Сайт', 'source_ref' => self::REF . $visitor . ':' . $key, 'source_url' => $page !== '' ? $page : null,
                 'name' => 'SkeekS Сайт: ' . $name,
                 'description' => ($brief !== null ? self::brief($brief) : "Человек описал сайт:\n" . $text) . ($user ? "\n\nОтправил, войдя в свою учётную запись" . ($has ? ': телефон и почта — из неё.' : '. Подтверждённых контактов в ней нет, для ответа указал: ' . trim($phone->value . ' ' . $email->value)) : '') . "\n\nСогласие на обработку данных: " . UnitAccount::format('d.m.Y H:i', $consent['at']) . ', версия «' . $consent['version'] . '», документ ' . $consent['document'],
-                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'user_id' => $user ? (int)$user->id : null, 'consent' => $consent, 'utm' => $utm] + ($brief !== null ? ['email' => $email->value, 'talk_consent' => $brief['consent'], 'brief' => $brief['data']] : []),
+                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'user_id' => $user ? (int)$user->id : null, 'consent' => $consent, 'utm' => $utm] + ($brief !== null ? ['email' => $email->value, 'talk_consent' => $brief['consent'], 'brief' => $brief['data']] + (empty($brief['files']) ? [] : ['files' => $brief['files']]) : []),
                 'executor_id' => ClientRequests::executor($config['executor'] ?? null),
                 'phones' => $user ? $own['phones'] : ($phone->value !== '' ? [['value' => $phone->value, 'name' => $name]] : []),
                 'emails' => $user ? $own['emails'] : ($email->value !== '' ? [['value' => $email->value, 'name' => $name]] : []),
@@ -176,12 +182,45 @@ final class SiteRequests
         return [$page, $utm];
     }
 
+    /**
+     * Both columns of a deal (description, source_data) hold 64 KB, and a longer one is no deal at all: the long parts of the lists give way first, then the words of the person. Room is left
+     * for the consents, the marks and the names.
+     */
+    private static function fitted(array $brief): array
+    {
+        $room = 58000;
+        $size = static fn(array $b): int => max(strlen(self::brief(['text' => ''] + $b)), strlen((string)json_encode($b['data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
+        foreach ([1500, 600, 200, 0] as $limit) {
+            // What is long in the lists is his words once more: some room is always left for the story itself.
+            if ($size($brief) + min(16000, 2 * strlen($brief['text'])) <= $room) {
+                break;
+            }
+            foreach ($brief['data']['fields'] as &$f) {
+                is_array($f['v'] ?? null) && $f['v'] = array_map(static fn($i) => is_array($i) && isset($i['text']) ? ($limit ? ['text' => mb_strimwidth($i['text'], 0, $limit, '…')] + $i : array_diff_key($i, ['text' => 1])) : $i, $f['v']);
+            }
+            unset($f);
+            $brief['rows'] = array_map(static fn(array $r): array => ['value' => mb_strimwidth($r['value'], 0, max(2000, $limit * 4), '…')] + $r, $brief['rows']);
+        }
+        $left = max(0, $room - $size($brief));
+        // The same words in JSON: a new line and a quote take two bytes.
+        while ($brief['text'] !== '' && strlen((string)json_encode($brief['text'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) > $left) {
+            $brief['text'] = $left < 400 ? '' : rtrim(mb_substr($brief['text'], 0, (int)(mb_strlen($brief['text']) * 0.9))) . '…';
+        }
+        return $brief;
+    }
+
     /** The brief of a talk for an employee: the lines of the card, then what is not there and the words of the person. */
     private static function brief(array $brief): string
     {
-        $lines = array_map(static fn(array $row): string => $row['title'] . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
+        $lines = array_map(static fn(array $row): string => $row['title'] . (isset($row['note']) ? ' (' . $row['note'] . ')' : '') . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
         return ($brief['missing'] ? 'Разговор с ИИ-помощником не закончен. Не хватает: ' . implode('; ', $brief['missing']) . '.' : 'Бриф сайта, собран в разговоре с ИИ-помощником.')
-            . ($lines ? "\n\n" . implode("\n", $lines) : '') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '');
+            . ($lines ? "\n\n" . implode("\n", $lines) : '') . (empty($brief['files']) ? '' : "\n\nФайлы — в ленте сделки. " . SiteTalkFiles::words($brief['files']) . '.') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '') . self::agreed($brief['consent'] ?? null);
+    }
+
+    /** How the consent to the talk was given: a talk begun before it was told has none. */
+    private static function agreed(?array $consent): string
+    {
+        return isset($consent['version'], $consent['at']) ? "\n\nСогласие на разговор: " . (($consent['way'] ?? 'check') === 'send' ? 'отправкой сообщения' : 'галочкой') . ', ' . UnitAccount::format('d.m.Y H:i', (int)$consent['at']) . ', редакция ' . $consent['version'] . '.' : '';
     }
 
     /** ClientRequests::text() with words of its own for a refusal. */
