@@ -137,11 +137,11 @@ try {
     $order = json_decode($seen()['seen'][1]['messages'][3]['content'], true)['missing'] ?? null;
     $ok($order === ['адрес, чтобы гости доехали (contact.address)', 'часы работы, чтобы не приехали к закрытой двери (contact.hours)'], 'модели сказано, чего не хватает', $order);
     $blank = ['kind' => 'venue'] + \skeeks\cms\ai\service\SiteBrief::blank();
-    $state = static fn(array $brief, array $asks = []): array => \skeeks\cms\ai\service\SiteTalkRules::state($brief, $asks);
-    $ok(array_map(static fn(string $m): string => (string)preg_replace('/^.*\(([\w.]+).*$/u', '$1', $m), $state($blank)['missing']) === ['about.what', 'contact.address', 'contact.hours', 'contact.phone'], 'порядок: суть дела, адрес, часы, связь — последней', $state($blank)['missing']);
+    $state = static fn(array $brief, array $asks = []): array => \skeeks\cms\ai\service\SiteTalkRules::state(['brief' => $brief, 'asks' => $asks, 'messages' => [], 'samples' => [], 'again' => []]);
+    $ok(array_map(static fn(string $m): string => (string)preg_replace('/^.*\(([\w.]+).*$/u', '$1', $m), $state($blank)['missing']) === ['about.what', 'contact.address', 'contact.hours'] && str_contains(implode($state(['decide' => true] + $blank)['missing']), 'contact.phone'), 'порядок: суть дела, адрес, часы; о связи пока не напоминаем, а закончил — пора', $state($blank)['missing']);
     $said = static fn(array $fields): array => \skeeks\cms\ai\service\SiteBrief::merge(['kind' => 'company'] + \skeeks\cms\ai\service\SiteBrief::blank(), ['set' => array_map(static fn($f, $v): array => ['field' => $f, 'value' => $v, 'from' => 'said'], array_keys($fields), $fields)])[0];
-    $ok(str_contains($state($said(['about.what' => 'Крыши']))['next'], 'content.facts') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами']]))['next'], 'content.facts') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами', 'Без посредников']]))['next'], 'contact.phone'), 'у компании сначала о своём, потом связь');
-    $lines = ['goal.action' => 'call', 'photos' => 'own', 'look.tone' => 'dark', 'look.mood' => ['warm'], 'look.samples' => ['https://example.org'], 'shop.needs' => ['cart'], 'shop.showcase' => 'yes'];
+    $ok(str_contains($state($said(['about.what' => 'Крыши']))['next'], 'content.facts') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами']]))['next'], 'content.facts') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами', 'Без посредников']]))['next'], 'look.colors') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами', 'Без посредников'], 'look.tone' => 'dark']))['next'], 'contact.phone'), 'у компании сначала о своём, потом о виде, потом связь');
+    $lines = ['goal.action' => 'call', 'logo' => 'mark', 'photos' => 'own', 'look.tone' => 'dark', 'look.mood' => ['warm'], 'look.samples' => ['https://example.org'], 'shop.needs' => ['cart'], 'shop.showcase' => 'yes'];
     foreach (\skeeks\cms\ai\service\SiteTalkRules::FIELDS as $field) {
         $value = $lines[$field] ?? (preg_match('/^content\.(?!date)/', $field) ? [['title' => 'Своё ' . $field]] : 'Своё ' . $field);
         // Of any kind of site but the fitting one it would be hidden: «other» has nothing out of place.
@@ -204,9 +204,9 @@ try {
 
     // ---------- what the program does not take ----------
     $clean();
-    $script($answer(['set' => ['contact.phone' => '[телефон 1]'], 'reply' => 'Записано, телефон [телефон 1].']), $answer(['set' => ['about.what' => 'Кофейня'], 'reply' => 'Как с вами связаться?', 'ask' => ['contact.phone']]));
+    $script($answer(['set' => ['contact.phone' => '[телефон 1]'], 'reply' => 'Записано, телефон [телефон 1].']), $answer(['set' => ['about.what' => 'Кофейня'], 'reply' => 'Что у вас пробуют первым?', 'ask' => ['content.facts']]));
     $r = $say($g = $guest(), 'Кофейня');
-    $ok($row($r, 'contact.phone') === null && $last($r) === 'Как с вами связаться?', 'выдуманная метка: один повтор, исправленный ответ', $r);
+    $ok($row($r, 'contact.phone') === null && $last($r) === 'Что у вас пробуют первым?', 'выдуманная метка: один повтор, исправленный ответ', $r);
     $fresh();
     $script($answer(['set' => ['contact.hours' => '9:00–21:00'], 'reply' => 'Записано: с 9 до 21.']), $answer(['set' => ['contact.hours' => '9:00–21:00'], 'reply' => 'Записано: с 9 до 21.']));
     $r = $say($g, 'Открыты каждый день');
@@ -278,7 +278,7 @@ try {
     $ok(str_contains($r, $consent['document']) && !str_contains($r, 'DeepSeek'), 'спросили по имени: имя не повторено, ссылка добавлена', $r);
     $clean();
     $g = $guest();
-    $script($answer(['kind' => 'company', 'set' => ['about.what' => 'Курсы по ChatGPT'], 'reply' => 'Записано: курсы по ChatGPT. Как с вами связаться?', 'ask' => ['contact.phone']]));
+    $script($answer(['kind' => 'company', 'set' => ['about.what' => 'Курсы по ChatGPT'], 'reply' => 'Записано: курсы по ChatGPT. Кто к вам приходит?', 'ask' => ['about.audience']]));
     $ok(str_contains($r = $last($say($g, 'Веду курсы по ChatGPT')), 'курсы по ChatGPT') && !str_contains($r, 'ИИ-помощник'), 'сайт о самой нейросети: имя из слов человека не мешает', $r);
     $clean();
     $g = $guest();
@@ -327,10 +327,11 @@ try {
     // ---------- circles ----------
     $clean();
     $g = $guest();
-    for ($i = 0; $i < 3; $i++) {
-        $script($answer(['kind' => 'company', 'set' => $i ? (object)[] : ['about.what' => 'Чиним крыши'], 'reply' => 'Как с вами связаться?', 'ask' => ['contact.phone']]));
+    $clear = ['about.what' => 'Чиним крыши', 'content.facts' => ['Чиним сами', 'Без посредников'], 'look.tone' => 'dark'];
+    foreach (['Чиним крыши сами, без посредников, сайт тёмный', 'Телефон не дам', 'Фото нет', 'Телефон не дам, сказал же'] as $i => $words) {
+        $script($answer(['kind' => 'company', 'set' => $i ? (object)[] : $clear, 'reply' => $i % 2 ? 'Есть ли свои фото?' : 'Как с вами связаться?', 'ask' => [$i % 2 ? 'photos' : 'contact.phone']]));
         $fresh();
-        $r = $say($g, $i ? 'Телефон не дам' : 'Чиним крыши');
+        $r = $say($g, $words);
     }
     $state = json_decode(end($seen()['seen'][0]['messages'])['content'], true);
     $ok($r['json']['talk']['stuck'] === true && in_array('contact.phone', $state['doNotAsk'], true) && $state['missing'] === [], 'спросили дважды, человек не дал: больше не спрашиваем, предлагаем отправить как есть', $state);
