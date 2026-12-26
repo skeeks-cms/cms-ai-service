@@ -37,12 +37,14 @@ $ok(mb_strlen($brief[1]['site_brief']['body']) < 9500 && max(array_map(static fn
 $with = [$by(Skills::forRun(false, 'quick_site', 5, 'brief', 'base', true)), $by(Skills::forRun(true, 'quick_site', 5, 'brief', 'base', true))];
 $ok(!isset($brief[0]['page_script'], $brief[1]['page_script'], $staff['page_script']) && !in_array('page_script', Skills::names(true, 'quick_site'), true) && isset($with[0]['page_script'], $with[1]['page_script']) && !preg_match('/page_script/', $text), 'the skill of scripts comes only to a run that may write one');
 $ok(str_contains($brief[1]['site_brief']['body'], '- Скриптов нет.') && !str_contains($with[1]['site_brief']['body'], 'Скриптов нет') && str_contains($with[1]['site_brief']['body'], 'page_script') && str_contains($with[1]['quick_site']['body'], 'page_script') && !preg_match('/^\[/mu', $with[1]['quick_site']['body'] . $with[1]['site_brief']['body']), 'one rule about scripts, never both');
-$ok($with[1]['page_script']['files'] === ['calculator.js', 'filter.js', 'gallery.js'] && mb_strlen($with[1]['page_script']['body']) < 5000 && mb_strlen($with[1]['page_script']['description']) <= 260 && !preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex/iu', $with[1]['page_script']['body']), 'the skill of scripts is short and is read by a client as well: ' . mb_strlen($with[1]['page_script']['body']));
+$ok($with[1]['page_script']['files'] === ['calculator.js', 'filter.js', 'gallery.js', 'scene.html', 'scene.js'] && mb_strlen($with[1]['page_script']['body']) < 5000 && mb_strlen($with[1]['page_script']['description']) <= 260 && !preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex/iu', $with[1]['page_script']['body']), 'the skill of scripts is short and is read by a client as well: ' . mb_strlen($with[1]['page_script']['body']));
 if (is_file((string)($argv[2] ?? '')) && is_file(dirname((string)($argv[1] ?? '')) . '/SiteScript.php')) {
     require $argv[2];
+    require_once $argv[1];
     require_once dirname($argv[1]) . '/SiteScript.php';
     foreach ($with[1]['page_script']['files'] as $file) {
-        $why = \skeeks\hosting\ai\SiteScript::check((string)Skills::file(true, 'quick_site', 'page_script', $file));
+        $sample = (string)Skills::file(true, 'quick_site', 'page_script', $file);
+        $why = str_ends_with($file, '.html') ? (new \skeeks\hosting\ai\SiteMarkup(['https://a.example']))->closed()->html($sample) : \skeeks\hosting\ai\SiteScript::check($sample);
         $ok($why === null, $file . ' passes the rules of the site' . $why);
     }
 }
@@ -92,7 +94,7 @@ foreach ($texts as $file => $text) {
     $ok(!$bad, $file . ($bad ? ': ' . implode(', ', $bad) : ''));
 }
 if (isset($argv[1])) {
-    require $argv[1];
+    require_once $argv[1];
     $markup = new \skeeks\hosting\ai\SiteMarkup(['https://site.example']);
     foreach ($texts as $file => $text) {
         $why = str_ends_with($file, '.css') ? $markup->css($text) : $markup->html((string)preg_replace(['/mailto:\{\{[^{}]+\}\}/', '/\{\{[^{}]+\}\}/'], ['mailto:a@b.ru', 'x'], $text));
