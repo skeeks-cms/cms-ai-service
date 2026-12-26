@@ -153,7 +153,7 @@ TEXT;
             } else {
                 [$state, $id, $most] = self::ask($row, $address, $his);
                 $talk['samples'][] = ['state' => $state, 'id' => $id, 'most' => $most] + $sample;
-                $words[$state] = $state === 'looking' ? ($his ? 'Открываю ваш сайт ' . $sample['host'] . ' и его страницы, это до минуты.' : 'Открываю ' . $sample['host'] . ', это займёт до полуминуты.') : self::failed($sample['host'], $id ?? 'failed');
+                $words[$state] = $state === 'looking' ? ($his ? '' : 'Открываю ' . $sample['host'] . ', это займёт до полуминуты.') : self::failed($sample['host'], $id ?? 'failed');
             }
             if ($his) {
                 // Nobody can prove it: the employee is told whose word that is.

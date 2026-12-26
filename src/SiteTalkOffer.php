@@ -32,7 +32,8 @@ final class SiteTalkOffer
         return ['can' => $about && $matter, 'gap' => $gap];
     }
 
-    private static function says(string $text): bool
+    /** Is there a word that is not of any site at all. */
+    public static function says(string $text): bool
     {
         preg_match_all('/[\p{L}\d]+/u', $text, $m);
         return (bool)array_filter($m[0], static fn(string $w): bool => !preg_match(self::EMPTY, $w));
