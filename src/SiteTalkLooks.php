@@ -21,7 +21,7 @@ final class SiteTalkLooks
     /** Pages that are nothing without a sign-in or do not let a program in. */
     private const CLOSED = '/(^|\.)(vk\.(com|ru)|ok\.ru|t\.me|telegram\.(me|org)|instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|tiktok\.com|youtube\.com|youtu\.be|rutube\.ru|pinterest\.\w+|threads\.net|linkedin\.com|dzen\.ru|wildberries\.\w+|wb\.ru|ozon\.\w+|avito\.ru|aliexpress\.\w+|market\.yandex\.ru|megamarket\.ru|lamoda\.ru|amazon\.\w+|ebay\.com|drive\.google\.com|docs\.google\.com|disk\.yandex\.\w+|figma\.com)$/i';
     private const ZONES = 'ru|рф|su|com|net|org|io|app|dev|site|online|shop|store|pro|me|info|biz|by|kz|ua|uz|am|ge|de|fr|it|es|nl|pl|cz|ch|at|uk|us|ca|au|jp|eu|co|ai|tv|cc|studio|design|agency|art|xyz|tech|space|cafe|house|life|club|moscow|москва|дети|онлайн|сайт';
-    private const LIKED = '/нрав|понрав|как\s+(у|на|здесь|тут)(?!\p{L})|похож|образ(ец|ц)|пример|вроде|референс|хочу\s+так|в\s+(таком|этом)\s+(дух|стил)|так(ой|ую|ое|ие)\s+же|как\s+эт(от|а)|за\s+основу|посмотри|глян/ui';
+    private const LIKED = '/нрав|понрав|как\s+(у|на|здесь|тут)(?!\p{L})|похож|образ(ец|ц)|пример|вроде|референс|хочу\s+так|в\s+(таком|этом)\s+(дух|стил)|так(ой|ую|ое|ие)\s+же|как\s+эт(от|а)|за\s+основу/ui';
     /** A look the executor has forgotten is not waited for. */
     private const PATIENCE = 150;
     /** Two pictures, the description and the answer: set aside before the look, put right after it. */
