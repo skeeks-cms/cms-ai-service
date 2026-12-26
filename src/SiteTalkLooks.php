@@ -21,7 +21,7 @@ final class SiteTalkLooks
     /** Pages that are nothing without a sign-in or do not let a program in. */
     private const CLOSED = '/(^|\.)(vk\.(com|ru)|ok\.ru|t\.me|telegram\.(me|org)|instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|tiktok\.com|youtube\.com|youtu\.be|rutube\.ru|pinterest\.\w+|threads\.net|linkedin\.com|dzen\.ru|wildberries\.\w+|wb\.ru|ozon\.\w+|avito\.ru|aliexpress\.\w+|market\.yandex\.ru|megamarket\.ru|lamoda\.ru|amazon\.\w+|ebay\.com|drive\.google\.com|docs\.google\.com|disk\.yandex\.\w+|figma\.com)$/i';
     private const ZONES = 'ru|рф|su|com|net|org|io|app|dev|site|online|shop|store|pro|me|info|biz|by|kz|ua|uz|am|ge|de|fr|it|es|nl|pl|cz|ch|at|uk|us|ca|au|jp|eu|co|ai|tv|cc|studio|design|agency|art|xyz|tech|space|cafe|house|life|club|moscow|москва|дети|онлайн|сайт';
-    private const LIKED = '/нрав|понрав|как\s+(у|на|здесь|тут)(?!\p{L})|похож|образ(ец|ц)|пример|вроде|референс|хочу\s+так|в\s+(таком|этом)\s+(дух|стил)|так(ой|ую|ое|ие)\s+же|как\s+эт(от|а)|за\s+основу|посмотри|глян/ui';
+    private const LIKED = '/нрав|понрав|как\s+(у|на|здесь|тут)(?!\p{L})|похож|образ(ец|ц)|пример|вроде|референс|хочу\s+так|в\s+(таком|этом)\s+(дух|стил)|так(ой|ую|ое|ие)\s+же|как\s+эт(от|а)|за\s+основу/ui';
     /** A look the executor has forgotten is not waited for. */
     private const PATIENCE = 150;
     /** Two pictures, the description and the answer: set aside before the look, put right after it. */
@@ -70,8 +70,9 @@ TEXT;
     public static function state(array $talk, string $last): array
     {
         $links = [];
+        $unclear = SiteTalkOwn::unclear($talk, $last);
         foreach (array_diff_key(self::links($last), self::known($talk)) as $address) {
-            $links[] = ['адрес' => $address, 'можно' => self::closed($address) ? 'не откроется: соцсеть, маркетплейс или страница со входом, попроси описать словами' : (count(self::opened($talk)) >= (int)SiteTalk::setting('samples') ? 'больше сайтов в разговоре не открыть, попроси описать словами' : 'откроется, если назвать в look')];
+            $links[] = ['адрес' => $address, 'можно' => self::closed($address) ? 'не откроется: соцсеть, маркетплейс или страница со входом, попроси описать словами' : (count(self::opened($talk)) >= (int)SiteTalk::setting('samples') ? 'больше сайтов в разговоре не открыть, попроси описать словами' : ($unclear ? 'чей это сайт, человек не сказал: программа спросит сама, в look не называй и посмотреть не обещай' : 'откроется, если назвать в look'))];
         }
         $samples = array_map(static fn(array $s): array => ['сайт' => $s['host'], 'что с ним' => ['looking' => 'программа смотрит, ответит сама', 'done' => 'посмотрели'][$s['state']] ?? 'не открылся'] + (($s['about'] ?? []) ? ['как он выглядит' => $s['about']] : []) + (($s['moves'] ?? []) ? ['увиденное' => $s['moves']] : []), array_values(array_filter($talk['samples'], static fn(array $s): bool => empty($s['own']) || $s['state'] !== 'done')));
         return SiteTalkOwn::state($talk) + ($links ? ['links' => $links] : []) + ($samples ? ['samples' => $samples] : []);
@@ -98,17 +99,33 @@ TEXT;
         $heard = SiteTalkSense::words($talk);
         $mine = self::links($last);
         $all = self::links(implode("\n", $heard));
-        $wanted = $mine && ((preg_match(self::LIKED, $last) && !SiteTalkOwn::says($last))) ? $mine : [];
+        $wanted = $mine && self::liked($last) && !SiteTalkOwn::says($last) ? $mine : [];
         trim($last) === SiteTalkOwn::LIKED && $talk['whose'] && $wanted = self::links($talk['whose']);
         if (!$mine && SiteTalkSense::asksAboutSite($last)) {
             foreach ($heard as $words) {
                 SiteTalkOwn::says($words) || $wanted += self::links($words);
             }
         }
-        foreach (is_array($named) ? array_filter($named, 'is_string') : [] as $address) {
+        $not = SiteTalkOwn::wanted($talk, $last) + (SiteTalkOwn::unclear($talk, $last) ? $mine : []);
+        foreach (is_array($named) ? array_filter($named, static fn($a): bool => is_string($a) && !isset($not[self::same($a)])) : [] as $address) {
             $wanted += array_intersect_key($all, [self::same($address) => 1]);
         }
         return array_slice(array_diff_key($wanted, self::known($talk)), 0, 2, true);
+    }
+
+    public static function liked(string $text): bool
+    {
+        return (bool)preg_match(self::LIKED, $text);
+    }
+
+    /** Samples the model has written down with this answer, without a site that is his own and one of which nothing has been said yet. @param string[] $links */
+    public static function samples(array $talk, array $links, string $last): array
+    {
+        $not = SiteTalkOwn::wanted($talk, $last) + (SiteTalkOwn::unclear($talk, $last) ? self::links($last) : []);
+        foreach ($talk['samples'] as $s) {
+            empty($s['own']) || $not += [self::same($s['url']) => $s['url']];
+        }
+        return array_values(array_filter($links, static fn(string $l): bool => !isset($not[self::same($l)])));
     }
 
     /** Will anything be opened: the reply may say so. */
@@ -255,7 +272,7 @@ TEXT;
             $signs = array_merge($strings($answer['signs'] ?? null), array_slice($strings($answer['motion'] ?? null), 0, 1));
             $sign = self::first(implode(', ', array_slice($signs, 0, 3)));
             $about = self::about(is_array($answer['facts'] ?? null) ? $answer['facts'] : [], (string)($answer['seen']['hue'] ?? ''), array_merge($strings($answer['acts'] ?? null), $strings($answer['motion'] ?? null)));
-            $theme = is_string($said['theme'] ?? null) ? self::clean($said['theme'], '') : null;
+            $theme = is_string($said['theme'] ?? null) && !self::torn($said['theme'], (string)($answer['words'] ?? '')) ? self::clean($said['theme'], '') : null;
             $s = ['state' => 'done', 'about' => $about, 'theme' => $theme, 'sign' => $sign, 'moves' => array_values(array_filter(array_merge([$sign], $moves))), 'picture' => self::picture($answer['picture'] ?? null)] + $s;
             $seen = !empty($s['own']) ? [] : array_filter(['look.tone' => $answer['seen']['tone'] ?? null, 'look.hue' => $answer['seen']['hue'] ?? null, 'look.density' => $answer['seen']['density'] ?? null,
                 'look.mood' => array_slice(array_values(array_intersect($strings($said['mood'] ?? null), self::MOODS)), 0, 2)]);
@@ -358,10 +375,46 @@ TEXT;
         return is_string($value) && strlen($value) < 200000 && preg_match('~^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$~D', $value) ? $value : null;
     }
 
+    /** «…изводство оборудования»: the model has lost the beginning of a word that is whole on the page. */
+    private static function torn(string $text, string $page): bool
+    {
+        if (!preg_match('/^\P{L}*(\p{L}{4,})/u', $text, $m)) {
+            return true;
+        }
+        $word = preg_quote(mb_substr($m[1], 0, max(4, mb_strlen($m[1]) - 2)), '/');
+        return !preg_match('/(?<!\p{L})' . $word . '/ui', $page) && preg_match('/(?<!\p{L})\p{L}{1,5}' . $word . '/ui', $page) === 1;
+    }
+
+    /**
+     * How long a look takes is the program's to say: a term the model names beside «посмотрю» is left out, whatever it is, and the right one is put there when something is really opened.
+     */
+    public static function timed(string $reply, bool $begins): string
+    {
+        $unit = '(полу\p{L}+|((пар\p{L}+|несколько|один|одн\p{L}+|дв\p{L}+|три|пять|десять|\d+)\s+)?(секунд|минут|час)(?!\p{L}*ов\p{L}*\s+работ)\p{L}*)';
+        $term = '/[,—–\s-]*(?<!\p{L})((это|обычно|всего|буквально)\s+)*((займ[её]т|уйд[её]т|нужн\p{L}|потребуется)\s+)?(до|около|примерно|меньше|не\s+больше|за|через|в\s+течение)\s+' . $unit . '(?!\p{L})/ui';
+        $said = false;
+        $lines = [];
+        if (!SiteTalkSense::opens($reply)) {
+            return $reply;
+        }
+        foreach (SiteTalkSaid::sentences($reply) as $sentence) {
+            if (SiteTalkSense::opens($sentence)) {
+                $sentence = (string)preg_replace($term, '', $sentence);
+                if ($begins && !$said && !str_ends_with($sentence, '?')) {
+                    $sentence = rtrim($sentence, '.!…') . '. Обычно это меньше минуты.';
+                    $said = true;
+                }
+            }
+            $lines[] = $sentence;
+        }
+        return implode(' ', $lines);
+    }
+
     /** A device in a few words of its own, or null: the model has read a stranger's page, and the page may have wanted to be heard. */
     public static function clean(string $text, string $page): ?string
     {
-        $text = trim((string)preg_replace('/\s+/u', ' ', $text), " \t.;,–—-");
+        // Not trim(): it cuts bytes, and «р» ends with a byte of the dash.
+        $text = (string)preg_replace('/^[\s.;,–—-]+|[\s.;,–—-]+$/u', '', (string)preg_replace('/\s+/u', ' ', $text));
         $length = mb_strlen($text);
         if ($length < 6 || $length > 90 || str_word_count(strtr($text, ['_' => ' '])) > 40 || preg_match('/[\p{N}₽$€%@#<>{}\[\]|\\\\=_*`]|:\/\/|www\.|[\p{L}\p{N}-]\.[\p{L}]{2,}/u', $text) || !preg_match('/\p{Cyrillic}{3}/u', $text)) {
             return null;

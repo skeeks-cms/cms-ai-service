@@ -38,16 +38,18 @@ final class SiteTalkSense
         $soft = [];
         $seen = (bool)array_filter($talk['samples'], static fn(array $s): bool => $s['state'] === 'done');
         $going = $begins || SiteTalkLooks::looking($talk);
+        $words = self::words($talk);
+        // Whose the site is, the program asks after this very reply.
+        $unclear = SiteTalkOwn::unclear($talk, (string)end($words));
         // «Не вижу», «ещё не посмотрел» is the truth.
         $said = (string)preg_replace('/(?<!\p{L})(ещё|еще|пока)?\s*не\s+(могу\s+|смогу\s+|успел\p{L}*\s+)?\p{L}+/ui', '', $reply);
         $near = static fn(string $word): bool => (bool)preg_match('/(?<!\p{L})' . $word . '(?!\p{L})[^.!?]{0,70}' . self::SITE . '|' . self::SITE . '[^.!?]{0,50}(?<!\p{L})' . $word . '(?!\p{L})/ui', $said);
         if (!$seen && $near(self::SEEN)) {
             $soft[] = 'Сайт по ссылке ещё никто не смотрел: не говори, что видишь его, стиль, цвета или ссылку. ' . ($going ? 'Скажи, что программа его сейчас открывает.' : 'Скажи честно, что не видел его, и попроси рассказать словами, что в нём нравится.');
         } elseif (!$going && $near(self::SOON)) {
-            $soft[] = 'Сейчас ни один сайт не открывается: не обещай посмотреть.' . (SiteTalkLooks::links(implode("\n", self::words($talk))) ? ' Нужно открыть присланный — назови его адрес в look.' : '');
+            $soft[] = 'Сейчас ни один сайт не открывается: не обещай посмотреть.' . ($unclear ? ' Чей он, программа спросит сама.' : (SiteTalkLooks::links(implode("\n", self::words($talk))) ? ' Нужно открыть присланный — назови его адрес в look.' : ''));
         }
-        $words = self::words($talk);
-        if (self::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !preg_match('/(?<!\p{L})(' . self::SITE . '|' . self::SEEN . '|' . self::SOON . '|открыва\p{L}*|шрифт\p{L}*|фон\p{L}*|\p{L}*(чёрн|черн|бел|сер|син|красн|зелен|зелён|жёлт|желт|оранж|фиолет|тёмн|темн|светл)(ый|ая|ое|ые|ого|ых|ой))(?!\p{L})/ui', $reply)) {
+        if (!$unclear && self::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !preg_match('/(?<!\p{L})(' . self::SITE . '|' . self::SEEN . '|' . self::SOON . '|открыва\p{L}*|шрифт\p{L}*|фон\p{L}*|\p{L}*(чёрн|черн|бел|сер|син|красн|зелен|зелён|жёлт|желт|оранж|фиолет|тёмн|темн|светл)(ый|ая|ое|ые|ого|ых|ой))(?!\p{L})/ui', $reply)) {
             $soft[] = 'Человек спросил о сайте, а ты не ответил. ' . ($seen ? 'Ответь по samples.' : 'Скажи, посмотрен ли он.');
         }
         if ($contact = self::asksContact($reply, $ask)) {
@@ -57,10 +59,17 @@ final class SiteTalkSense
         foreach ($talk['messages'] as $m) {
             $m['role'] === 'assistant' && $before = $m;
         }
-        if ($before !== null && (($contact && self::asksContact($before['text'], $before['ask'] ?? [])) || self::same($reply, $before['text']))) {
+        // He has said «хватит», and without a contact there is nobody to answer: it is asked again.
+        if ($before !== null && (($contact && !$talk['brief']['decide'] && self::asksContact($before['text'], $before['ask'] ?? [])) || self::same($reply, $before['text']))) {
             $soft[] = 'Этот вопрос ты только что задал. Ответь на то, что сказал человек, и спроси о другом или не спрашивай.';
         }
         return $soft;
+    }
+
+    /** Does it speak of opening a site: «сейчас посмотрю сайт», «открываю a.ru». */
+    public static function opens(string $sentence): bool
+    {
+        return (bool)preg_match('/(?<!\p{L})' . self::SOON . '(?!\p{L})/ui', $sentence);
     }
 
     /** Is one of the questions the one put last time. */

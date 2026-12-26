@@ -16,7 +16,13 @@ use yii\web\BadRequestHttpException;
 final class SiteTalkOwn
 {
     /** «Наш сайт», «старый сайт», «сайт хотим обновить». */
-    private const HIS = '/(?<!\p{L})(наш\p{L}*|мо(й|я|его|ем|ему)|сво(й|его|ем)|стар(ый|ого|ом)|прежн\p{L}+|нынешн\p{L}+|существующ\p{L}+|текущ\p{L}+)\s+(\p{L}+\s+)?(сайт|страниц|лендинг|интернет-магазин)|сайт\p{L}*\s+(у\s+нас\s+|уже\s+)?(есть|нашей|моей|устарел|старый)|(обнови|передела|перезапуст|освеж)\p{L}*[^.!?]{0,30}(сайт|его)|сайт\p{L}*[^.!?]{0,30}(обнови|передела|освеж)/ui';
+    private const HIS = '/(?<!\p{L})(наш\p{L}*|мо(й|я|его|ем|ему)|сво(й|его|ем)|стар(ый|ого|ом)|прежн\p{L}+|нынешн\p{L}+|существующ\p{L}+|текущ\p{L}+)\s+(\p{L}+\s+)?(сайт|страниц|лендинг|интернет-магазин)|сайт\p{L}*\s+(у\s+нас\s+|уже\s+)?(есть|нашей|моей|устарел|старый)|(обнови|передела|перезапуст|освеж)\p{L}*[^.!?]{0,30}(сайт|его)|сайт\p{L}*[^.!?]{0,30}(обнови|передела|освеж)'
+        . '|(?<!\p{L})у\s+(нас|меня)\s+((уже|пока|сейчас|давно)\s+)?(есть|имеется|работает)\s+(\p{L}+\s+)?сайт'
+        . '|(?<!\p{L})(он|это|вот|сайт)\s*[—–-]?\s*(наш|мой)\s*([:,.;!)]|$|(но|и|только|стар\p{L}*|нынешн\p{L}*)(?!\p{L}))'
+        . '|(?<!\p{L})(наш|мой|обнови\p{L}*|передела\p{L}*|освеж\p{L}*)\s*[:—–-]?\s*(https?:|www\.|[a-zа-яё0-9-]+\.(ru|рф|com|net|org|su|site|online|pro|by|kz)(?![\p{L}\d]))'
+        . '|что\s+(\p{L}+\s+)?(не\s+так|плохо|исправить|улучшить|мешает)(?!\p{L})/ui';
+    /** What says nothing of the site itself: «посмотри a.ru, что скажешь». */
+    private const BARE = '/^(вот|на|и|а|ну|по|как|что|это\p{L}*|его|него|н[её]м|там|тебе|вам|мне|пожалуйста|привет|здравствуй\p{L}*|сайт\p{L}*|ссылк\p{L}*|адрес|страниц\p{L}*|сначала|сейчас|мож\p{L}*|посмотр\p{L}*|взглян\p{L}*|глян\p{L}*|откро\p{L}*|зайд\p{L}*|изуч\p{L}*|оцен\p{L}*|скаж\p{L}*|дума\p{L}*)$/ui';
     /** Links that are neither: works, clients, a map. */
     private const OTHER = '/(работ|портфолио|проект|заказчик|клиент|партн[её]р|поставщик|карт|отзыв|статья|видео)\p{L}*/ui';
     public const MINE = 'Это наш сайт';
@@ -45,6 +51,24 @@ TEXT;
     public static function says(string $text): bool
     {
         return (bool)preg_match(self::HIS, $text);
+    }
+
+    /**
+     * A link and nothing said of the site: whose it is, is for him to say, whatever the model has made of it — his own taken for a sample is read the wrong way, and what is
+     * wrong with it is offered to be repeated. Sent when he was asked for a site he likes, it is an answer.
+     */
+    public static function unclear(array $talk, string $last): bool
+    {
+        $links = SiteTalkLooks::links($last);
+        preg_match_all('/\p{L}+/u', str_ireplace(array_values($links), ' ', $last), $m);
+        if (!$links || array_filter($m[0], static fn(string $w): bool => !preg_match(self::BARE, $w))) {
+            return false;
+        }
+        $before = null;
+        foreach ($talk['messages'] as $message) {
+            $message['role'] === 'assistant' && $before = $message;
+        }
+        return $before === null || (!array_intersect(['look.samples', 'look.moves'], $before['ask'] ?? []) && !SiteTalkLooks::liked($before['text']));
     }
 
     /** His own site to open with this answer: named so by himself, now or before. */

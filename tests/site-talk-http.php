@@ -227,7 +227,7 @@ try {
     $g = $guest();
     $script($answer(['reply' => 'Всё собрано, отправляйте!', 'done' => true]), $answer(['reply' => 'Готово, всё собрано.', 'done' => true]));
     $r = $say($g, 'Кофейня');
-    $ok($r['json']['talk']['ready'] === false && $r['json']['talk']['finish'] === false && !preg_match('/собрано|Готово/u', $last($r)) && str_contains($last($r), 'не хватает'), 'модель дважды сказала «готово» без нужного: человек видит, чего не хватает', $r);
+    $ok($r['json']['talk']['ready'] === false && $r['json']['talk']['finish'] === false && !preg_match('/собрано|Готово/u', $last($r)) && $last($r) === 'Расскажите, пожалуйста, чем вы занимаетесь?', 'модель дважды сказала «готово» без нужного: спрошено об этом, целой фразой', $r);
     $script($answer(['set' => ['about.what' => 'Кофейня', 'secret.field' => 'x', 'pages.drop' => ['/'], 'photos' => 'маме'], 'reply' => 'Записано. Что ещё?']), $answer(['set' => ['about.what' => 'Кофейня'], 'reply' => 'Есть фото?', 'ask' => ['photos', 'secret.field', 'about.name', 'contact.hours']]));
     $r = $say($g, 'Просто кофейня');
     $ok($row($r, 'about.what') === 'Кофейня' && $row($r, 'photos') === null && $row($r, 'pages.drop') === null, 'лишние поля отброшены, негодное значение не взято', $r);

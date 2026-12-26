@@ -63,7 +63,7 @@ try {
     $conf = &Yii::$app->params['cmsAi']['sitePasses'];
     $conf = true;
     [$p, $chat, $id] = $begin('Кофейня', ['approval' => 'auto']);
-    $tell($id, ['pictures' => 1, 'kind' => 'venue', 'set' => $said(['about.what' => 'кофейня', 'contact.phone' => '84951112233', 'contact.address' => 'Липовая, 7', 'contact.hours' => 'с 8 до 22'])]);
+    $tell($id, ['pictures' => 1, 'kind' => 'venue', 'set' => $said(['about.what' => 'кофейня', 'contact.phone' => '84951112233', 'contact.address' => 'Липовая, 7', 'contact.hours' => 'с 8 до 22', 'pages.said' => ['Хочу, чтобы было по-новому']])]);
     $bridge('agentFinish', $id, ['text' => 'Собрал бриф']);
     $card = static function () use (&$chat): array { return SiteBrief::view(ChatApi::find($chat)); };
     $choose = static function (array $level) use (&$chat, $card): array { return SiteBrief::save($chat, $card()['revision'], 'level', $level)['brief']['level']; };
@@ -108,6 +108,7 @@ try {
     $r = ChatApi::findRun($id);
     $ok([$r['engine'], $r['model'], $r['effort']] === ['codex', 'm-strong', 'high'] && (int)$r['time_limit'] === 6000 && $row($chat)['model'] === null, 'the build runs on the chosen model for as long as he said; the choice of the chat is his as before');
     $ok(array_diff_key($start['brief']['passes'], ['on' => 1, 'parallel' => 1]) === ['rounds' => 3, 'light' => true, 'watch' => true, 'pictures' => 20] && $start['brief']['unbounded'] === true, 'the executor gets the level: ' . json_encode($start['brief']['passes']));
+    $ok($start['brief']['fields']['pages.said']['value'] === ['Хочу, чтобы было по-новому'] && $start['brief']['fields']['pages.said']['from'] === 'said', 'what he has said besides goes to the build');
     $events = array_column(ChatApi::chat($chat)['events'], 'text');
     $ok(in_array('Сборка: Максимум (кругов до 3, картинок до 20, с показом заходов) · Astra', $events, true), 'and the progress says it: ' . implode(' | ', $events));
     $ok(!isset($card()['level']['guess']) || $card()['working'], 'the card knows that it is going');
