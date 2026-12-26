@@ -159,6 +159,62 @@ try {
     $ok($of('m-strong', 'low', $astra)['offer'] !== null, 'the same model thinking harder is stronger');
     $ok($of('m-weak', 'high', ['model' => 'm-free'] + $astra)['offer'] !== null, 'without a price they cannot be compared: his own choice is offered');
 
+    // ---------- «Стиль картинок» ----------
+    $made = Yii::$app->params['cmsAi']['sitePasses'] ?? null;
+    [$p, $chat, $id] = $begin('Пекарня у моста', ['approval' => 'auto']);
+    $tell($id, ['pictures' => 1, 'kind' => 'venue', 'set' => $said(['about.what' => 'пекарня', 'contact.phone' => '84951112233', 'contact.address' => 'Липовая, 7', 'contact.hours' => 'с 8 до 22'])]);
+    $bridge('agentFinish', $id, ['text' => 'x']);
+    $l = $card()['level'];
+    $ok($l['style'] === 'own' && array_column($l['styles'], 'code') === ['own', 'ask'], 'by default the assistant chooses himself');
+    $was = $l['guess'];
+    $l = $choose(['level' => 'strong', 'engine' => 'codex', 'model' => 'm-strong', 'effort' => 'high', 'style' => 'ask']);
+    $ok($l['style'] === 'ask' && $l['guess'] !== $was && preg_match('/Примерно 20–58 минут/u', $l['guess']), 'three pictures take their time and units: ' . $was . ' → ' . $l['guess']);
+    $ok(!isset($choose(['level' => 'quick', 'style' => 'ask'])['styles']), '«Быстро»: there is no such line');
+    $choose(['level' => 'strong', 'engine' => 'codex', 'model' => 'm-strong', 'effort' => 'high', 'style' => 'ask']);
+    foreach (['look.manner' => ['gouache', null], 'photos' => ['own', null]] as $field => [$value, $none]) {
+        $kept = SiteBrief::get($p);
+        SiteBrief::save($chat, $card()['revision'], $field, $value);
+        $ok(!isset($card()['level']['styles']) && !SiteLevel::asks(SiteBrief::get($p)), "$field: he has told it already, nothing to ask");
+        $db->createCommand()->update('{{%cms_ai_site_brief}}', ['data' => json_encode($kept, JSON_UNESCAPED_UNICODE)], ['ai_project_id' => $p])->execute();
+    }
+    [$id, $start] = $press();
+    $ok($start['brief']['passes']['style'] === 'ask' && ($start['brief']['styleChoice'] ?? null) === null && str_contains((string)json_encode(ChatApi::chat($chat), JSON_UNESCAPED_UNICODE), 'с выбором стиля'), 'the executor is told of it, and the progress says it');
+    $items = array_map(static fn(int $n): array => ['n' => $n, 'name' => "Стиль $n", 'feel' => 'тёплый и тихий', 'file' => "sborka/stil/1-$n.jpg"], [1, 2, 3]);
+    $tell($id, ['pictures' => 1, 'build' => true]);
+    $tell($id, ['paused' => 'style', 'pictures' => 1, 'styles' => ['round' => 1, 'items' => array_merge($items, [['n' => 1, 'name' => 'x', 'file' => '../../etc/passwd']])]]);
+    $ok(!isset($card()['styles']) && $code(fn() => SiteBrief::save($chat, $card()['revision'], 'style', ['pick' => 1])) === 409, 'the run is not over yet: nothing to press');
+    $bridge('agentFinish', $id, ['text' => 'Выберите стиль']);
+    $c = $card();
+    $ok($c['paused'] === true && array_column($c['styles'], 'file') === ['sborka/stil/1-1.jpg', 'sborka/stil/1-2.jpg', 'sborka/stil/1-3.jpg'], 'three pictures wait on the card');
+    $other = $send(['project' => $p, 'message' => 'Другой чат']);
+    $execute($other);
+    $bridge('agentFinish', $other, ['text' => 'x']);
+    $beside = (int)$run($other)['chat_id'];
+    $seen = ChatApi::chat($beside)['brief'];
+    $ok(!isset($seen['styles'], $seen['paused']) && $seen['styleIn'] === $chat && $code(fn() => SiteBrief::save($beside, $seen['revision'], 'style', ['pick' => 1])) === 409, 'another chat of the project has neither the pictures nor the build: it leads to the one that has');
+    $note = (new Query())->from('{{%cms_web_notify}}')->where(['kind' => SiteBrief::KIND_STYLE])->all();
+    $ok(count($note) === 1 && (int)$note[0]['cms_user_id'] === (int)Yii::$app->user->id && str_contains($note[0]['name'], 'выберите стиль картинок'), 'he is told, once: ' . ($note[0]['name'] ?? ''));
+    $ok($code(fn() => SiteBrief::save($chat, $c['revision'], 'style', ['pick' => 4])) === 400 && $code(fn() => SiteBrief::save($chat, $c['revision'], 'style', ['words' => ' '])) === 400 && $code(fn() => SiteBrief::save($chat, $c['revision'] - 1, 'style', ['pick' => 1])) === 409 && $card()['revision'] === $c['revision'], 'what is not there, no words, an old card: nothing changes');
+    SiteBrief::save($chat, $c['revision'], 'style', ['pick' => 2]);
+    $ok($code(fn() => SiteBrief::save($chat, $c['revision'], 'style', ['pick' => 3])) === 409 && $code(fn() => SiteBrief::save($chat, $card()['revision'], 'style', ['pick' => 3])) === 409, 'pressed twice, answered from another window: the first answer stands');
+    $id = (int)ChatApi::activeRun($chat)['id'];
+    $execute($id);
+    $start = $bridge('agentStart', $id, ['brief' => 1]);
+    $ok($start['brief']['styleChoice'] === ['round' => 1, 'pick' => 2] && $start['brief']['build'] !== null && (int)ChatApi::findRun($id)['time_limit'] === 5400, 'one press: the choice and the build that goes on, with all its time');
+    $tell($id, ['paused' => null]);
+    $art = ['drawn' => true, 'technique' => 'линогравюра в два оттиска', 'texture' => 'зерно бумаги', 'light' => 'утренний свет', 'palette' => 'уголь и рожь', 'like' => 'старые вывески', 'avoid' => 'гладкие заливки', 'why' => 'хлеб пекут руками', 'name' => 'Стиль 2', 'colors' => ['background' => '#faf6ea', 'text' => '#1b2a24', 'accent' => '#a63a1e']];
+    $kept = $bridge('agentBrief', $id, ['art' => $art, 'pictures' => 1])['brief'];
+    $ok($kept['art']['name'] === 'Стиль 2' && $kept['art']['colors'] === $art['colors'] && $kept['styleChoice'] === null && !isset($card()['styles']), 'taken: forgotten by the card, kept with the brief');
+    foreach ([['more' => true], ['auto' => true], ['words' => 'как в старой книге']] as $n => $answer) {
+        $tell($id, ['paused' => 'style', 'pictures' => 1, 'styles' => ['round' => $n + 2, 'items' => $items]]);
+        $bridge('agentFinish', $id, ['text' => 'Выберите']);
+        SiteBrief::save($chat, $card()['revision'], 'style', $answer);
+        $id = (int)ChatApi::activeRun($chat)['id'];
+        $execute($id);
+        $ok($bridge('agentStart', $id, ['brief' => 1])['brief']['styleChoice'] === ['round' => $n + 2] + $answer, 'and ' . json_encode($answer, JSON_UNESCAPED_UNICODE));
+    }
+    $bridge('agentFinish', $id, ['text' => 'x']);
+
     // ---------- in one go ----------
     [$p, $chat, $id] = $begin('Пекарня', ['approval' => 'auto']);
     $tell($id, ['pictures' => 1, 'kind' => 'venue', 'set' => $said(['about.what' => 'пекарня', 'contact.phone' => '84951112233', 'contact.address' => 'Липовая, 7', 'contact.hours' => 'с 8 до 22'])]);

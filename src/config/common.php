@@ -12,6 +12,7 @@ use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
+use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\SiteTalk;
 use skeeks\cms\ai\service\SiteTalkJobHandler;
 use skeeks\cms\ai\service\CrmLinkKind;
@@ -113,6 +114,8 @@ if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
     // Limits of the connections (EngineLimits), to administrators: once in a period each.
     $config['components']['notifications']['kinds'][EngineLimits::KIND_LOW] = ['name' => 'SkeekS AI: заканчивается лимит подключения', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
     $config['components']['notifications']['kinds'][EngineLimits::KIND_SPENT] = ['name' => 'SkeekS AI: лимит подключения исчерпан', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
+    // A build with «Показать варианты и спросить меня» waits for the employee (SiteBrief).
+    $config['components']['notifications']['kinds'][SiteBrief::KIND_STYLE] = ['name' => 'SkeekS AI: сборка сайта ждёт выбора стиля', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
     // Fresh figures of the connections without a run (EngineCheck): every quarter of an hour, one at a time, on maintenance.
     $config['components']['notifications']['kinds'][EngineCheck::KIND_BALANCE] = ['name' => 'SkeekS AI: заканчиваются деньги на счёте подключения', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
     $config['components']['jobRegistry']['types'][EngineCheck::JOB_TYPE] = [

@@ -69,6 +69,9 @@ final class SiteBrief
     public const ANSWERS = 'answers';
     /** …and for the choice of an employee, how strong the site is made (SiteLevel). */
     public const LEVEL = 'level';
+    /** «field» of the card: the style chosen while the build waits (style). */
+    public const STYLE = 'style';
+    public const KIND_STYLE = 'cms-ai.build.style';
     /** …and for «Хватит»: no more rounds of polish, the last good state stays. */
     public const ENOUGH = 'enough';
     private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];
@@ -385,6 +388,21 @@ final class SiteBrief
         return empty($brief['plain']) ? 'made' : ($drawing === 'none' || $photos === 'own' ? null : 'drawn');
     }
 
+    /** Would the assistant make the pictures in a manner of its own: there is something to choose from (SiteLevel::styled). */
+    public static function styleOpen(array $brief): bool
+    {
+        $now = self::current($brief);
+        if (self::pictures($brief) !== 'made' || ($now['photos']['v'] ?? null) === 'own' || isset($now['look.manner']['v'])) {
+            return false;
+        }
+        foreach (['look.tone', 'look.hue', 'look.mood', 'look.density'] as $field) {
+            if (($now[$field]['from'] ?? null) === 'seen') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** The guard of the generator, not a number for the person: how many pictures one run may make for a site; params cmsAi.sitePictures. */
     private static function pictureLimit(array $brief): int
     {
@@ -465,7 +483,7 @@ final class SiteBrief
                 continue;
             }
             if ($field === 'photos' && $f === null && isset($brief['look']['manner'])) {
-                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => isset($now['look.manner']) ? 'создаст помощник' : 'создаст помощник: ' . ($brief['art']['technique'] ?? SiteLook::title('manner', $brief['look']['manner'])), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
+                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => isset($now['look.manner']) ? 'создаст помощник' : 'создаст помощник: ' . ($brief['art']['name'] ?? $brief['art']['technique'] ?? SiteLook::title('manner', $brief['look']['manner'])), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
                 continue;
             }
             if ($f === null) {
@@ -486,7 +504,7 @@ final class SiteBrief
                 if (($axis === 'manner' && (!isset($brief['look'][$axis]) || !isset($now['photos']) || isset($now['look.manner']))) || ($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
                     continue;
                 }
-                $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => $axis === 'manner' && isset($brief['art']) ? $brief['art']['technique'] : SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
+                $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => $axis === 'manner' && isset($brief['art']) ? $brief['art']['name'] ?? $brief['art']['technique'] : SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
             }
         }
         return $rows;
@@ -506,7 +524,72 @@ final class SiteBrief
             }
             $art[$key] = $line;
         }
+        // Of the three shown to him: its name for the card and the colours of the site that go with it.
+        $colors = array_filter(array_intersect_key(is_array($given['colors'] ?? null) ? $given['colors'] : [], ['background' => 1, 'text' => 1, 'accent' => 1]), static fn($c): bool => is_string($c) && preg_match('/^#[0-9a-f]{6}$/iD', $c));
+        if (is_string($given['name'] ?? null) && trim($given['name']) !== '' && count($colors) === 3) {
+            $art += ['name' => mb_substr(trim(strip_tags($given['name'])), 0, 40), 'colors' => $colors];
+        }
         return $art;
+    }
+
+    /** What the executor shows (style.mjs): {round, chat, items: [{n, name, feel, file — in the draft of that chat}], choice}: the brief is of the project, the build and its pictures are of one chat; null — nothing usable. */
+    private static function styles($given, int $chat): ?array
+    {
+        $items = [];
+        foreach (array_slice(is_array($given['items'] ?? null) ? $given['items'] : [], 0, 3) as $one) {
+            if (is_array($one) && is_int($one['n'] ?? null) && $one['n'] >= 1 && $one['n'] <= 3 && is_string($one['name'] ?? null) && preg_match('~^sborka/stil/[a-z0-9-]{1,20}\.(jpg|jpeg|png|webp)$~D', (string)($one['file'] ?? ''))) {
+                $items[] = ['n' => $one['n'], 'name' => mb_substr(trim($one['name']), 0, 40), 'feel' => mb_substr(trim((string)($one['feel'] ?? '')), 0, 140), 'file' => $one['file']];
+            }
+        }
+        return $items && is_int($given['round'] ?? null) ? ['round' => $given['round'], 'chat' => $chat, 'items' => $items, 'choice' => null] : null;
+    }
+
+    /**
+     * The style chosen on the card: {pick: n} | {auto: true} | {more: true} | {words: …}. Kept with the brief and the build goes on by the same button, in one press. From another window or pressed twice — the card
+     * has moved on (revision, a run that works): refused, and nothing is drawn anew.
+     */
+    private static function style(array $chat, int $revision, $value): void
+    {
+        $project = (int)$chat['ai_project_id'];
+        if (!SiteLevel::offered($chat) || !is_array($value)) {
+            throw new BadRequestHttpException();
+        }
+        $words = is_string($value['words'] ?? null) ? trim($value['words']) : '';
+        if (array_key_exists('words', $value) && (mb_strlen($words) < 3 || mb_strlen($words) > 600)) {
+            throw new BadRequestHttpException('Опишите стиль, до 600 символов.');
+        }
+        $id = (int)$chat['id'];
+        $done = 'Стиль уже выбран, сборка идёт дальше.';
+        if (ChatApi::working((int)$chat['id'])) {
+            throw new ConflictHttpException($done);
+        }
+        self::change($project, $revision, static function (array $brief) use ($value, $words, $done, $id): array {
+            $shown = ($brief['paused'] ?? null) === 'style' ? $brief['styles'] ?? null : null;
+            if ($shown === null || $shown['chat'] !== $id) {
+                throw new ConflictHttpException($done);
+            }
+            $choice = $words !== '' ? ['words' => $words] : (!empty($value['more']) ? ['more' => true] : (!empty($value['auto']) ? ['auto' => true] : ['pick' => is_int($value['pick'] ?? null) ? $value['pick'] : 0]));
+            if (isset($choice['pick']) && !in_array($choice['pick'], array_column($shown['items'], 'n'), true)) {
+                throw new BadRequestHttpException('Выберите один из показанных стилей.');
+            }
+            $brief['styles']['choice'] = ['round' => $shown['round']] + $choice;
+            return [$brief, []];
+        });
+        self::build((int)$chat['id'], (int)self::row($project)['revision'], false);
+    }
+
+    /** The one who has begun the build is told that it waits for him: the window may be closed. Never in the way of the build. */
+    private static function tellStyle(array $chat, int $round): void
+    {
+        try {
+            if (Yii::$app->has('notifications') && Space::of($chat) === null) {
+                $project = Projects::row((int)$chat['ai_project_id'])['name'] ?? '';
+                Yii::$app->notifications->notify([(int)Yii::$app->user->id], self::KIND_STYLE, ['name' => 'SkeekS AI: выберите стиль картинок для сайта «' . $project . '» — сборка ждёт вас.',
+                    'comment' => 'Чат «' . mb_strimwidth((string)$chat['title'], 0, 60, '…') . '», карточка брифа.', 'eventKey' => self::KIND_STYLE . ':' . $chat['id'] . ':' . $round . ':' . (self::row((int)$chat['ai_project_id'])['revision'] ?? 0)]);
+            }
+        } catch (\Throwable $e) {
+            Yii::error($e, self::class);
+        }
     }
 
     /** For the model: what is known, what is not, the rules of the kind and the look when it is chosen. No field that is hidden. */
@@ -523,7 +606,7 @@ final class SiteBrief
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
             'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'first' => empty($brief['built']), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : ($free && $brief['state'] !== 'talk' ? SiteSets::look(self::pictures($brief), self::current($brief)['look.manner']['v'] ?? null) : null)]
             // The skills of the set choose it: nothing of the program's own choice is here, so nothing of it is asked by the check.
-            + ($free ? ['lookBy' => 'skills'] : []) + ['art' => $brief['art'] ?? null];
+            + ($free ? ['lookBy' => 'skills'] : []) + ['art' => $brief['art'] ?? null, 'styleChoice' => $brief['styles']['choice'] ?? null];
     }
 
     // ---------- the brief of a project ----------
@@ -667,13 +750,16 @@ final class SiteBrief
             return ['brief' => self::forModel(self::get($project), $set), 'told' => []];
         }
         $button = SiteBuild::byButton(Space::of($chat));
-        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button, $set): array {
+        [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button, $set, $chat): array {
             [$brief, $told] = self::merge($brief, $data);
             if (array_key_exists('paused', $data)) {
                 // «Покажи и жди меня»: the pass that comes next; the button of the card goes on from it.
-                $brief['paused'] = in_array($data['paused'], ['first', 'sections', 'review', 'polish'], true) ? $data['paused'] : null;
+                $brief['paused'] = in_array($data['paused'], ['style', 'first', 'sections', 'review', 'polish'], true) ? $data['paused'] : null;
+                // Three first pictures lie in the draft of the chat; the answer to them is forgotten with the pause, the executor has taken it.
+                $brief['styles'] = $brief['paused'] === 'style' ? self::styles($data['styles'] ?? null, (int)$chat['id']) : null;
+                $brief['paused'] = $brief['paused'] === 'style' && $brief['styles'] === null ? null : $brief['paused'];
             } elseif (!empty($data['build']) || !empty($data['again'])) {
-                $brief['paused'] = null;
+                $brief['paused'] = $brief['styles'] = null;
             }
             if (is_array($data['questions'] ?? null) && isset($data['run'])) {
                 // While the site is being made (SitePasses): what would make it stronger. For this run only, nobody waits for the answer.
@@ -717,6 +803,7 @@ final class SiteBrief
         });
         // The window takes the card anew by this event.
         ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
+        ($data['paused'] ?? null) === 'style' && ($brief['paused'] ?? null) === 'style' && self::tellStyle($chat, $brief['styles']['round']);
         !empty($data['build']) && $brief['state'] === 'build' && isset($data['run']) && (SitePasses::config() !== null || SiteLevel::offered($chat)) && SitePasses::mark((int)$data['run'], SiteLevel::offered($chat) ? SiteLevel::title($brief, (string)$chat['engine'], (string)($chat['model'] ?? '')) : null);
         return ['brief' => self::known(self::forModel($brief, $set), !empty($data['pictures'])), 'told' => $told];
     }
@@ -740,12 +827,25 @@ final class SiteBrief
         return ['rows' => self::card($row['data']), 'ready' => !$missing['blocking'], 'missing' => array_column($missing['blocking'], 'why'), 'state' => $row['data']['state'], 'revision' => $row['revision'], 'canSave' => $can,
             'open' => self::rules($row['data'])['open'], 'price' => $row['data']['state'] === 'made' ? null : SiteBuild::price((int)$chat['ai_project_id'], Space::of($chat)), 'working' => ChatApi::working((int)$chat['id'])]
             + (($row['data']['questions']['run'] ?? 0) && ChatApi::working((int)$chat['id']) && (int)(ChatApi::activeRun((int)$chat['id'])['id'] ?? 0) === (int)$row['data']['questions']['run'] ? ['questions' => $row['data']['questions']['items']] : [])
-            + (!empty($row['data']['paused']) && !ChatApi::working((int)$chat['id']) ? ['paused' => true] : [])
+            + self::waiting($row['data'], (int)$chat['id'])
             + (SiteLevel::offered($chat) && ($row['data']['state'] !== 'made' || !empty($row['data']['paused'])) ? ['level' => SiteLevel::view($chat, $row['data'])] : [])
             // Ready and still being polished: he may say that it is enough, once.
             + ($row['data']['state'] === 'made' && SiteLevel::offered($chat) && ($going = ChatApi::activeRun((int)$chat['id'])) && !Reverts::is($going) && SitePasses::builds($going) && (int)($row['data']['enough'] ?? 0) !== (int)$going['id'] ? ['polishing' => true] : [])
             // The words of the card about the time: only the first site takes that long (SitePasses).
             + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => SiteLevel::offered($chat) ? SiteLevel::usual($row['data']) : '30–50'] : []);
+    }
+
+    /** What waits for him: `paused`, with `styles` to choose from; `styleIn` — in another chat of the project, where the build is. */
+    private static function waiting(array $brief, int $chat): array
+    {
+        if (empty($brief['paused']) || ChatApi::working($chat)) {
+            return [];
+        }
+        $shown = $brief['paused'] === 'style' ? $brief['styles'] ?? null : null;
+        if ($shown === null) {
+            return ['paused' => true];
+        }
+        return $shown['chat'] === $chat ? ['paused' => true, 'styles' => $shown['items']] : (ChatApi::working($shown['chat']) ? [] : ['styleIn' => $shown['chat']]);
     }
 
     /** A line of the card corrected by the person: his word, above everything. An empty text — there is none. During a run the assistant is told of it. */
@@ -763,6 +863,10 @@ final class SiteBrief
             }
             $level = SiteLevel::accept($value, (int)Yii::$app->user->id);
             self::change($project, $revision, static fn(array $brief): array => [['level' => $level] + $brief, []]);
+            return ['brief' => self::view(ChatApi::find($chatId))];
+        }
+        if ($field === self::STYLE) {
+            self::style($chat, $revision, $value);
             return ['brief' => self::view(ChatApi::find($chatId))];
         }
         if ($field === self::ENOUGH) {

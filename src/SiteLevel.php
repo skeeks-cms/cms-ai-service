@@ -34,7 +34,11 @@ final class SiteLevel
      * model works another way, so it is a guess and is called one. The first whole build (one round, a site of one page) took 18 minutes and 6.24 million units, less than the trials of its passes had
      * promised: one build moves the lower end only (the minutes here, SPREAD), the upper one stays until there are more.
      */
-    private const COST = ['one' => [90000, 1500000, 35000, 5, [6, 12]], 'core' => [180000, 3000000, 60000, 8, [12, 30]], 'round' => [100000, 2700000, 40000, 3, [6, 12]]];
+    private const COST = ['one' => [90000, 1500000, 35000, 5, [6, 12]], 'core' => [180000, 3000000, 60000, 8, [12, 30]], 'round' => [100000, 2700000, 40000, 3, [6, 12]],
+        // «Показать варианты»: three pictures, one of which would have been made anyway, and a session more. A guess by the price of a picture and the calls of the other passes, not a trial.
+        'style' => [25000, 250000, 6000, 2, [2, 4]]];
+    /** How the style of the pictures is found: by the assistant, asking nothing, or by the employee from three (the owner, 26.12.2026). */
+    private const STYLES = ['own' => ['title' => 'Помощник выберет сам', 'about' => 'без вопросов, сборка не останавливается'], 'ask' => ['title' => 'Показать варианты и спросить меня', 'about' => 'три пробы первой картинки, сборка подождёт вашего выбора']];
     /** The units of a build in passes from – to, as a part of COST: the lower end by the first whole build. In one go the trials differed by a tenth. */
     private const SPREAD = [0.64, 1.1];
     /** The share of the limit is told only from figures of our own: a window that is hardly begun says nothing. */
@@ -52,7 +56,7 @@ final class SiteLevel
         $kept = (array)($brief['level'] ?? []);
         $level = isset(self::LEVELS[$kept['level'] ?? '']) ? $kept['level'] : self::STRONG;
         return ['level' => SitePasses::config() === null ? self::QUICK : $level, 'engine' => $kept['engine'] ?? null, 'model' => (string)($kept['model'] ?? ''), 'effort' => (string)($kept['effort'] ?? ''),
-            'rounds' => $kept['rounds'] ?? null, 'pictures' => $kept['pictures'] ?? null, 'minutes' => $kept['minutes'] ?? null, 'watch' => !empty($kept['watch'])];
+            'rounds' => $kept['rounds'] ?? null, 'pictures' => $kept['pictures'] ?? null, 'minutes' => $kept['minutes'] ?? null, 'watch' => !empty($kept['watch']), 'style' => ($kept['style'] ?? null) === 'ask' ? 'ask' : 'own'];
     }
 
     /** What the employee has sent from the card, checked: nothing is taken for granted, an unknown key is dropped. */
@@ -78,7 +82,21 @@ final class SiteLevel
             return (int)$given;
         };
         return ['level' => $value['level'], 'engine' => $engine, 'model' => $engine === null ? '' : $model, 'effort' => $engine === null ? '' : $effort, 'rounds' => $number('rounds', 0, 8, 'Кругов доводки'), 'pictures' => $number('pictures', 0, 100, 'Картинок'),
-            'minutes' => $number('minutes', 30, 120, 'Минут'), 'watch' => !empty($value['watch'])];
+            'minutes' => $number('minutes', 30, 120, 'Минут'), 'watch' => !empty($value['watch']), 'style' => ($value['style'] ?? null) === 'ask' ? 'ask' : 'own'];
+    }
+
+    /**
+     * Is there anything to choose the style of: a site made in passes with pictures of the assistant. Not for photos of his own, not when he has named the manner or shown a sample: he has told it already.
+     */
+    public static function styled(array $brief): bool
+    {
+        return self::of($brief)['level'] !== self::QUICK && SiteBrief::styleOpen($brief);
+    }
+
+    /** He is shown three first pictures and the build waits for him. */
+    public static function asks(array $brief): bool
+    {
+        return self::of($brief)['style'] === 'ask' && self::styled($brief);
     }
 
     /** Minutes a build may take by the choice of the employee. */
@@ -96,6 +114,9 @@ final class SiteLevel
         $rounds = self::LEVELS[$level['level']]['rounds'];
         $most = $level['rounds'] ?? $rounds[1];
         [$from, $to] = $quick ? self::COST['one'][4] : [self::COST['core'][4][0] + min($rounds[0], $most) * self::COST['round'][4][0], self::COST['core'][4][1] + $most * self::COST['round'][4][1]];
+        if (self::asks($brief)) {
+            [$from, $to] = [$from + self::COST['style'][4][0], $to + self::COST['style'][4][1]];
+        }
         $limit = self::minutes($brief);
         return min($from, $limit) . '–' . min($to, $limit);
     }
@@ -105,7 +126,7 @@ final class SiteLevel
     {
         $level = self::of($brief);
         $rule = self::LEVELS[$level['level']];
-        return ['rounds' => $level['rounds'] ?? $rule['rounds'][1], 'light' => $rule['light'], 'watch' => $level['watch']] + ($level['pictures'] !== null ? ['pictures' => $level['pictures']] : []);
+        return ['rounds' => $level['rounds'] ?? $rule['rounds'][1], 'light' => $rule['light'], 'watch' => $level['watch']] + (self::asks($brief) ? ['style' => 'ask'] : []) + ($level['pictures'] !== null ? ['pictures' => $level['pictures']] : []);
     }
 
     /** The engine of «Собрать сайт», null — the one of the chat. A model taken from him since is not used in silence. */
@@ -123,7 +144,7 @@ final class SiteLevel
     public static function title(array $brief, string $engine, string $model): string
     {
         $level = self::of($brief);
-        $own = array_filter([$level['rounds'] !== null ? 'кругов до ' . $level['rounds'] : null, $level['pictures'] !== null ? 'картинок до ' . $level['pictures'] : null, $level['watch'] ? 'с показом заходов' : null]);
+        $own = array_filter([$level['rounds'] !== null ? 'кругов до ' . $level['rounds'] : null, $level['pictures'] !== null ? 'картинок до ' . $level['pictures'] : null, $level['watch'] ? 'с показом заходов' : null, self::asks($brief) ? 'с выбором стиля' : null]);
         return self::LEVELS[$level['level']]['title'] . ($own ? ' (' . implode(', ', $own) . ')' : '') . ' · ' . ($model !== '' ? ModelCatalog::title($model) : EngineLimits::title($engine));
     }
 
@@ -138,9 +159,10 @@ final class SiteLevel
             $levels[] = ['code' => $code, 'title' => $rule['title'], 'about' => $rule['about']];
         }
         $engines = AiAccess::engines((int)Yii::$app->user->id);
-        return $level + ['levels' => $levels, 'defaults' => ['rounds' => self::LEVELS[$level['level']]['rounds'][1], 'minutes' => self::LEVELS[$level['level']]['minutes']],
+        $styles = self::styled($brief) ? array_map(static fn(string $code, array $s): array => ['code' => $code] + $s, array_keys(self::STYLES), self::STYLES) : [];
+        return $level + ($styles ? ['styles' => $styles] : []) + ['levels' => $levels, 'defaults' => ['rounds' => self::LEVELS[$level['level']]['rounds'][1], 'minutes' => self::LEVELS[$level['level']]['minutes']],
             'models' => array_merge(...array_map(static fn(string $key): array => array_map(static fn(array $m): array => ['engine' => $key, 'model' => $m['id'], 'title' => $m['title'] . (count($engines) > 1 ? ' · ' . EngineLimits::title($key) : ''), 'efforts' => $m['efforts']], ModelCatalog::forEngine($key)), $engines ?: ['-'])),
-            'guess' => self::guess($level, $engine, $model)];
+            'guess' => self::guess(['style' => self::asks($brief) ? 'ask' : 'own'] + $level, $engine, $model)];
     }
 
     /** The line under the choice: minutes, units, a share of the five-hour limit of the connection. */
@@ -153,11 +175,12 @@ final class SiteLevel
         $limit = $level['minutes'] ?? $rule['minutes'];
         $rates = RunUnits::rates(ModelCatalog::resolve($engine, $model));
         $per = RunUnits::config()['perImage'];
-        $sum = static function (int $n) use ($quick, $rates, $engine, $per, $level): array {
+        $style = !$quick && ($level['style'] ?? null) === 'ask' ? 1 : 0;
+        $sum = static function (int $n) use ($quick, $style, $rates, $engine, $per, $level): array {
             $minutes = [0, 0];
             $units = 0;
             $images = 0;
-            foreach ($quick ? ['one' => 1] : ['core' => 1, 'round' => $n] as $part => $times) {
+            foreach ($quick ? ['one' => 1] : ['core' => 1, 'round' => $n, 'style' => $style] as $part => $times) {
                 [$input, $cached, $output, $pictures, $time] = self::COST[$part];
                 $units += $rates === null ? 0 : $times * RunUnits::tokenUnits($input + $cached, $cached, $output, $rates, RunUnits::factor($engine));
                 $images += $times * $pictures;
