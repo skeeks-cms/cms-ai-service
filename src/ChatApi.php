@@ -1106,7 +1106,7 @@ final class ChatApi
         }
         $mode = ['space_deal_id' => $space, 'approval' => $auto ? Approval::AUTO : null];
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
-        $limit = max(ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60, $free === SiteBuild::BUILD ? SiteBuild::SECONDS : 0);
+        $limit = max(ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60, SitePasses::seconds($chat, $auto, $free === SiteBuild::BUILD));
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
         $free ??= SiteBuild::inherited($messageId, $confirmation);
         if ($confirmation !== null && ($former = SiteBuild::engineOf($messageId)) !== null) {

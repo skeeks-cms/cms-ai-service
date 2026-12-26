@@ -14,6 +14,7 @@ namespace skeeks\cms\ai\service;
  *
  *   Two ways to make a site (SiteBrief::way), never both at once: WAYS names the skills of each; a line that begins with «[по брифу] » or
  *   «[из набора] » is for one of them. «[вид программы] », «[вид навыков] » — for the sets whose look is chosen so; «[с site_craft] » — for the set that has it.
+ *   «[в заходах] », «[в один заход] » — the first site made in passes (SitePasses), and every other work with a site.
  *
  * One text serves both audiences: a line that begins with «[сотруднику] » or «[клиенту] » is for one of them. A folder of a skill may have
  * files/ — samples the assistant takes one by one (bridge agentSkillFile). «{{каталог}}» in the text becomes their list, made of the
@@ -27,15 +28,15 @@ final class Skills
     /** Groups of the list in their order: what it is and how many are described; the other files are not in the list, only given. */
     private const SHOWN = ['characters' => ['Характеры', 4], 'hero' => ['Первые экраны', 3], 'services' => ['Услуги', 2], 'prices' => ['Цены', 2], 'works' => ['Работы', 2], 'reviews' => ['Отзывы', 2],
         'faq' => ['Вопросы', 2], 'contacts' => ['Контакты', 3], 'header' => ['Шапка (site.header), обычно её выбирает характер', 0], 'footer' => ['Подвал (site.footer), обычно его выбирает характер', 0]];
-    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора|вид программы|вид навыков|с site_craft)\] ?~u';
+    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора|вид программы|вид навыков|с site_craft|в заходах|в один заход)\] ?~u';
     private const WAYS = ['brief' => ['site_brief', 'frontend-design'], 'kit' => ['site_build']];
 
     /** @return array<int, array{name: string, description: string, body: string, files?: string[], label?: string}> */
-    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief', string $set = SiteSets::BASE): array
+    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief', string $set = SiteSets::BASE, bool $passes = false): array
     {
         $skills = [];
         foreach (self::folders($client, $target, $way, $set) as $name => $folder) {
-            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way, $set);
+            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way, $set, $passes);
             $files = self::files($folder);
             $skills[] = ['name' => $name, 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : $name,
                 'body' => str_replace('{{каталог}}', self::catalog($folder, $files, $project), $body)] + ($files ? ['files' => $files] : [])
@@ -86,16 +87,17 @@ final class Skills
         return $files;
     }
 
-    private static function words(string $text, bool $client, string $way, string $set): string
+    private static function words(string $text, bool $client, string $way, string $set, bool $passes = false): string
     {
-        $odd = [$client ? 'сотруднику' : 'клиенту', $way === 'brief' ? 'из набора' : 'по брифу', SiteSets::free($set) ? 'вид программы' : 'вид навыков', $set === 'craft' ? '' : 'с site_craft'];
+        $odd = [$client ? 'сотруднику' : 'клиенту', $way === 'brief' ? 'из набора' : 'по брифу', SiteSets::free($set) ? 'вид программы' : 'вид навыков', $set === 'craft' ? '' : 'с site_craft', $passes ? 'в один заход' : 'в заходах'];
         $lines = [];
         foreach (preg_split('/\R/u', $text) as $line) {
-            if (preg_match(self::MARK, $line, $m)) {
+            // A line may be for two of them at once: «[в один заход] [вид навыков] ».
+            while (preg_match(self::MARK, $line, $m)) {
                 if (in_array($m[1], $odd, true)) {
-                    continue;
+                    continue 2;
                 }
-                $line = (string)preg_replace(self::MARK, '', $line);
+                $line = (string)preg_replace(self::MARK, '', $line, 1);
             }
             $lines[] = $line;
         }

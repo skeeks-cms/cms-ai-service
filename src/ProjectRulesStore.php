@@ -106,12 +106,12 @@ final class ProjectRulesStore
      * A client's project gets the client's own rules (knowledge/client) and the words for a client (Skills): nothing of the studio's
      * rules, the CRM or its people. $way — how sites are made here (SiteBrief::way), $set — with which skills (SiteSets).
      */
-    public static function forRun(int $project, ?string $target = null, string $way = 'brief', string $set = SiteSets::BASE): array
+    public static function forRun(int $project, ?string $target = null, string $way = 'brief', string $set = SiteSets::BASE, bool $passes = false): array
     {
         $row = Projects::row($project);
         $client = Space::of($row) !== null;
         $own = ($row['kind'] ?? null) === Projects::PROJECT ? self::get($project) : self::blank();
-        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project, $way, $set),
+        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project, $way, $set, $passes),
             'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 

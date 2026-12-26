@@ -28,7 +28,7 @@ use yii\web\TooManyRequestsHttpException;
  *     'cmsAi' => ['units' => ['siteBuild' => [
  *         'account' => 12,          // cms_ai_account of the studio; without it everything is paid as before
  *         'model' => ['engine' => 'codex', 'model' => '…', 'effort' => 'high'], // the strong one the first site is built on; without it — the model of the chat
- *         'perDay' => 20,           // first builds of a day for all; above it — tomorrow, never at the expense of the person
+ *         'perDay' => 3,            // first builds of a day for all; above it — tomorrow, never at the expense of the person
  *         'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000,
  *         'rebuildUnits' => 400000, // told before a build that is paid
  *     ]]]
@@ -39,9 +39,9 @@ final class SiteBuild
     public const TALK = 'talk';
     public const BUILD = 'build';
     private const SITE = 'quick_site';
-    private const DEFAULTS = ['perDay' => 20, 'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000, 'rebuildUnits' => 400000];
+    private const DEFAULTS = ['perDay' => 3, 'retries' => 2, 'talkMessages' => 15, 'talkIdle' => 3, 'talkUnits' => 600000, 'rebuildUnits' => 400000];
     private const ASK = 'Бесплатные попытки закончились, а сайт ещё не готов. Напишите нам: сотрудник разрешит ещё одну бесплатно.';
-    /** A build is the longest work there is: the time of the project may be set for small ones. */
+    /** A build is the longest work there is: the time of the project may be set for small ones. In passes it takes longer (SitePasses). */
     public const SECONDS = 2700;
     private const TOMORROW = 'Сегодня мы уже начали все бесплатные сайты дня. Бриф сохранён: нажмите «Собрать сайт» завтра, юниты за это не спишутся.';
 

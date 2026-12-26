@@ -584,13 +584,15 @@ final class SiteBrief
     }
 
     /** agentStart.brief: null — an older executor, no site, or the former way of making. `build` — the run was started by the button of the card. */
-    public static function forRun(array $run, array $chat, bool $pictures = true, string $set = SiteSets::BASE): ?array
+    public static function forRun(array $run, array $chat, bool $pictures = true, string $set = SiteSets::BASE, bool $passes = false): ?array
     {
         if (!self::byBrief($chat)) {
             return null;
         }
         $state = json_decode((string)$run['state'], true) ?: [];
-        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'moodsAll' => SiteLook::MOODS, 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))];
+        return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'moodsAll' => SiteLook::MOODS, 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))]
+            // The site is made in passes (SitePasses). Told for a site already made too: its last pass may have been cut off by a crash.
+            + ($passes && Approval::ofRun($run) && SitePasses::config() !== null ? ['passes' => ['on' => true, 'parallel' => SitePasses::config()['parallel']]] : []);
     }
 
     /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */
@@ -653,6 +655,7 @@ final class SiteBrief
         });
         // The window takes the card anew by this event.
         ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
+        !empty($data['build']) && $brief['state'] === 'build' && SitePasses::config() !== null && isset($data['run']) && SitePasses::mark((int)$data['run']);
         return ['brief' => self::known(self::forModel($brief, $set), !empty($data['pictures'])), 'told' => $told];
     }
 

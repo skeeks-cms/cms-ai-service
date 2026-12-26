@@ -112,6 +112,13 @@ final class RunJobHandler extends AbstractJobHandler
                 $this->waitForPlace($context, $reporter, $run, $t);
                 return;
             }
+            if ($first && !SitePasses::place($run)) {
+                if ($now - (int)$run['created_at'] > SitePasses::QUEUE) {
+                    self::close($run, 'failed', 'До сборки вашего сайта очередь не дошла. Бриф сохранён, юниты не потрачены: нажмите «Собрать сайт» позже.');
+                    return;
+                }
+                $this->observe($context, $reporter, $t, 'Ждёт очереди: собирается другой сайт');
+            }
             $targets = $this->targets($context, $reporter, $run, $chat, $token);
             if ($targets === null) {
                 return;
