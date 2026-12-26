@@ -163,7 +163,8 @@ final class SiteLevel
             return ['units' => $units + $per * min($images, $level['pictures'] ?? $images), 'minutes' => $minutes];
         };
         [$low, $high] = [$sum($rounds[0]), $sum($rounds[1])];
-        $text = 'Примерно ' . min($low['minutes'][0], $limit) . '–' . min($high['minutes'][1], $limit) . ' минут';
+        $to = min($high['minutes'][1], $limit);
+        $text = 'Примерно ' . min($low['minutes'][0], $limit) . '–' . $to . ' ' . UnitCrm::plural((int)$to, 'минута', 'минуты', 'минут');
         if ($rates === null) {
             return $text . '. Расход этой модели не посчитать: для неё не задана цена.';
         }

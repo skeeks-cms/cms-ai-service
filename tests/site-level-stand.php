@@ -82,9 +82,9 @@ try {
 
     // ---------- the guess ----------
     $guess = static fn(array $more, string $model = 'm-strong'): string => SiteLevel::guess($more + ['level' => 'strong', 'rounds' => null, 'pictures' => null, 'minutes' => null], 'codex', $model);
-    preg_match('/Примерно (\d+)–(\d+) минут, ([\d,]+)–([\d,]+) млн/u', $strong = $guess([]), $s);
-    preg_match('/Примерно (\d+)–(\d+) минут, ([\d,]+)–([\d,]+) млн/u', $quick = $guess(['level' => 'quick']), $q);
-    preg_match('/Примерно (\d+)–(\d+) минут, ([\d,]+)–([\d,]+) млн/u', $max = $guess(['level' => 'max']), $m);
+    preg_match('/Примерно (\d+)–(\d+) минут[аы]?, ([\d,]+)–([\d,]+) млн/u', $strong = $guess([]), $s);
+    preg_match('/Примерно (\d+)–(\d+) минут[аы]?, ([\d,]+)–([\d,]+) млн/u', $quick = $guess(['level' => 'quick']), $q);
+    preg_match('/Примерно (\d+)–(\d+) минут[аы]?, ([\d,]+)–([\d,]+) млн/u', $max = $guess(['level' => 'max']), $m);
     $f = static fn(string $v): float => (float)str_replace(',', '.', $v);
     $ok($f($q[4]) < $f($s[3]) && $f($s[4]) < $f($m[4]) && $f($s[3]) > 7 && $f($s[4]) < 17 && $f($q[4]) < 4.5, "what the trials took, by the price of the model: $quick $strong $max");
     $ok($guess(['rounds' => 0]) !== $strong && str_contains($guess(['minutes' => 40]), '–40 минут') && str_contains($guess([], 'm-free'), 'не задана цена'), 'his own number of rounds and minutes; a model without a price is told so');
