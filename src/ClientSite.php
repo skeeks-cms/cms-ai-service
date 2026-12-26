@@ -30,6 +30,8 @@ final class ClientSite
     public const SITE_CLIENT_ID = 'skeeks-site';
     /** Our own sites with the chat: the constant clients of this package, number => name. No other client opens the interface. */
     public const CLIENTS = [self::CLIENT_ID => 'SkeekS AI', self::SITE_CLIENT_ID => 'SkeekS Сайт'];
+    /** All a key given to the page «SkeekS Сайт» opens (ClientApiController). */
+    public const SITE_OPERATIONS = ['talk-person', 'talk-send', 'logout'];
     public const RESOURCE = 'skeeks-ai';
     public const ROUTE = '/ai-client';
     public const SCOPE = 'skeeks-ai.chat';
@@ -43,10 +45,24 @@ final class ClientSite
      * Every sentence is what the code does: the key opens ClientApiController only (token()); a client's run never gets the CRM
      * (RunCredentials::allowed); the words about employees are the ones of the chat window (cms-ai-client, client.js);
      * «Выйти» of the site withdraws the keys of the session (logout()).
+     *
+     * The page «SkeekS Сайт» has words of its own: a key given to it does only what SITE_OPERATIONS name (allows()), whoever the person is.
+     * Its addresses — cmsAi.client.siteTalk.redirectUris.
      */
-    public static function ownApp(array $params): array
+    public static function ownApp(array $params, string $id = self::CLIENT_ID): array
     {
-        return [
+        $own = $id === self::SITE_CLIENT_ID ? [
+            'title' => 'Войти, чтобы отправить бриф сайта',
+            'access' => [
+                'Сайт {site} узнает ваше имя и увидит часть вашего телефона и почты, чтобы показать, куда мы ответим.',
+                'По вашей кнопке он передаст бриф сайта сотрудникам SkeekS от вашего имени, вместе с телефоном и почтой из учётной записи {server}.',
+                'К другим данным {server} у сайта доступа не будет.',
+            ],
+            'notes' => [],
+            'revoke' => 'Вход нужен только для отправки: сайт закроет его сам, когда бриф уйдёт. Закрыть раньше можно в профиле {server}, раздел «Подключённые приложения».',
+            'redirectUris' => array_values(array_filter(array_map('strval', (array)($params['cmsAi']['client']['siteTalk']['redirectUris'] ?? [])))),
+        ] : [];
+        return $own + [
             'title' => 'Войти в SkeekS AI',
             'access' => [
                 'Сайт {site} получит доступ к вашим чатам, проектам и файлам SkeekS AI и сможет давать поручения помощнику от вашего имени.',
@@ -77,6 +93,12 @@ final class ClientSite
             throw new UnauthorizedHttpException('Войдите снова.');
         }
         return $token;
+    }
+
+    /** May the key do this: one of the page «SkeekS Сайт» only tells who the person is and sends his brief — no chat, no units, even when the door is open to him. */
+    public static function allows(CmsOauthAccessToken $token, string $operation): bool
+    {
+        return $token->client->client_id !== self::SITE_CLIENT_ID || in_array($operation, self::SITE_OPERATIONS, true);
     }
 
     /** «Выйти»: this session of the person — its keys, the ones to renew it included; his other sessions go on. */

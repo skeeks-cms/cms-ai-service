@@ -525,6 +525,12 @@ final class SiteBrief
         return self::row($project)['data'] ?? self::blank();
     }
 
+    /** The brief of a guest becomes that of the project (SiteOrders); one that is there already stays. */
+    public static function adopt(int $project, array $brief): void
+    {
+        self::change($project, null, static fn(array $now): array => [$now === self::blank() ? $brief : $now, []]);
+    }
+
     /** One change under the lock of the project; $revision — of the card the person has seen, null — of the assistant's own. */
     private static function change(int $project, ?int $revision, callable $do): array
     {

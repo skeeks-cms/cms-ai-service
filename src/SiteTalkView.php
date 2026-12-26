@@ -39,9 +39,25 @@ final class SiteTalkView
         return BackendSurfaceWidget::widget([
             'title' => 'Разговоры на SkeekS Сайт',
             'hint' => 'Помощник расспрашивает гостя о сайте до входа. Переписка хранится сутки, здесь только цифры.',
-            'content' => Html::tag('div', $head, ['class' => 'sx-site-talk__head']) . self::table(SiteTalk::days()),
+            'content' => Html::tag('div', $head, ['class' => 'sx-site-talk__head']) . self::table(SiteTalk::days()) . self::orders(),
             'options' => ['class' => 'sx-site-talk'],
         ]);
+    }
+
+    /** The second switch: «Собрать сайт» in the cards of deals (SiteOrders). */
+    private static function orders(): string
+    {
+        if (!SiteOrders::installed()) {
+            return '';
+        }
+        $switch = SiteOrders::switched();
+        $on = (bool)(int)$switch['is_on'];
+        $who = $switch['updated_at'] === null ? '' : ($on ? 'Включил ' : 'Выключил ') . UnitGate::date((int)$switch['updated_at']) . ' — ' . (UnitCrm::userNames([(int)$switch['updated_by']])[(int)$switch['updated_by']] ?? 'сотрудник');
+        return Html::tag('div', Html::tag('strong', '«Собрать сайт» в сделках') . Html::tag('span', $on ? 'Включена' : 'Выключена', ['class' => 'sx-status sx-status--' . ($on ? 'success' : 'neutral')])
+            . Html::beginForm((string)BackendUrlHelper::createByParams([self::ROUTE . self::SWITCH])->setBackendParamsByCurrentRequest()->url, 'post')
+            . Html::hiddenInput('what', 'orders') . Html::hiddenInput('on', $on ? '0' : '1')
+            . Html::submitButton($on ? 'Выключить' : 'Включить', ['class' => 'btn btn-default btn-sm', 'title' => $on ? 'Кнопка пропадёт из сделок. Уже созданные сайты и чаты останутся.' : 'Сотрудники с правом создавать сайты смогут собрать сайт по брифу из сделки.'])
+            . Html::endForm() . ($who !== '' ? Html::tag('small', Html::encode($who), ['class' => 'sx-text--muted']) : ''), ['class' => 'sx-site-talk__head sx-site-talk__orders']);
     }
 
     private static function table(array $days): string
@@ -85,6 +101,11 @@ final class SiteTalkView
                     throw new MethodNotAllowedHttpException();
                 }
                 $on = Yii::$app->request->post('on') === '1';
+                if (Yii::$app->request->post('what') === 'orders') {
+                    SiteOrders::turn($on, (int)Yii::$app->user->id);
+                    Yii::$app->session->setFlash('success', $on ? 'Кнопка «Собрать сайт» в сделках включена.' : 'Кнопка «Собрать сайт» в сделках выключена.');
+                    return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);
+                }
                 SiteTalk::turn($on, (int)Yii::$app->user->id);
                 Yii::$app->session->setFlash('success', $on ? 'Разговоры на SkeekS Сайт включены.' : 'Разговоры на SkeekS Сайт выключены, гости видят обычную форму.');
                 return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);

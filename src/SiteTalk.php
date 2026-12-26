@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service;
 
+use skeeks\cms\models\CmsUser;
 use Yii;
 use yii\db\Expression;
 use yii\db\Query;
@@ -11,7 +12,6 @@ use yii\web\BadRequestHttpException;
 use yii\web\ConflictHttpException;
 use yii\web\HttpException;
 use yii\web\NotFoundHttpException;
-use yii\web\ServiceUnavailableHttpException;
 
 /**
  * A talk of a guest of skeeks-site.ru with the assistant before the sign-in (docs/site-talk.md; platform-plan hosting/skeeks-site-talk.md). The
@@ -23,6 +23,8 @@ use yii\web\ServiceUnavailableHttpException;
  *   save  {key, field, value}                      a line corrected by the person, without the model
  *   send  {key, name, phone|email, consent, text?} the deal, once
  *   drop  {key}                                    the words are erased now
+ *
+ * A person who has signed in after the talk sends it by himself (sendAs): who he is, his key says and nothing else.
  *
  * The talk is encrypted with the key, the database has only its hash: neither the CRM nor a backup of its base can read it. An alien key, an
  * old one and one that never was are the same 404. Words of a guest are never written to a journal: every failure here is a code.
@@ -88,21 +90,44 @@ final class SiteTalk
         if (!self::installed()) {
             return ['on' => false, 'form' => ['reason' => 'off']];
         }
+        return self::quietly(static fn(): array => match ($data['op'] ?? null) {
+            'state' => self::state($data),
+            'say' => self::say($data),
+            'save' => self::save($data),
+            'send' => self::send($data),
+            'drop' => self::drop($data),
+            default => throw new BadRequestHttpException('Нет такого действия.'),
+        });
+    }
+
+    /** The person of a key given to the site, for the page: his name and where he will be answered, not whole — the page may be open on somebody else's computer. */
+    public static function person(CmsUser $user): array
+    {
+        $contacts = SiteRequests::contactsOf((int)$user->id);
+        $hidden = static fn(string $phone): string => '•••-' . substr((string)preg_replace('/\D/', '', $phone), -4, 2) . '-' . substr((string)preg_replace('/\D/', '', $phone), -2);
+        return ['name' => SiteRequests::nameOf($user), 'contacts' => array_merge(array_map($hidden, $contacts['phones']), array_map(static fn(string $mail): string => mb_substr($mail, 0, 1) . '•••' . strstr($mail, '@'), $contacts['emails']))];
+    }
+
+    /** «Отправить» of a person who has signed in: the same deal of the same talk, his own. */
+    public static function sendAs(array $data, CmsUser $user): array
+    {
+        if (!self::installed()) {
+            throw new NotFoundHttpException('Разговор не найден.');
+        }
+        return self::quietly(static fn(): array => self::send($data, $user));
+    }
+
+    /** Words of a guest reach no journal: a failure is a code and a place. */
+    private static function quietly(callable $do): array
+    {
         try {
-            return match ($data['op'] ?? null) {
-                'state' => self::state($data),
-                'say' => self::say($data),
-                'save' => self::save($data),
-                'send' => self::send($data),
-                'drop' => self::drop($data),
-                default => throw new BadRequestHttpException('Нет такого действия.'),
-            };
+            return $do();
         } catch (HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
             // The message of a database error holds the values: only what has failed and where.
             Yii::error('SkeekS Сайт: разговор, ' . get_class($e) . ' ' . $e->getCode() . ' ' . basename($e->getFile()) . ':' . $e->getLine(), self::class);
-            throw new ServiceUnavailableHttpException('Не получилось. Повторите через минуту.');
+            throw new HttpException(503, 'Не получилось. Повторите через минуту.');
         }
     }
 
@@ -178,7 +203,7 @@ final class SiteTalk
             if ($form === 'busy') {
                 // Nothing is broken: the page says so and sends the same message again. It is kept, unanswered.
                 self::keep($row, $key, $talk);
-                throw new ServiceUnavailableHttpException('Сейчас много разговоров. Повторите через несколько секунд.');
+                throw new HttpException(503, 'Сейчас много разговоров. Повторите через несколько секунд.');
             }
             $form === null || self::count(['form_' . (in_array($form, ['off', 'cost', 'answer'], true) ? $form : 'engine') => 1]);
             $ready = SiteBrief::ready($talk['brief']);
@@ -225,7 +250,7 @@ final class SiteTalk
     }
 
     /** The deal. It works with the talk switched off as well: what has been written is never lost. */
-    private static function send(array $data): array
+    private static function send(array $data, ?CmsUser $user = null): array
     {
         $key = self::key($data);
         $row = self::find($key);
@@ -245,8 +270,8 @@ final class SiteTalk
             for ($try = 1; ; $try++) {
                 try {
                     // In a transaction of its own the ingestion does not write the failed statement, that is the words, to the journal.
-                    Yii::$app->db->transaction(static function () use ($request, $brief, $row): void {
-                        SiteRequests::create($request, $brief);
+                    Yii::$app->db->transaction(static function () use ($request, $brief, $row, $user): void {
+                        SiteRequests::create($request, $brief, $user);
                         Yii::$app->db->createCommand()->update(self::TABLE, ['state' => 'sent', 'data' => null], ['id' => $row['id']])->execute();
                     });
                     break;
@@ -347,7 +372,7 @@ final class SiteTalk
         }
         $db = Yii::$app->db;
         if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 5)', [':n' => self::LOCK])->queryScalar()) {
-            throw new ServiceUnavailableHttpException('Сейчас много разговоров. Повторите через несколько секунд.');
+            throw new HttpException(503, 'Сейчас много разговоров. Повторите через несколько секунд.');
         }
         try {
             $now = time();

@@ -90,7 +90,7 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
         'scopeLabels' => [ClientSite::SCOPE => ['group' => 'SkeekS AI', 'title' => 'Чат SkeekS AI']],
         // The site is the owner's own: its sign-in gets the short consent screen (ClientSite::ownApp). A sign-in server that
         // does not know `ownApps` yet ignores nothing here by accident: the pair is released together (composer.json).
-        'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params)],
+        'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params), ClientSite::SITE_CLIENT_ID => ClientSite::ownApp($params, ClientSite::SITE_CLIENT_ID)],
     ];
     // Talks with guests of skeeks-site.ru live for a day (SiteTalk). Off or on, what is over is removed.
     $config['components']['jobRegistry']['types'][SiteTalk::JOB_TYPE] = [

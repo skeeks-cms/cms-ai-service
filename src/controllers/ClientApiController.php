@@ -47,6 +47,8 @@ final class ClientApiController extends Controller
         'profiles' => ['GET', false], 'logout' => ['POST', false],
         // The only one for a person the door is closed to: it makes a deal and reads nothing (ClientRequests).
         'request' => ['POST', false],
+        // The brief of a guest's talk from the person he has signed in as: nor is the door asked (SiteTalk::person, sendAs).
+        'talk-person' => ['GET', false], 'talk-send' => ['POST', false],
         // Chats.
         'sidebar' => ['GET', true], 'search' => ['GET', true], 'new' => ['GET', true], 'chat' => ['GET', true], 'events' => ['GET', true], 'usage' => ['GET', true], 'attachment' => ['GET', true],
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
@@ -93,6 +95,9 @@ final class ClientApiController extends Controller
             Yii::$app->user->setIdentity($this->token->cmsUser);
             $this->token->touchLastUsed();
             [$method, $profile] = self::OPERATIONS[$op] ?? throw new NotFoundHttpException('Нет такой операции.');
+            if (!ClientSite::allows($this->token, $op)) {
+                throw new NotFoundHttpException('Нет такой операции.');
+            }
             if (Yii::$app->request->method !== $method) {
                 throw new MethodNotAllowedHttpException('Метод не подходит для этой операции.');
             }
@@ -147,6 +152,8 @@ final class ClientApiController extends Controller
             case 'profiles':
                 $user = Yii::$app->user->identity;
                 return ['person' => ['id' => (int)$user->id, 'name' => trim((string)$user->displayName)], 'profiles' => Clients::profiles()];
+            case 'talk-person':
+                return SiteTalk::person(Yii::$app->user->identity);
             case 'sidebar':
                 return ChatList::sidebar($optional('recent') ?? ChatList::RECENT);
             case 'search':
@@ -212,6 +219,8 @@ final class ClientApiController extends Controller
                 $profile = Yii::$app->request->get('profile');
                 ClientRequests::create($data, is_string($profile) ? $profile : null);
                 return ['accepted' => true];
+            case 'talk-send':
+                return SiteTalk::sendAs($data, Yii::$app->user->identity);
             case 'message':
                 $files = array_map(static function (UploadedFile $f): array {
                     if ($f->error !== UPLOAD_ERR_OK) {
