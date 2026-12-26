@@ -747,6 +747,12 @@ final class SiteTalk
         if (SiteTalkSense::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !$begins && !array_filter($talk['samples'], static fn(array $s): bool => $s['state'] === 'done')) {
             $ways[] = !SiteTalkLooks::looking($talk) && $talk['samples'] ? ['Самого сайта мы так и не видели, поэтому о его цветах и стиле не скажем. Опишите его словами, и мы это учтём.', []] : (SiteTalkLooks::looking($talk) ? ['Сайт ещё открывается. Как только посмотрим, расскажем, что увидели.', []] : ['Самого сайта мы не видели. Расскажите, пожалуйста, что в нём нравится: цвета, настроение, какой-то приём?', ['look.moves']]);
         }
+        foreach (SiteTalkSense::asksAboutSite((string)end($words)) ? array_reverse($talk['samples']) : [] as $s) {
+            if ($s['state'] === 'done' && !empty($s['about'])) {
+                $ways[] = ['На ' . $s['host'] . ': ' . implode('; ', array_map(static fn(string $k): string => $k . ' — ' . $s['about'][$k], array_intersect(['цвета', 'фон', 'заголовки'], array_keys($s['about'])))) . '.', []];
+                break;
+            }
+        }
         $early = SiteTalkSense::early($talk);
         foreach (SiteTalkRules::missing($talk['brief']) as $m) {
             if ($m['fields'] === ['kind']) {

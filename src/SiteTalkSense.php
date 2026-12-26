@@ -46,6 +46,10 @@ final class SiteTalkSense
         } elseif (!$going && $near(self::SOON)) {
             $soft[] = 'Сейчас ни один сайт не открывается: не обещай посмотреть.' . (SiteTalkLooks::links(implode("\n", self::words($talk))) ? ' Нужно открыть присланный — назови его адрес в look.' : '');
         }
+        $words = self::words($talk);
+        if (self::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !preg_match('/(?<!\p{L})(' . self::SITE . '|' . self::SEEN . '|' . self::SOON . '|открыва\p{L}*|шрифт\p{L}*|фон\p{L}*|\p{L}*(чёрн|черн|бел|сер|син|красн|зелен|зелён|жёлт|желт|оранж|фиолет|тёмн|темн|светл)(ый|ая|ое|ые|ого|ых|ой))(?!\p{L})/ui', $reply)) {
+            $soft[] = 'Человек спросил о сайте, а ты не ответил. ' . ($seen ? 'Ответь по samples.' : 'Скажи, посмотрен ли он.');
+        }
         if ($contact = self::asksContact($reply, $ask)) {
             self::early($talk) && $soft[] = 'О связи спрашивать рано: сначала разберись в деле и в том, каким он хочет сайт.';
         }
