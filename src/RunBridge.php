@@ -361,6 +361,9 @@ final class RunBridge
                     // «Подтверждать за меня»: changes of an earlier hand-over nobody reported, and what was done on the site —
                     // the session of the other mode has not seen it (skeeks-ai-runner, README «Запись внутри поручения»).
                     'approval' => Approval::ofRun($run) ? Approval::AUTO : Approval::ASK,
+                    // Nothing is asked in this run (Approval::everything): the executor does what waits for a button at once. The service
+                    // looks at it again before every change.
+                    'confirmAll' => $site && Approval::everything($run, $chat),
                     'openActions' => RunActions::open((int)$chat['id'], $site), 'siteDone' => RunActions::done((int)$chat['id']),
                     'siteReverted' => Reverts::toldEngine((int)$chat['id']),
                     // An action confirmed for the site goes through the journal as well (agentAct with `confirm`) and can be taken back; an

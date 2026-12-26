@@ -43,7 +43,7 @@ final class TestSiteTarget extends TargetKind
             throw new RuntimeException('the table of sites is not there');
         }
         return ['name' => $site['name'], 'url' => $site['url'], 'address' => $site['address'], 'card' => $site['card'] ?? null,
-            'state' => $site['state'] ?? self::READY, 'status' => $site['status'] ?? 'Работает', 'reason' => $site['reason'] ?? null];
+            'state' => $site['state'] ?? self::READY, 'status' => $site['status'] ?? 'Работает', 'reason' => $site['reason'] ?? null] + array_intersect_key($site, ['development' => 1]);
     }
 
     public function exists(int $id): bool

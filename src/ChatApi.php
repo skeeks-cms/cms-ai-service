@@ -284,7 +284,7 @@ final class ChatApi
      *
      * A new chat opens in the project $data['project']; without it — among the employee's chats without a project. A chat
      * keeps its project; ChatApi::move changes it. $data['record'] — `cms_deal:15`, the record a new chat is opened from: the
-     * assistant is told of it, unless the project is linked to it already. $data['approval'] — `auto` for a new chat: the mode
+     * assistant is told of it, unless the project is linked to it already. $data['approval'] — `auto` or `ask` for a new chat: the mode
      * «Подтверждать за меня» from its first message (Approval); the mode of a chat that is there is changed by Approval::set.
      *
      * A client chooses $data['model'] by its plain name (ClientModels), nothing else of the engine is taken from him; one that is not for
@@ -434,6 +434,8 @@ final class ChatApi
                     Projects::require($projectId, Projects::EDIT, true);
                 }
                 $record = ($data['approval'] ?? null) === Approval::AUTO ? Approval::allow(null, $projectId) : null;
+                // The window says which of the two it is; an older one says nothing of «Спрашивать разрешение», and that is no choice.
+                is_string($data['approval'] ?? null) && Approval::remember($projectId, $data['approval']);
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // The new chat gets the account of its project (nobody else can lock a chat not written yet).
                 $free = SiteBuild::talk($projectId, $scope['space_deal_id']);
@@ -476,7 +478,8 @@ final class ChatApi
             }
             $db->createCommand()->update(self::CHAT, $changes, ['id' => $chatId])->execute();
             $runId = self::createRun($chat, $messageId, $requestKey, null, $free, $on ?? null);
-            $once !== null && Approval::once($chatId, $once, $runId);
+            // In a site being made the mode stays with the chat after the build, unless the employee has chosen to be asked.
+            $once !== null && (Approval::preset($projectId) === Approval::AUTO ? Approval::keep($chatId, $once) : Approval::once($chatId, $once, $runId));
             $build !== null && $db->createCommand()->update(self::RUN, ['state' => json_encode(['brief' => $build], JSON_THROW_ON_ERROR)], ['id' => $runId])->execute();
             return [$runId, true];
         // With accounting on, READ COMMITTED: the balance check, taken after the account lock, sees the runs another
@@ -1104,7 +1107,8 @@ final class ChatApi
             throw new ForbiddenHttpException('Движок недоступен для этой учётной записи.');
         }
         $db = Yii::$app->db;
-        $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $project, 'engine' => $engine, 'title' => $title, 'updated_at' => time()])->execute();
+        $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $project, 'engine' => $engine, 'title' => $title, 'updated_at' => time(),
+            'approval' => ($record = Approval::start($project)) !== null ? Approval::AUTO : null, 'approval_record' => $record])->execute();
         $chat = (int)$db->lastInsertID;
         foreach ($messages as [$role, $text]) {
             $db->createCommand()->insert(self::MESSAGE, ['chat_id' => $chat, 'role' => $role, 'text' => $text, 'created_at' => time()])->execute();

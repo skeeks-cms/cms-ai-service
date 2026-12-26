@@ -78,7 +78,12 @@ final class RunActions
             return $no($refusal);
         }
 
-        $verdict = self::judge($site, $chat, $data);
+        $all = Approval::everything($run, $chat);
+        $verdict = self::judge($site, $chat, $data, $all);
+        if ($all && $verdict['decision'] === 'ask') {
+            // A site being made: nobody is asked. Its kind has answered nothing certain — the change is not made.
+            $verdict = ['decision' => 'no', 'reason' => $verdict['reason'] ?? 'Сервис не смог проверить это изменение, оно не сделано. Продолжай остальное, а его повтори позже.'] + $verdict;
+        }
         $confirmed = json_decode((string)($run['confirmation'] ?? ''), true) ?: [];
         if (isset($data['confirm'])) {
             // The employee pressed the button for this very action; its place was checked above and at the hand-over.
@@ -145,14 +150,14 @@ final class RunActions
     }
 
     /** What the kind of the site says, brought to one form. A kind that breaks or says something else — ask. */
-    private static function judge(array $site, array $chat, array $data): array
+    private static function judge(array $site, array $chat, array $data, bool $all): array
     {
         $say = [];
         try {
             $kind = ProjectTargets::kinds()[$site['kind']] ?? null;
             $now = is_array($data['now'] ?? null) ? $data['now'] : null;
             $say = $kind ? $kind->judge(['tool' => $data['tool'], 'args' => $data['args'], 'now' => $now, 'parent' => is_array($data['parent'] ?? null) ? $data['parent'] : null,
-                'file' => is_array($data['file'] ?? null) ? $data['file'] : null, 'scripts' => is_array($data['scripts'] ?? null) ? array_slice(array_values($data['scripts']), 0, 10) : []], ['url' => $site['public_url'], 'address' => $site['url'], 'made' => self::made((int)$chat['id'], $site)]) : [];
+                'file' => is_array($data['file'] ?? null) ? $data['file'] : null, 'scripts' => is_array($data['scripts'] ?? null) ? array_slice(array_values($data['scripts']), 0, 10) : []], ['url' => $site['public_url'], 'address' => $site['url'], 'made' => self::made((int)$chat['id'], $site)] + ($all ? ['development' => true] : [])) : [];
         } catch (\Throwable $e) {
             Yii::error('SkeekS AI: the action ' . $data['tool'] . ' was not judged: ' . get_class($e) . ': ' . $e->getMessage(), self::class);
         }

@@ -40,8 +40,9 @@ abstract class TargetKind extends BaseObject
      *   state    READY, or CLOSED: being made, switched off, broken, being deleted
      *   status   the state in a word: «Работает», «Создаётся», «Отключён»
      *   reason   why it is closed, a sentence for the employee; null when ready
+     *   development  optional, true — the site is being made and is nobody's yet: an employee in «Подтверждать за меня» is asked nothing (Approval)
      *
-     * @return array{name:string,url:string,address:string,card:?string,state:string,status:string,reason:?string}|null
+     * @return array{name:string,url:string,address:string,card:?string,state:string,status:string,reason:?string,development?:bool}|null
      */
     abstract public function describe(int $id, int $user): ?array;
 
@@ -82,7 +83,8 @@ abstract class TargetKind extends BaseObject
      *
      *   $action   tool; args — what would be sent; now — the record as it is (null — there is none or it was not read); parent —
      *             what a new record is made in; file — [name, size, text?] of an upload, its bytes are not in args; scripts — [src, text] of every script named in the text of a page
-     *   $context  url, address — of the site; made — records made in this chat, `<object>:<number>`
+     *   $context  url, address — of the site; made — records made in this chat, `<object>:<number>`; development — true: nothing
+     *             may be asked, `do` or `no` only, an `ask` is taken for `no`
      *
      * decision — do, ask (reason for the employee) or no (reason for the assistant, nothing will be done); title — what it is,
      * in words of a person; object — the type of the record; patch — arguments to put over the sent ones (`attributes` and

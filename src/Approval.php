@@ -18,12 +18,20 @@ use yii\web\ConflictHttpException;
  * way it was lost; where the site is taken away or the chat moves, the mark is removed too. A run keeps the mode it was made in,
  * and before every change the chat is asked again.
  *
+ * A site being made (`development` of its kind, TargetKind::describe): an employee in this mode is asked nothing at all (everything()) — the kind
+ * does what it would ask about and refuses only what breaks the site. It is looked at before every change: a site handed over in the middle of a
+ * run is under the ordinary rules from the next change on. A client never has it.
+ *
+ * A new chat of an employee opens with what he has last chosen in the project (preset()); nothing chosen — AUTO for a site being made, else ASK.
+ *
  * The whole thing is behind params `cmsAi.siteApproval` (true), off by default.
  */
 final class Approval
 {
     public const ASK = 'ask';
     public const AUTO = 'auto';
+
+    public const CHOICE = '{{%cms_ai_approval_choice}}';
 
     public static function enabled(): bool
     {
@@ -50,9 +58,49 @@ final class Approval
         return ($run['approval'] ?? null) === self::AUTO;
     }
 
+    /** Is nothing asked in this run now: the mode is in force, the order is an employee's and the site is being made. */
+    public static function everything(array $run, array $chat): bool
+    {
+        return self::ofRun($run) && self::of($chat) && Space::of($run) === null && self::developing(ProjectTargets::state((int)$chat['ai_project_id'], (int)$run['created_by']));
+    }
+
+    private static function developing(?array $state): bool
+    {
+        return $state !== null && $state['closed'] === null && ($state['info']['development'] ?? null) === true;
+    }
+
+    /** What a new chat of the signed-in employee opens with in the project; for a client — ASK, as always. */
+    public static function preset(?int $project, ?array $state = null): string
+    {
+        $state = $state ?? ($project ? ProjectTargets::state($project, (int)Yii::$app->user->id) : null);
+        return ($state['closed'] ?? null) === null ? self::wished($project, $state) : self::ASK;
+    }
+
+    /** The same of a site that may be closed for now. */
+    private static function wished(?int $project, ?array $state): string
+    {
+        if (!$project || $state === null || $state['info'] === null || !self::enabled() || Space::isClient()) {
+            return self::ASK;
+        }
+        $user = (int)Yii::$app->user->id;
+        $chosen = (new Query())->from(self::CHOICE)->where(['ai_project_id' => $project, 'user_id' => $user, 'record' => $state['kind'] . ':' . $state['record_id']])->select('mode')->scalar();
+        return $chosen === self::AUTO || (!$chosen && ($state['info']['development'] ?? null) === true) ? self::AUTO : self::ASK;
+    }
+
+    /** The choice of the signed-in employee, for his next chats. What he was offered anyway is no choice: it goes with the site being handed over. */
+    public static function remember(int $project, string $mode): void
+    {
+        if (Space::isClient() || !in_array($mode, [self::ASK, self::AUTO], true) || !($row = ProjectTargets::row($project)) || self::preset($project) === $mode) {
+            return;
+        }
+        $data = ['record' => $row['kind'] . ':' . $row['record_id'], 'mode' => $mode, 'updated_at' => time()];
+        Yii::$app->db->createCommand()->upsert(self::CHOICE, ['ai_project_id' => $project, 'user_id' => (int)Yii::$app->user->id] + $data, $data)->execute();
+    }
+
     /**
      * The choice for the window, null — nothing to choose (switched off, no site, a site closed to the employee in a chat that
-     * asks anyway): `mode`; `site` — [name, url]; `refusal` — why it cannot be switched on now, null — it can.
+     * asks anyway): `mode`, of a chat not started yet — preset(); `site` — [name, url]; `refusal` — why it cannot be switched on now, null — it can;
+     * `development` — only when true: the site is being made, in AUTO nothing is asked.
      */
     public static function view(?array $chat, ?int $project): ?array
     {
@@ -64,8 +112,10 @@ final class Approval
         if ($state === null || ($state['info'] === null && !$auto)) {
             return null;
         }
-        return ['mode' => $auto ? self::AUTO : self::ASK, 'site' => $state['info'] ? ['name' => $state['info']['name'], 'url' => $state['info']['url']] : null,
-            'closed' => $state['closed'], 'refusal' => $auto ? null : self::refusal($chat, $state)]
+        $refusal = $auto ? null : self::refusal($chat, $state);
+        return ['mode' => $auto || ($chat === null && $refusal === null && self::preset($project, $state) === self::AUTO) ? self::AUTO : self::ASK, 'site' => $state['info'] ? ['name' => $state['info']['name'], 'url' => $state['info']['url']] : null,
+            'closed' => $state['closed'], 'refusal' => $refusal]
+            + (!Space::isClient() && self::developing($state) ? ['development' => true] : [])
             // Given for the run going now, not chosen for the chat.
             + ($auto && !empty($chat['approval_run']) ? ['once' => true] : []);
     }
@@ -85,6 +135,7 @@ final class Approval
             ChatApi::lock($chatId);
             $chat = ChatApi::find($chatId);
             if ($mode === self::ASK) {
+                self::remember((int)$chat['ai_project_id'], $mode);
                 self::write($chatId, null);
                 return;
             }
@@ -94,6 +145,7 @@ final class Approval
             ChatMove::ensureSettled($chat);
             Projects::ofChat($chat, Projects::EDIT, true);
             self::write($chatId, self::allow($chat, (int)$chat['ai_project_id']));
+            self::remember((int)$chat['ai_project_id'], $mode);
         });
         $chat = ChatApi::find($chatId);
         return ['approval' => self::view($chat, (int)$chat['ai_project_id'])];
@@ -134,6 +186,7 @@ final class Approval
     /** The project has lost its site: its chats ask again. Another site needs a choice of its own. */
     public static function dropProject(int $project): void
     {
+        Yii::$app->db->createCommand()->delete(self::CHOICE, ['ai_project_id' => $project])->execute();
         Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => null, 'approval_record' => null, 'approval_run' => null], ['and', ['ai_project_id' => $project], ['not', ['approval' => null]]])->execute();
     }
 
@@ -141,6 +194,19 @@ final class Approval
     public static function once(int $chatId, string $record, int $run): void
     {
         self::write($chatId, $record, $run);
+    }
+
+    /** @internal the site a chat begun by the program (ChatApi::begin) starts in the mode with, null — it asks. Its site is still being made: orders wait for it (closed()). */
+    public static function start(int $project): ?string
+    {
+        $state = ProjectTargets::state($project, (int)Yii::$app->user->id);
+        return self::wished($project, $state) === self::AUTO ? $state['kind'] . ':' . $state['record_id'] : null;
+    }
+
+    /** @internal the mode for the chat from its build on (ChatApi::send). */
+    public static function keep(int $chatId, string $record): void
+    {
+        self::write($chatId, $record);
     }
 
     public static function over(array $run): void
