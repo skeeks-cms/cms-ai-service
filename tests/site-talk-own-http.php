@@ -109,6 +109,58 @@ try {
     $lead && $leads[] = (int)$lead->id;
     $ok($lead && str_contains($lead->description, 'Нынешний сайт (со слов клиента, сайт его): https://example.org') && str_contains($lead->description, 'Услуги (со старого сайта)'), 'сотрудник видит, что взято со старого сайта и чьи это слова', $lead->description ?? null);
 
+    // ---------- «всё верно» and something else in the same message ----------
+    $goods = $extract;
+    $goods['set']['content.goods'] = [['title' => 'Стеновая панель', 'price' => 'от 900 ₽'], ['title' => 'Кровельная панель', 'price' => '5000 ₽']];
+    $goods['set']['content.facts'] = ['Режем в размер за один день', 'Режем и монтируем от 900 ₽ за метр'];
+    $clean();
+    [$g, $r] = $begin();
+    $ok(str_starts_with($last($r)['text'], 'Смотрим ваш сайт example.org и его страницы, это около минуты. Скоро скажем, что нашли и что мешает посетителю.') && !preg_match('/посмотрю|Открываю/u', $last($r)['text']), 'свой сайт открывается: одна спокойная фраза программы', $last($r));
+    $script($goods);
+    $look($g);
+    $count = count($seen());
+    $r = $say($g, 'Да, это верно, всё записывай. Цены пока не указывай, они меняются');
+    $ok(count($seen()) === $count && $row($r, 'content.goods') === "Стеновая панель\nКровельная панель" && $row($r, 'content.services') === "Монтаж панелей\nДоставка краном" && $row($r, 'contact.address') === 'Тестовая улица, 5', 'живая фраза: записано всё, товары и услуги — без цен', $r['json']['talk']['rows']);
+    $ok($row($r, 'content.facts') === 'Режем в размер за один день' && str_contains((string)$row($r, 'pages.refused'), 'Цены пока не указывай') && $row($r, 'pages.said') === null, 'факт со сроком остался, факт с ценой — нет; согласие в «Сказано дополнительно» не попало', $r['json']['talk']['rows']);
+    $ok(str_starts_with($last($r)['text'], 'Записали всё, что нашли, без цен. Теперь о виде. Заметили, что посетителю может мешать: ') && str_contains($last($r)['text'], 'закрывает'), 'и названо, что мешает посетителю', $last($r));
+    $clean();
+    [$g, $r] = $begin();
+    $script($goods);
+    $look($g);
+    $script(['set' => ['pages.ideas' => ['калькулятор панелей под свою стену']], 'reply' => 'Калькулятор под свою стену — хорошо, его поставим первым.']);
+    $r = $say($g, 'Да, всё верно. Цены действуют. Ещё хочу калькулятор панелей под свою стену, чтобы человек посчитал сам');
+    $sent = $seen();
+    $ok(str_contains((string)$row($r, 'content.goods'), '900') && str_contains((string)$row($r, 'content.facts'), 'от 900 ₽') && $row($r, 'pages.ideas') !== null, 'цены подтвердил — они есть; остальное записал помощник', [$row($r, 'content.goods'), $row($r, 'content.facts'), $row($r, 'pages.ideas'), $row($r, 'pages.said'), $last($r)['text']]);
+    $ok(str_starts_with($last($r)['text'], 'Калькулятор под свою стену') && str_contains($last($r)['text'], 'Записали всё, что нашли. Теперь о виде.') && str_contains(json_encode(end($sent), JSON_UNESCAPED_UNICODE), 'программа уже записала'), 'сначала ответ на остальное, потом — что мешает', $last($r));
+    $clean();
+    [$g, $r] = $begin();
+    $script($goods);
+    $look($g);
+    $r = $say($g, 'Да, всё так, записывай');
+    $ok(str_contains($last($r)['text'], 'цены с сайта ещё действуют') && $r['json']['talk']['options'] === ['Да, цены действуют', 'Цены изменились'], 'о ценах не сказал — спрошен', $last($r));
+    $clean();
+    [$g, $r] = $begin();
+    $script($goods);
+    $look($g);
+    $script(['set' => ['contact.phone' => '[телефон 2]'], 'reply' => 'Телефон новый, ясно.']);
+    $r = $say($g, 'Да, верно. Только телефон сменился: 8 900 000-00-04');
+    $ok($row($r, 'content.goods') === null && $row($r, 'contact.phone') === '8 900 000-00-04', '«да, только…» — не согласие со всем: старое само не записано', $r['json']['talk']['rows']);
+    $clean();
+    $g = $guest();
+    $looks([['own' => ['pages' => $pages, 'troubles' => []]] + $payload]);
+    $blind = ['reply' => 'Свой сайт я пока не вижу — он ещё не открылся у меня, поэтому сказать, что в нём не так, честно не могу. Что это за дело и как оно называется?', 'kind' => 'other'];
+    $script($blind, $blind);
+    $r = $say($g, 'У нас уже есть сайт https://example.org, он наш, но старый. Посмотри и скажи, что не так');
+    $ok($last($r)['text'] === 'Смотрим ваш сайт example.org и его страницы, это около минуты. Скоро скажем, что нашли и что мешает посетителю. Что это за дело и как оно называется?', '«не вижу, не могу» человек не читает', $last($r));
+    $script($goods);
+    $look($g);
+    $r = $say($g, 'Да, всё верно. Цены не показывай');
+    $ok(array_column($r['json']['talk']['rows'], 'now', 'field')['kind'] === 'company' && str_contains($last($r)['text'], 'Явных помех для посетителя на открытых страницах мы не нашли'), 'продаёт и делает — компания, а не «другой сайт»; помех нет — так и сказано', [$last($r), $r['json']['talk']['rows'][0]]);
+    $call(['op' => 'save', 'key' => $g['key'], 'field' => 'kind', 'value' => 'other']);
+    $script(['kind' => 'other', 'reply' => 'Хорошо.']);
+    $r = $say($g, 'Это клуб');
+    $ok(array_column($r['json']['talk']['rows'], 'now', 'field')['kind'] === 'other', 'вид, выбранный самим человеком, не меняется');
+
     // ---------- something has changed ----------
     $clean();
     [$g, $r] = $begin();

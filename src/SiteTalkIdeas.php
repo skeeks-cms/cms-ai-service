@@ -44,11 +44,27 @@ final class SiteTalkIdeas
         return array_map(static fn(array $t): string => $t[0], array_filter(self::TOPICS, static fn(array $t, string $code): bool => !in_array($code, $talk['topics'], true) && ($t[1] === null || (!$told($t[1]) && !in_array($t[1], $skip, true) && ($talk['asks'][$t[1]] ?? 0) < 2)), ARRAY_FILTER_USE_BOTH));
     }
 
+    /** What he has just agreed to and the model has not named as an idea; null — nothing of the kind. */
+    public static function unnamed(array $talk, string $last): ?string
+    {
+        $at = null;
+        foreach ($talk['messages'] as $i => $m) {
+            $m['role'] === 'assistant' && $at = $i;
+        }
+        if ($at === null || !SiteTalkSaid::agrees($last) || isset($talk['messages'][$at]['picks']) || isset($talk['messages'][$at]['own']) || array_filter($talk['ideas'], static fn(array $i): bool => ($i['at'] ?? null) === $at)) {
+            return null;
+        }
+        return SiteTalkSaid::proposed($talk['messages'][$at]['text']);
+    }
+
     /** For the model, beside the last words. */
     public static function state(array $talk): array
     {
+        $heard = SiteTalkSense::words($talk);
         $states = ['offered' => 'предложена, ответа ещё не было', 'agreed' => 'согласен', 'refused' => 'не хочет, больше не предлагай'];
+        $unnamed = self::unnamed($talk, (string)end($heard));
         return ($talk['brief']['decide'] ? [] : ['topics' => self::topics($talk)])
+            + ($unnamed !== null ? ['человек согласился' => $unnamed, 'сделай' => 'запиши суть этого в pages.ideas: одна фраза до 12 слов, что будет на сайте, без вводных слов и без «я бы»'] : [])
             + ($talk['ideas'] ? ['ideas' => array_map(static fn(array $i): array => ['n' => $i['n'], 'idea' => $i['idea'], 'ответ человека' => $states[$i['state']]], $talk['ideas'])] : []);
     }
 
@@ -103,7 +119,10 @@ final class SiteTalkIdeas
             return $brief;
         }
         $of = array_filter($talk['ideas'], static fn(array $i): bool => ($i['at'] ?? null) === $at);
-        $idea = $of ? null : SiteTalkSaid::proposed($talk['messages'][$at]['text']);
+        // The model has put it into a few words itself, as it was told to (state()): no need of the program's ones.
+        $told = count($brief['fields']['pages.ideas']['v'] ?? []) > count($talk['brief']['fields']['pages.ideas']['v'] ?? []);
+        $idea = $of || $told ? null : SiteTalkSaid::proposed($talk['messages'][$at]['text']);
+        $idea = $idea === null ? null : SiteTalkSaid::gist($idea);
         if ($idea !== null && SiteTalkRules::betrayed($idea, '') === null && count($talk['ideas']) < self::MAX) {
             $talk['ideas'][] = ['n' => count($talk['ideas']) + 1, 'idea' => $idea, 'state' => 'offered', 'at' => $at];
         }
@@ -120,7 +139,7 @@ final class SiteTalkIdeas
     public static function offer(array &$talk, array $answer, string $reply): void
     {
         foreach (array_slice(array_filter(is_array($answer['ideas'] ?? null) ? $answer['ideas'] : [], 'is_string'), 0, 2) as $idea) {
-            $idea = trim((string)preg_replace('/\s+/u', ' ', $idea));
+            $idea = SiteTalkSaid::gist(trim((string)preg_replace('/\s+/u', ' ', $idea)));
             $own = self::stems($idea);
             $near = array_filter($talk['ideas'], static fn(array $i): bool => count(array_intersect($own, self::stems($i['idea']))) >= 0.7 * max(1, count($own)));
             if (count($own) < 2 || mb_strlen($idea) > 300 || $near || count($talk['ideas']) >= self::MAX || SiteTalkRules::betrayed($idea, '') !== null || count(array_intersect($own, self::stems($reply))) < 0.4 * count($own)) {
@@ -173,15 +192,23 @@ final class SiteTalkIdeas
         return array_slice(array_values($all), 0, 20);
     }
 
+    /** Words two lines are compared by: endings and «хочу, чтобы» make no difference. @return string[] */
+    private static function core(string $line): array
+    {
+        $all = preg_match_all('/[\p{L}\p{N}]{4,}/u', str_replace('ё', 'е', mb_strtolower($line)), $m) ? $m[0] : [];
+        return array_values(array_unique(array_map(static fn(string $w): string => mb_substr($w, 0, 4), array_filter($all, static fn(string $w): bool => !preg_match('/^(хочу|хотим|хотел\p{L}*|чтобы|чтоб|нужно|надо|можно|мочь|могли?|сво\p{L}{1,3}|сами?|этот|этого|такой|такие|сайт\p{L}*|пока|просто|очень|будет)$/u', $w)))));
+    }
+
     /** The same said in another order is the same line: of the two the fuller one stays. */
     public static function add(array $brief, string $field, array $lines): array
     {
         $value = [];
         foreach (array_merge($brief['fields'][$field]['v'] ?? [], $lines) as $line) {
-            $own = self::stems($line);
+            $own = self::core($line);
             foreach ($value as $i => $old) {
-                $of = self::stems($old);
-                if ($line === $old || ($own && $of && count(array_intersect($own, $of)) >= 0.8 * min(count($own), count($of)) && min(count($own), count($of)) >= 2)) {
+                $of = self::core($old);
+                $least = min(count($own), count($of));
+                if ($line === $old || ($least >= 2 && count(array_intersect($own, $of)) >= ($least > 2 ? 0.75 : 1) * $least)) {
                     $value[$i] = count($own) > count($of) ? $line : $old;
                     continue 2;
                 }

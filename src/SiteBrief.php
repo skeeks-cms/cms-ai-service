@@ -397,7 +397,7 @@ final class SiteBrief
         return match ($type) {
             'one' => $more[$value] ?? $value,
             'many' => implode(', ', array_map(static fn($v) => $more[$v] ?? $v, $value)),
-            'list' => implode(in_array($field, ['pages.ideas', 'pages.refused'], true) ? "\n" : ', ', $value),
+            'list' => implode(in_array($field, ['pages.ideas', 'pages.refused', 'pages.said'], true) ? "\n" : ', ', $value),
             'items' => implode("\n", array_map(static fn(array $i) => self::line($field, $i), $value)),
             default => $value,
         };
