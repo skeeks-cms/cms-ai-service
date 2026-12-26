@@ -106,32 +106,7 @@ final class EngineLimits
     {
         $now ??= time();
         $known = AiAccess::engineKeys();
-        $fresh = [];
-        foreach (is_array($limits) ? array_slice(array_values($limits), 0, self::MAX_WINDOWS) : [] as $raw) {
-            $window = self::window($raw, $now);
-            $of = is_array($raw) && isset($raw['engine']) ? $raw['engine'] : $engine;
-            if ($window === null || !is_string($of) || !in_array($of, $known, true)) {
-                Yii::warning('SkeekS AI: a limit reported by the executor is not usable and was left out.', self::class);
-                continue;
-            }
-            // One period twice in a report: the later one.
-            if (!isset($fresh[$of][$window['period']]) || $fresh[$of][$window['period']]['received_at'] <= $window['received_at']) {
-                $fresh[$of][$window['period']] = $window;
-            }
-        }
-        ksort($fresh);
-        foreach ($fresh as $of => $windows) {
-            ksort($windows);
-            foreach ($windows as $window) {
-                self::keep($of, $window, $now, is_array($reached));
-            }
-            // A period the provider does not count any more and whose time is over would stand here for ever.
-            foreach (self::rows($of) as $row) {
-                if ((int)$row['period'] !== self::REFUSAL && !isset($windows[(int)$row['period']]) && self::over($row, $now)) {
-                    Yii::$app->db->createCommand()->delete(self::TABLE, ['id' => $row['id']])->execute();
-                }
-            }
-        }
+        $fresh = self::report($engine, $limits, $now, is_array($reached));
         if (!in_array($engine, $known, true)) {
             return;
         }
@@ -171,6 +146,42 @@ final class EngineLimits
                 self::over($row, $now) || self::log($engine, $row['model'], 'opened', $now, $run);
             }
         }
+    }
+
+    /**
+     * Keeps the periods of a report and nothing else: closes nothing, opens nothing. A check without a run (EngineCheck) ends here.
+     * Returns what was believed: [engine => [period => window]].
+     */
+    public static function report(string $engine, $limits, int $now, bool $quiet = false): array
+    {
+        $known = AiAccess::engineKeys();
+        $fresh = [];
+        foreach (is_array($limits) ? array_slice(array_values($limits), 0, self::MAX_WINDOWS) : [] as $raw) {
+            $window = self::window($raw, $now);
+            $of = is_array($raw) && isset($raw['engine']) ? $raw['engine'] : $engine;
+            if ($window === null || !is_string($of) || !in_array($of, $known, true)) {
+                Yii::warning('SkeekS AI: a limit reported by the executor is not usable and was left out.', self::class);
+                continue;
+            }
+            // One period twice in a report: the later one.
+            if (!isset($fresh[$of][$window['period']]) || $fresh[$of][$window['period']]['received_at'] <= $window['received_at']) {
+                $fresh[$of][$window['period']] = $window;
+            }
+        }
+        ksort($fresh);
+        foreach ($fresh as $of => $windows) {
+            ksort($windows);
+            foreach ($windows as $window) {
+                self::keep($of, $window, $now, $quiet);
+            }
+            // A period the provider does not count any more and whose time is over would stand here for ever.
+            foreach (self::rows($of) as $row) {
+                if ((int)$row['period'] !== self::REFUSAL && !isset($windows[(int)$row['period']]) && self::over($row, $now)) {
+                    Yii::$app->db->createCommand()->delete(self::TABLE, ['id' => $row['id']])->execute();
+                }
+            }
+        }
+        return $fresh;
     }
 
     /** The refusal of a run begun before an administrator lifted the last one: about the past. */

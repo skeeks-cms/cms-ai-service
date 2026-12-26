@@ -118,6 +118,7 @@ class AdminAiUnitAccountController extends BackendModelStandartController
                 'callback' => static fn($action) => AdminAiUnitEntryController::renderTab($action),
             ],
             EngineLimitsView::LIFT => EngineLimitsView::liftAction(),
+            EngineLimitsView::REFRESH => EngineLimitsView::refreshAction(),
             SiteTalkView::SWITCH => SiteTalkView::switchAction(),
             'index' => [
                 'name' => 'Список',

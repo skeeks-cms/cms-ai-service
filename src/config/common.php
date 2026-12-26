@@ -15,6 +15,8 @@ use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\SiteTalk;
 use skeeks\cms\ai\service\SiteTalkJobHandler;
 use skeeks\cms\ai\service\CrmLinkKind;
+use skeeks\cms\ai\service\EngineCheck;
+use skeeks\cms\ai\service\EngineCheckJobHandler;
 use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\RunJobHandler;
@@ -111,6 +113,21 @@ if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
     // Limits of the connections (EngineLimits), to administrators: once in a period each.
     $config['components']['notifications']['kinds'][EngineLimits::KIND_LOW] = ['name' => 'SkeekS AI: заканчивается лимит подключения', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
     $config['components']['notifications']['kinds'][EngineLimits::KIND_SPENT] = ['name' => 'SkeekS AI: лимит подключения исчерпан', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
+    // Fresh figures of the connections without a run (EngineCheck): every quarter of an hour, one at a time, on maintenance.
+    $config['components']['notifications']['kinds'][EngineCheck::KIND_BALANCE] = ['name' => 'SkeekS AI: заканчиваются деньги на счёте подключения', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
+    $config['components']['jobRegistry']['types'][EngineCheck::JOB_TYPE] = [
+        'type' => EngineCheck::JOB_TYPE, 'handler' => EngineCheckJobHandler::class, 'queue' => 'maintenance',
+        'title' => 'Проверка лимитов подключений SkeekS AI', 'maxAttempts' => 1, 'idempotent' => true,
+        'timeout' => 90, 'leaseSeconds' => 120, 'overlapPolicy' => 'skip',
+        'permission' => \skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS,
+        'resourceKey' => static function () { return EngineCheck::JOB_TYPE; },
+        'dedupKey' => static function () { return EngineCheck::JOB_TYPE; },
+    ];
+    if (class_exists(\skeeks\cms\agent\CmsAgentComponent::class)) {
+        $config['components']['cmsAgent']['jobs'][EngineCheck::JOB_TYPE] = [
+            'jobType' => EngineCheck::JOB_TYPE, 'name' => 'Проверка лимитов подключений SkeekS AI', 'interval' => EngineCheck::INTERVAL,
+        ];
+    }
     // One run: the job delivers it to the executor and observes it by requeueing itself (RunJobHandler);
     // every observation is short, the run itself lasts up to its time limit (60 minutes, up to 120 by project).
     // 3 attempts only while the executor is unreachable at the first delivery.

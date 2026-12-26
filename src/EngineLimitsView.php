@@ -16,6 +16,14 @@ use yii\web\MethodNotAllowedHttpException;
 final class EngineLimitsView
 {
     public const LIFT = 'engine-limit-lift';
+    public const REFRESH = 'engine-limit-refresh';
+    /** What a button has done is said in the block itself: the list of the section shows no flash messages. */
+    private const FLASH = 'sx-ai-limits';
+    private const REASONS = [
+        'login' => 'программа не вошла в аккаунт на машине исполнения', 'key' => 'поставщик не принял ключ', 'rate' => 'поставщик просит спрашивать реже',
+        'network' => 'поставщик не ответил', 'timeout' => 'ответ не пришёл вовремя', 'answer' => 'ответ не разобран', 'program' => 'программа на машине исполнения этого не умеет или не запустилась',
+        'old' => 'исполнитель прежней версии, его нужно обновить', 'offline' => 'исполнитель не ответил', 'absent' => 'на машине исполнения этого подключения нет',
+    ];
     private const ROUTE = '/cmsAiService/admin-ai-unit-account/';
 
     /** The block; '' — not for this person or nothing is connected. */
@@ -27,18 +35,94 @@ final class EngineLimitsView
             return '';
         }
         EngineLimitsAsset::register(Yii::$app->view);
-        $rows = '';
+        $states = EngineCheck::states();
+        $own = EngineCheck::own();
+        $cards = '';
         foreach ($engines as $engine) {
-            $rows .= Html::tag('section', Html::tag('div', Html::tag('strong', Html::encode($engine['title'])) . self::spent($engine), ['class' => 'sx-ai-limits__head'])
-                . ($engine['windows'] ? Html::tag('ul', implode('', array_map([self::class, 'window'], $engine['windows']))) : Html::tag('p', 'Данных нет', ['class' => 'sx-text--muted'])),
-                ['class' => 'sx-ai-limits__engine', 'data-engine' => $engine['engine']]);
+            $cards .= self::card($engine, $states[$engine['engine']] ?? null, $own[$engine['engine']]);
         }
+        $said = Yii::$app->has('session') ? Yii::$app->session->getFlash(self::FLASH) : null;
+        $note = is_array($said) ? Html::tag('p', Html::encode($said[1]), ['class' => 'sx-ai-limits__note is-' . ($said[0] === 'error' ? 'error' : 'success'), 'role' => 'status']) : '';
         return BackendSurfaceWidget::widget([
             'title' => 'Лимиты подключений',
-            'hint' => 'Общие для сотрудников и клиентов, с юнитами не связаны. Данные приходят вместе с ответами помощника.',
-            'content' => Html::tag('div', $rows, ['class' => 'sx-ai-limits']),
+            'hint' => 'Общие для сотрудников и клиентов, с юнитами не связаны. Проверяются раз в 15 минут и по кнопке, поручений на это не тратится.',
+            'actions' => EngineCheck::installed() ? self::button(self::REFRESH, 'Обновить', 'Спросить поставщиков сейчас. Не чаще раза в минуту.') : '',
+            'responsive' => true,
+            'content' => $note . Html::tag('div', $cards, ['class' => 'sx-ai-limits']),
             'options' => ['class' => 'sx-ai-limits-block'],
         ]);
+    }
+
+    /** Every connection by one pattern: its name and state, what the supplier has told, our own work, when it was. */
+    private static function card(array $engine, ?array $state, array $own): string
+    {
+        $rows = '';
+        foreach ($own['periods'] as $period) {
+            $rows .= Html::tag('tr', Html::tag('th', $period['title'], ['scope' => 'row']) . Html::tag('td', self::number($period['runs'])) . Html::tag('td', self::number($period['tokens'])));
+        }
+        $table = Html::tag('table', Html::tag('thead', Html::tag('tr', Html::tag('th', 'У нас прошло', ['scope' => 'col']) . Html::tag('th', 'Поручений', ['scope' => 'col']) . Html::tag('th', 'Токенов', ['scope' => 'col']))) . Html::tag('tbody', $rows));
+        $facts = [['Последнее поручение', $own['last'] === null ? 'ещё не было' : self::at($own['last'])], ['Последний отказ по лимиту', $own['refused'] === null ? 'не было' : self::at($own['refused'])]];
+        $list = implode('', array_map(static fn(array $f): string => Html::tag('div', Html::tag('dt', $f[0]) . Html::tag('dd', Html::encode($f[1]))), $facts));
+        return Html::tag('section', Html::tag('div', Html::tag('h3', Html::encode($engine['title'])) . self::money($state) . self::spent($engine), ['class' => 'sx-ai-limits__head'])
+            . Html::tag('div', self::told($engine, $state) . self::checked($engine, $state), ['class' => 'sx-ai-limits__told'])
+            . $table . Html::tag('dl', $list), ['class' => 'sx-ai-limits__engine', 'data-engine' => $engine['engine']]);
+    }
+
+    /** The word about money beside the name; a spent limit has its own (spent()). */
+    private static function money(?array $state): string
+    {
+        return ($state['level'] ?? 0) === 0 ? '' : Html::tag('span', $state['level'] === 2 ? 'Нет денег на счёте' : 'Деньги заканчиваются', ['class' => 'sx-status sx-status--' . ($state['level'] === 2 ? 'danger' : 'warning')]);
+    }
+
+    /** What the supplier has told; when it tells nothing — these words and not our figures instead. */
+    private static function told(array $engine, ?array $state): string
+    {
+        $windows = $engine['windows'] ? Html::tag('ul', implode('', array_map([self::class, 'window'], $engine['windows']))) : '';
+        if (($state['balance'] ?? null) === null) {
+            return $windows !== '' ? $windows : Html::tag('p', ($state['status'] ?? null) === 'unsupported' ? 'Остаток поставщик не сообщает. Ниже — наша работа с этим подключением, а не остаток.' : 'Данных ещё нет.', ['class' => 'sx-text--muted']);
+        }
+        $spent = '';
+        foreach (EngineCheck::money($engine['engine'], $state['talk']) as $one) {
+            $more = array_filter([$one['talks'] === null ? '' : 'из них разговоры гостей ' . EngineCheck::amount('USD', $one['talks']), $one['unpriced'] ? 'без цены ' . $one['unpriced'] . ' ' . UnitCrm::plural($one['unpriced'], 'поручение', 'поручения', 'поручений') : '']);
+            $spent .= Html::tag('div', Html::tag('dt', $one['title']) . Html::tag('dd', Html::encode(EngineCheck::amount('USD', $one['total'])) . ($more ? Html::tag('small', Html::encode(implode(', ', $more)), ['class' => 'sx-text--muted']) : '')));
+        }
+        return Html::tag('p', Html::tag('strong', Html::encode(EngineCheck::amounts($state['balance']))) . ' на счёте у поставщика', ['class' => 'sx-ai-limits__balance'])
+            . Html::tag('p', 'Наш расход, по ценам каталога моделей', ['class' => 'sx-text--muted']) . Html::tag('dl', $spent) . $windows;
+    }
+
+    /** When it was told, whether it is old, why the last check has brought nothing. */
+    private static function checked(array $engine, ?array $state): string
+    {
+        $at = max([$state['balanceAt'] ?? 0, ...array_column($engine['windows'], 'receivedAt')]);
+        $text = $at > 0 ? ($at < time() - EngineCheck::STALE ? Html::tag('span', 'Устарело', ['class' => 'sx-status sx-status--warning']) . ' ' : '') . 'Получено ' . Html::encode(self::at($at)) . '.' : '';
+        if (($state['status'] ?? null) === 'failed') {
+            $text .= ' Проверка ' . Html::encode(self::at($state['checkedAt']) . ' не удалась: ' . (self::REASONS[$state['reason']] ?? 'ответ не разобран')) . '.';
+        } elseif (($state['status'] ?? null) === 'unsupported' && $at === 0) {
+            return '';
+        }
+        return $text === '' ? '' : Html::tag('small', trim($text), ['class' => 'sx-text--muted']);
+    }
+
+    private static function button(string $action, string $title, string $hint, array $fields = []): string
+    {
+        $inputs = '';
+        foreach ($fields as $name => $value) {
+            $inputs .= Html::hiddenInput($name, $value);
+        }
+        return Html::beginForm((string)BackendUrlHelper::createByParams([self::ROUTE . $action])->setBackendParamsByCurrentRequest()->url, 'post')
+            . $inputs . Html::submitButton($title, ['class' => 'btn btn-default btn-sm', 'title' => $hint]) . Html::endForm();
+    }
+
+    /** «1 234», «56,7 тыс.», «12,3 млн». */
+    private static function number(int $value): string
+    {
+        foreach ([[1000000000, 'млрд'], [1000000, 'млн'], [10000, 'тыс.']] as [$from, $word]) {
+            if ($value >= $from) {
+                $size = $from === 10000 ? 1000 : $from;
+                return str_replace(',0', '', number_format($value / $size, 1, ',', "\u{a0}")) . "\u{a0}" . $word;
+            }
+        }
+        return number_format($value, 0, ',', "\u{a0}");
     }
 
     private static function spent(array $engine): string
@@ -53,25 +137,21 @@ final class EngineLimitsView
                 . Html::tag('small', Html::encode(($ban['model'] === null ? 'Новые поручения' : '«' . $ban['model'] . '»') . ' — ' . EngineLimits::when($ban['until'])), ['class' => 'sx-text--muted']);
         }
         return $bans
-            . Html::beginForm((string)BackendUrlHelper::createByParams([self::ROUTE . self::LIFT])->setBackendParamsByCurrentRequest()->url, 'post')
-            . Html::hiddenInput('engine', $engine['engine'])
-            . Html::submitButton('Снять запрет', ['class' => 'btn btn-default btn-sm', 'title' => 'Снова принимать поручения, не дожидаясь этого времени. Если лимит ещё не обновился, следующее поручение получит отказ.'])
-            . Html::endForm() . $lifted;
+            . self::button(self::LIFT, 'Снять запрет', 'Снова принимать поручения, не дожидаясь этого времени. Если лимит ещё не обновился, следующее поручение получит отказ.', ['engine' => $engine['engine']]) . $lifted;
     }
 
     private static function window(array $window): string
     {
-        $received = 'Получено ' . Html::encode(self::at($window['receivedAt']));
+        $name = Html::tag('span', Html::encode($window['title']));
         if ($window['used'] === null) {
-            return Html::tag('li', Html::tag('span', Html::encode($window['title'])) . Html::tag('span', 'Обновился, свежих данных ещё нет') . Html::tag('small', $received, ['class' => 'sx-text--muted']));
+            return Html::tag('li', $name . Html::tag('span', 'Обновился, свежих данных ещё нет'));
         }
         $warn = EngineLimits::warnPercent();
         $tone = $window['used'] >= 100 ? 'danger' : ($warn > 0 && $window['used'] >= $warn ? 'warning' : 'success');
-        $text = str_replace('.', ',', (string)$window['used']) . ' %';
-        return Html::tag('li', Html::tag('span', Html::encode($window['title']))
-            . Html::tag('span', 'Израсходовано ' . $text
+        return Html::tag('li', $name
+            . Html::tag('span', 'Израсходовано ' . str_replace('.', ',', (string)$window['used']) . ' %'
                 . Html::tag('span', Html::tag('i', '', ['style' => 'width:' . $window['used'] . '%']), ['class' => 'sx-ai-limits__bar is-' . $tone, 'aria-hidden' => 'true']))
-            . Html::tag('small', ($window['resetsAt'] === null ? 'Когда обновится, неизвестно' : 'Обновится ' . Html::encode(self::at($window['resetsAt']))) . '. ' . $received, ['class' => 'sx-text--muted']));
+            . Html::tag('small', $window['resetsAt'] === null ? ($window['used'] > 0 ? 'Когда обновится, неизвестно' : 'Не тронут') : 'Обновится ' . Html::encode(self::at($window['resetsAt'])), ['class' => 'sx-text--muted']));
     }
 
     private static function at(int $time): string
@@ -96,8 +176,37 @@ final class EngineLimitsView
                 }
                 $engine = (string)Yii::$app->request->post('engine');
                 if (in_array($engine, AiAccess::engineKeys(), true) && AiAccess::seesEngine($engine, (int)Yii::$app->user->id) && EngineLimits::lift($engine, (int)Yii::$app->user->id)) {
-                    Yii::$app->session->setFlash('success', 'Подключение «' . EngineLimits::title($engine) . '» снова принимает поручения.');
+                    Yii::$app->session->setFlash(self::FLASH, ['success', 'Подключение «' . EngineLimits::title($engine) . '» снова принимает поручения.']);
                 }
+                return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);
+            },
+        ];
+    }
+
+    /** «Обновить»: asks at once; what the former check has just brought is fresh enough. */
+    public static function refreshAction(): array
+    {
+        return [
+            'class' => \skeeks\cms\backend\ViewBackendAction::class,
+            'name' => 'Обновить лимиты',
+            'isVisible' => false,
+            'accessCallback' => static fn() => Projects::isAdmin(),
+            'callback' => static function ($action) {
+                if (!Projects::isAdmin()) {
+                    throw new ForbiddenHttpException();
+                }
+                if (!Yii::$app->request->isPost) {
+                    throw new MethodNotAllowedHttpException();
+                }
+                if (EngineCheck::wait() > 0) {
+                    [$tone, $text] = ['success', 'Проверка была меньше минуты назад. Следующая — чуть позже.'];
+                } else {
+                    // The answer may take half a minute: other pages of the person must not wait for it.
+                    Yii::$app->session->close();
+                    $states = EngineCheck::run(true);
+                    [$tone, $text] = array_intersect(['old', 'offline'], $states) ? ['error', 'Исполнитель не ответил на проверку, показаны прежние данные.'] : ['success', 'Лимиты подключений проверены.'];
+                }
+                Yii::$app->session->setFlash(self::FLASH, [$tone, $text]);
                 return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);
             },
         ];
