@@ -478,6 +478,10 @@ final class ChatApi
             }
             $db->createCommand()->update(self::CHAT, $changes, ['id' => $chatId])->execute();
             $runId = self::createRun($chat, $messageId, $requestKey, null, $free, $on ?? null);
+            // «Сжать» (ChatContext::hint): for this run only, and only in a chat that has a history.
+            if (!empty($data['compact']) && !empty($data['chatId']) && !Space::isClient() && ChatContext::folds((string)$chat['engine']) && array_key_exists('compact', self::findRun($runId))) {
+                $db->createCommand()->update(self::RUN, ['compact' => 1], ['id' => $runId])->execute();
+            }
             // In a site being made the mode stays with the chat after the build, unless the employee has chosen to be asked.
             $once !== null && (Approval::preset($projectId) === Approval::AUTO ? Approval::keep($chatId, $once) : Approval::once($chatId, $once, $runId));
             $build !== null && $db->createCommand()->update(self::RUN, ['state' => json_encode(['brief' => $build], JSON_THROW_ON_ERROR)], ['id' => $runId])->execute();
@@ -894,21 +898,17 @@ final class ChatApi
         }
         $parts[] = ['key' => 'engine', 'title' => 'Служебная часть движка и история сессии', 'tokens' => max(0, $used - $known), 'estimate' => true];
         $model = (string)($run['model'] ?? '');
-        // The installation's catalog first; without it — the window the engine reported for its model.
-        $window = ModelCatalog::contextWindow($engine, $model);
-        $windowSource = $window ? 'catalog' : null;
-        if (!$window && ($reported = (int)($context['window'] ?? 0)) > 0) {
-            [$window, $windowSource] = [$reported, 'engine'];
-        }
+        ['window' => $window, 'source' => $windowSource, 'note' => $windowNote, 'compactAt' => $compactAt] = ChatContext::window($context, $engine, $model);
+        $hint = ChatContext::hint($used, $engine);
         if (!$showTokens) {
             // Without tokens (accounting on, not an administrator): how full the context is and of what, in shares only.
             return ['hidden' => true, 'known' => $used > 0, 'percent' => $window && $used ? min(100, (int)round($used * 100 / $window)) : null,
-                'compacting' => $window && $used >= (int)floor($window * 0.95),
+                'compacting' => $window && $used >= $compactAt, 'hint' => $hint,
                 'parts' => array_map(static fn(array $p) => ['key' => $p['key'], 'title' => $p['title'],
                     'share' => $used > 0 ? round(min($p['tokens'], $used) * 100 / $used, 1) : null], $used > 0 ? $parts : array_slice($parts, 0, -1))];
         }
         return ['used' => $used, 'cached' => (int)($context['lastCached'] ?? 0), 'window' => $window, 'windowSource' => $windowSource,
-            'compactAt' => $window ? (int)floor($window * 0.95) : 0, 'model' => $model !== '' ? ModelCatalog::title($model) : null,
+            'windowNote' => $windowNote, 'compactAt' => $compactAt, 'hint' => $hint, 'model' => $model !== '' ? ModelCatalog::title($model) : null,
             'parts' => $parts];
     }
 

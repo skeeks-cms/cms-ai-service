@@ -284,7 +284,7 @@ try {
         'on, employee: an answer without units (no rate) is marked, not a zero');
     $ok(($state['context']['hidden'] ?? false) === true && !isset($state['context']['used']) && !isset($state['context']['model'])
         && !isset($state['context']['window']) && array_reduce($state['context']['parts'], static fn($c, $p) => $c && !isset($p['tokens']), true)
-        && $state['context']['percent'] === 23 && $state['context']['parts'][0]['share'] === 16.2, 'on, employee: the context in shares only (23 % of the codex window, rules 16,2 %)');
+        && $state['context']['percent'] === 31 && $state['context']['parts'][0]['share'] === 16.2, 'on, employee: the context in shares only (31 % of the window the engine has told, rules 16,2 %)');
     $u = ChatApi::usage($chats[$employee]);
     $ok($u['unitsEnabled'] === true && $u['tokens'] === false && !isset($u['account']) && !isset($u['accountByUser']), 'on, employee: «Расход» in units, no account');
     $rows = array_merge([$u['chat'], $u['mine']], $u['mineByModel'], $u['mineByChat'], $u['mineByProject']);
