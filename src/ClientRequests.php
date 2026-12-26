@@ -111,7 +111,10 @@ final class ClientRequests
         if (($consent['accepted'] ?? null) !== true || $version === '' || !preg_match('~^https://[^\s<>"\'\\\\]+$~D', $document)) {
             throw new BadRequestHttpException('Чтобы отправить заявку, нужно согласие на обработку персональных данных.');
         }
-        return ['document' => $document, 'version' => $version, 'at' => time()];
+        // How it was given and under what words, as the site tells: `send` — by sending a message under them, `check` — by a checkbox.
+        $way = in_array($consent['way'] ?? null, ['send', 'check'], true) ? ['way' => $consent['way']] : [];
+        $words = is_string($consent['words'] ?? null) ? mb_substr(trim((string)preg_replace('/\s+/u', ' ', mb_scrub($consent['words'], 'UTF-8'))), 0, 300) : '';
+        return ['document' => $document, 'version' => $version, 'at' => time()] + $way + ($words !== '' ? ['words' => $words] : []);
     }
 
     /** One line (or, with $lines, several) of plain text; longer or not a text — refused, never cut in silence. */
