@@ -217,7 +217,16 @@ try {
     $acted($off, 'confirm-p1-0-0000000');
     $ok($act($off, ['ref' => 'confirm-p1-1-0000000', 'args' => ['id' => 3, 'publish' => false], 'confirm' => 'p1'])['decision'] === 'do' && $act($off, ['ref' => 'confirm-p2-1-0000000', 'args' => ['id' => 3, 'publish' => false], 'confirm' => 'p2'])['decision'] === 'no', 'another number confirms nothing');
     $acted($off, 'confirm-p1-1-0000000');
-    $bridge('agentFinish', $off, ['text' => 'Сняты с сайта']);
+    // The button behind the button: what the person has not said waits until the old sections are off (claimsAsked of the executor).
+    $bridge('agentFinish', $off, ['text' => 'Сняты с сайта', 'pending' => ['id' => 'p2', 'tool' => 'site_replace', 'args' => ['remove' => ['Детям даём скидку.'], 'places' => [['name' => 'Главная', 'what' => ['фраза']]]], 'target' => 'site', 'messageId' => (int)$run($off)['message_id']]]);
+    $second = ChatApi::chat($chat)['pending'];
+    $ok($second['id'] === 'p2' && $second['args']['remove'] === ['Детям даём скидку.'] && $second['target']['kind'] === 'site', 'a run of one button may propose the next one');
+    $cut = (int)ChatApi::confirm($chat, 'p2')['id'];
+    $execute($cut);
+    $ok($bridge('agentStart', $cut, ['brief' => 1])['confirmed']['tool'] === 'site_replace' && $act($cut, ['ref' => 'confirm-p2-0-0000000', 'args' => ['id' => 2, 'attributes' => ['description_full' => 'x']], 'confirm' => 'p2'])['decision'] === 'do', 'and it is done as any other');
+    $acted($cut, 'confirm-p2-0-0000000');
+    $bridge('agentFinish', $cut, ['text' => 'Убрано']);
+    $ok(RunUnits::calculate($run($cut), RunUnits::facts($run($cut)))['units'] === 0 && ChatApi::chat($chat)['pending'] === null, 'it costs nothing either');
     $ok(($u = RunUnits::calculate($run($off), RunUnits::facts($run($off))))['units'] === 0, 'without the model it costs nothing');
     $ok(RunUnits::calculate(['confirmation' => null] + $run($off), RunUnits::facts(['confirmation' => null] + $run($off)))['units'] > 0, 'any other work without tokens is still counted by time');
     // One value all over the site with one button (site_replace of the executor).
@@ -358,6 +367,31 @@ try {
     $b = $tell($id, ['set' => $said(['look.mood' => ['strict']])]);
     $strict = array_map(static fn($c) => SiteLook::title('palette', $c), SiteLook::fit(['moods' => ['strict']])['palette']);
     $ok(in_array($b['brief']['look']['palette']['say'], $strict, true), 'a mood said later changes what no longer agrees with it');
+    $bridge('agentFinish', $id, ['text' => 'x']);
+    // The subject (trials of 26.12.2026): a river is no lilac; a look made before the subjects is not repainted by the next word of the person.
+    [$p, $chat, $id] = $begin('Байдарки');
+    $tell($id, ['kind' => 'company', 'set' => $said(['about.what' => 'прокат байдарок на реке', 'about.name' => 'Тихая вода', 'contact.phone' => '84951112233', 'contact.address' => 'Мельничная, 1', 'contact.hours' => '9:00–19:00', 'look.mood' => ['calm', 'fresh'],
+        'content.services' => [['title' => 'Маршрут 8 км', 'price' => '1 900 ₽'], ['title' => 'Маршрут 17 км', 'price' => '3 200 ₽']]])]);
+    $say = static fn(array $codes): array => array_map(static fn($c) => SiteLook::title('palette', $c), $codes);
+    $b = $tell($id, ['build' => true]);
+    $river = $b['brief']['look'];
+    $ok(in_array($river['palette']['say'], $say(['sea', 'mint', 'sky', 'dew', 'paper-ink']), true) && in_array($river['manner']['code'] ?? 'texture', ['scene', 'texture', 'gouache', 'editorial'], true), 'boats on a river, «спокойно и свежо»: ' . $river['palette']['say'] . '; ' . ($river['manner']['say'] ?? '—'));
+    $same = true;
+    foreach ([['about.audience' => 'семьи'], ['about.what' => 'прокат лодок и мебель из дерева']] as $word) {
+        $same = $same && $tell($id, ['set' => $said($word)])['brief']['look'] === $river;
+    }
+    $ok($same, 'a look made by the subject stands whatever is added to the brief');
+    $b = $tell($id, ['set' => $said(['about.what' => 'прокат байдарок на реке', 'look.mood' => ['loud']])]);
+    $ok($b['brief']['look']['palette'] === $river['palette'], 'a loud one is wanted, a river has no loud colours: its own stay');
+    $tell($id, ['set' => $said(['look.mood' => ['calm']])]);
+    $former = SiteBrief::get($p);
+    $former['look'] = ['palette' => 'lilac'] + (isset($former['look']['manner']) ? ['manner' => 'light'] : []) + $former['look'];
+    $db->createCommand()->update(SiteBrief::TABLE, ['data' => json_encode($former, JSON_UNESCAPED_UNICODE)], ['ai_project_id' => $p])->execute();
+    $b = $tell($id, ['set' => $said(['about.audience' => 'друзья'])]);
+    $ok($b['brief']['look']['palette']['say'] === $say(['lilac'])[0] && ($b['brief']['look']['manner']['code'] ?? 'light') === 'light', 'a site made before the subjects keeps its colours');
+    $b = $tell($id, ['again' => true]);
+    $ok($b['brief']['look']['palette']['say'] !== $say(['lilac'])[0] && ($b['brief']['look']['manner']['code'] ?? '') !== 'light', '«Сделай по-другому» — and it is to the point: ' . $b['brief']['look']['palette']['say']);
+    $ok(($bridge('agentStart', $id, ['brief' => 2])['brief']['moodsAll'] ?? null) === SiteLook::MOODS, 'the executor knows the moods there are');
     $bridge('agentFinish', $id, ['text' => 'x']);
     [$p, $chat, $id] = $begin('Резюме');
     $tell($id, ['kind' => 'resume', 'set' => $said(['about.what' => 'архитектор', 'content.experience' => [['title' => 'Архитектор', 'place' => 'Бюро «Линия»', 'year' => '2018–2024']], 'content.works' => [['title' => 'Дом у озера', 'year' => '2019', 'role' => 'проект целиком']]])]);
