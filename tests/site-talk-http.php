@@ -69,7 +69,7 @@ try {
     $consent = ['accepted' => true, 'document' => 'https://skeeks-site.ru/~talk-consent', 'version' => '25.12.2026'];
     $curl = static fn(array $data, ?string $as = null) => $handle($base . '/ai-client/site-talk', 'POST', $data, [$as ?? $auth, 'Host: localhost:8080']);
     $call = static fn(array $data, ?string $as = null): array => $run([$curl($data, $as)])[0];
-    $guest = static fn(): array => ['key' => $key(), 'visitor' => $hex(), 'browser' => $hex(), 'consent' => $consent, 'page' => 'https://skeeks-site.ru/?utm_source=test', 'utm' => ['utm_source' => 'test'], 'terms' => 'Цена 19 990 ₽ в год.'];
+    $guest = static fn(): array => ['key' => $key(), 'visitor' => $hex(), 'browser' => $hex(), 'consent' => $consent + ['way' => 'send', 'words' => "Отправляя  сообщение,\nвы соглашаетесь"], 'page' => 'https://skeeks-site.ru/?utm_source=test', 'utm' => ['utm_source' => 'test'], 'terms' => 'Цена 19 990 ₽ в год.'];
     $say = static fn(array $g, string $text, array $more = []): array => $call($more + ['op' => 'say', 'id' => $hex(), 'text' => $text] + $g);
     $answer = static fn(array $a, int $delay = 0): array => [200, $a + ['kind' => 'venue', 'set' => (object)[], 'reply' => 'Ясно.', 'ask' => []], $delay];
     $row = static function (array $view, string $field) {
@@ -185,6 +185,9 @@ try {
     $data = is_array($lead->source_data) ? $lead->source_data : json_decode((string)$lead->source_data, true);
     $ok(str_contains($text, 'Адрес: Тестовая улица, 5') && str_contains($text, 'Телефон: ' . $phone) && !str_contains($text, 'Открываем кофейню, звоните') && !str_contains($text, '[телефон') && !str_contains($text, 'Главное действие'), 'в сделке бриф с настоящими контактами, без переписки и без решённого за человека', $text);
     $ok($row($third, 'about.different') === null && $row($third, 'content.facts') === "Пирожные печёт мама\nСами обжариваем зерно" && str_contains($text, 'Пирожные печёт мама') && str_contains($text, 'Сами обжариваем зерно') && !str_contains($text, 'Чем отличается'), 'чем отличается — строка фактов, и в списке, и в сделке', $text);
+    $ok(str_contains($text, 'Согласие на разговор: отправкой сообщения, ' . date('d.m.Y')) && str_contains($text, ', редакция 25.12.2026.') && $data['talk_consent']['way'] === 'send' && $data['talk_consent']['words'] === 'Отправляя сообщение, вы соглашаетесь' && !isset($data['consent']['way']), 'в сделке — чем дано согласие на разговор, когда и какая редакция', [$text, $data['talk_consent'], $data['consent']]);
+    $as = static fn(array $c): array => \skeeks\cms\ai\service\ClientRequests::consent($c + ['accepted' => true, 'document' => 'https://a.ru/x', 'version' => '1']);
+    $ok($as(['way' => 'check'])['way'] === 'check' && !isset($as(['way' => 'сам', 'words' => ['x']])['way'], $as(['words' => ['x']])['words']) && mb_strlen($as(['words' => str_repeat('я', 999)])['words']) === 300, 'способ — один из двух, слова не длиннее строки');
     // The deal is the way of the brief into a project: the same scenes as if all this had been told in the chat.
     $scenes = \skeeks\cms\ai\service\SiteBrief::scenes($data['brief']);
     $chat = \skeeks\cms\ai\service\SiteBrief::merge(\skeeks\cms\ai\service\SiteBrief::blank(), ['kind' => 'venue', 'set' => [['field' => 'content.facts', 'value' => [['title' => 'Пирожные печёт мама'], ['title' => 'Сами обжариваем зерно']], 'from' => 'said']]])[0];
