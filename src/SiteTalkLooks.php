@@ -73,8 +73,8 @@ TEXT;
         foreach (array_diff_key(self::links($last), self::known($talk)) as $address) {
             $links[] = ['адрес' => $address, 'можно' => self::closed($address) ? 'не откроется: соцсеть, маркетплейс или страница со входом, попроси описать словами' : (count(self::opened($talk)) >= (int)SiteTalk::setting('samples') ? 'больше сайтов в разговоре не открыть, попроси описать словами' : 'откроется, если назвать в look')];
         }
-        $samples = array_map(static fn(array $s): array => ['сайт' => $s['host'], 'что с ним' => ['looking' => 'программа смотрит, ответит сама', 'done' => 'посмотрели'][$s['state']] ?? 'не открылся'] + (($s['about'] ?? []) ? ['как он выглядит' => $s['about']] : []) + (($s['moves'] ?? []) ? ['увиденное' => $s['moves']] : []), array_values($talk['samples']));
-        return ($links ? ['links' => $links] : []) + ($samples ? ['samples' => $samples] : []);
+        $samples = array_map(static fn(array $s): array => ['сайт' => $s['host'], 'что с ним' => ['looking' => 'программа смотрит, ответит сама', 'done' => 'посмотрели'][$s['state']] ?? 'не открылся'] + (($s['about'] ?? []) ? ['как он выглядит' => $s['about']] : []) + (($s['moves'] ?? []) ? ['увиденное' => $s['moves']] : []), array_values(array_filter($talk['samples'], static fn(array $s): bool => empty($s['own']) || $s['state'] !== 'done')));
+        return SiteTalkOwn::state($talk) + ($links ? ['links' => $links] : []) + ($samples ? ['samples' => $samples] : []);
     }
 
     private static function known(array $talk): array
@@ -84,13 +84,13 @@ TEXT;
 
     private static function opened(array $talk): array
     {
-        return array_filter($talk['samples'], static fn(array $s): bool => $s['state'] !== 'closed');
+        return array_filter($talk['samples'], static fn(array $s): bool => $s['state'] !== 'closed' && empty($s['own']));
     }
 
     // ---------- the look ----------
 
     /**
-     * Sites to open with this answer: those the model has called samples, those a person has sent alone or with «нравится», «такой же», and one sent before when he asks whether it has been
+     * Sites to open with this answer: those the model has called samples, those a person has sent with «нравится», «такой же», and one sent before when he asks whether it has been
      * looked at — whatever the model says. Only an address from his own words.
      */
     public static function wanted(array $talk, $named, string $last): array
@@ -98,12 +98,11 @@ TEXT;
         $heard = SiteTalkSense::words($talk);
         $mine = self::links($last);
         $all = self::links(implode("\n", $heard));
-        $rest = trim((string)preg_replace('/[^\p{L}]+/u', ' ', str_replace(array_values($mine), ' ', $last)));
-        $his = static fn(string $text): bool => (bool)preg_match('/(наш|мой|моя|моё|свой|старый|прежний|нынешний|существующий)\s+(\p{L}+\s+)?(сайт|страниц|портфолио)|сайт\p{L}*\s+(нашей|моей|уже\s+есть)/ui', $text);
-        $wanted = $mine && ($rest === '' || (preg_match(self::LIKED, $last) && !$his($last))) ? $mine : [];
+        $wanted = $mine && ((preg_match(self::LIKED, $last) && !SiteTalkOwn::says($last))) ? $mine : [];
+        trim($last) === SiteTalkOwn::LIKED && $talk['whose'] && $wanted = self::links($talk['whose']);
         if (!$mine && SiteTalkSense::asksAboutSite($last)) {
             foreach ($heard as $words) {
-                $his($words) || $wanted += self::links($words);
+                SiteTalkOwn::says($words) || $wanted += self::links($words);
             }
         }
         foreach (is_array($named) ? array_filter($named, 'is_string') : [] as $address) {
@@ -115,26 +114,34 @@ TEXT;
     /** Will anything be opened: the reply may say so. */
     public static function begins(array $talk, $named, string $last): bool
     {
-        return (bool)array_filter(self::wanted($talk, $named, $last), static fn(string $a): bool => !self::closed($a)) && count(self::opened($talk)) < (int)SiteTalk::setting('samples');
+        $open = static fn(string $a): bool => !self::closed($a);
+        return array_filter(SiteTalkOwn::wanted($talk, $last), $open) || (array_filter(self::wanted($talk, $named, $last), $open) && count(self::opened($talk)) < (int)SiteTalk::setting('samples'));
     }
 
     /** @return string what to add to the reply */
     public static function begin(array &$talk, array $row, $named, string $last, string $reply): string
     {
-        $wanted = self::wanted($talk, $named, $last);
+        $own = array_diff_key(SiteTalkOwn::wanted($talk, $last), self::known($talk));
+        $wanted = $own + self::wanted($talk, $named, $last);
         $words = [];
-        foreach ($wanted as $address) {
-            $sample = ['n' => count($talk['samples']) + 1, 'url' => $address, 'host' => self::host($address), 'at' => time(), 'moves' => []];
+        foreach ($wanted as $at => $address) {
+            $his = isset($own[$at]);
+            $sample = ($his ? ['own' => true] : []) + ['n' => count($talk['samples']) + 1, 'url' => $address, 'host' => self::host($address), 'at' => time(), 'moves' => []];
             if (self::closed($address)) {
                 $talk['samples'][] = ['state' => 'closed'] + $sample;
                 $words['closed'] = 'Страницы ' . $sample['host'] . ' без входа обычно не открываются. Опишите словами, что там нравится.';
-            } elseif (count(self::opened($talk)) >= (int)SiteTalk::setting('samples')) {
+            } elseif (!$his && count(self::opened($talk)) >= (int)SiteTalk::setting('samples')) {
                 $words['limit'] = 'Больше сайтов в этом разговоре не открыть. Опишите словами, что там нравится.';
                 continue;
             } else {
-                [$state, $id, $most] = self::ask($row, $address);
+                [$state, $id, $most] = self::ask($row, $address, $his);
                 $talk['samples'][] = ['state' => $state, 'id' => $id, 'most' => $most] + $sample;
-                $words[$state] = $state === 'looking' ? 'Открываю ' . $sample['host'] . ', это займёт до полуминуты.' : self::failed($sample['host'], $id ?? 'failed');
+                $words[$state] = $state === 'looking' ? ($his ? 'Открываю ваш сайт ' . $sample['host'] . ' и его страницы, это до минуты.' : 'Открываю ' . $sample['host'] . ', это займёт до полуминуты.') : self::failed($sample['host'], $id ?? 'failed');
+            }
+            if ($his) {
+                // Nobody can prove it: the employee is told whose word that is.
+                [$talk['brief']] = SiteBrief::merge($talk['brief'], ['set' => [['field' => 'pages.current', 'value' => $address, 'from' => 'said', 'note' => 'со слов клиента, сайт его']]]);
+                continue;
             }
             // The link is his word: it is in the brief whether the page opens or not.
             $links = array_values(array_unique(array_merge(array_filter($talk['brief']['fields']['look.samples']['v'] ?? [], static fn(string $s): bool => self::same($s) !== self::same($address)), [$address])));
@@ -146,24 +153,25 @@ TEXT;
     }
 
     /** @return array{0:string,1:?string,2:int} looking and the number of the look, or failed and why; what has been set aside for it */
-    private static function ask(array $row, string $address): array
+    private static function ask(array $row, string $address, bool $own): array
     {
-        $why = self::take($row);
+        // His own site is one in a talk and is not counted with the samples.
+        $why = $own ? null : self::take($row);
         if ($why !== null) {
             return ['failed', $why, 0];
         }
-        $most = SiteTalk::cost(self::TOKENS);
-        if (!SiteTalk::reserve($most)) {
+        $most = $own ? 0 : SiteTalk::cost(self::TOKENS);
+        if (!$own && !SiteTalk::reserve($most)) {
             self::back($row);
             return ['failed', 'day', 0];
         }
-        [$status, $answer] = ExecutorClient::json('POST', '/talk/look', ['version' => 1, 'url' => $address, 'system' => self::RULES], [], 6);
+        [$status, $answer] = ExecutorClient::json('POST', '/talk/look', ['version' => 1, 'url' => $address, 'system' => self::RULES] + ($own ? ['own' => true] : []), [], 6);
         if ($status === 202 && preg_match('/^[0-9a-f]{32}$/D', (string)($answer['id'] ?? ''))) {
             return ['looking', $answer['id'], $most];
         }
-        SiteTalk::count(['spent' => -$most]);
+        $most && SiteTalk::count(['spent' => -$most]);
         $reason = is_string($answer['reason'] ?? null) ? $answer['reason'] : 'off';
-        $reason === 'address' || self::back($row);
+        $own || $reason === 'address' || self::back($row);
         return ['failed', in_array($reason, ['address', 'busy'], true) ? $reason : 'off', 0];
     }
 
@@ -211,7 +219,7 @@ TEXT;
             [$status, $answer] = ExecutorClient::json('GET', '/talk/look/' . $s['id'], null, [], 6);
             if ($status === 200 && in_array($answer['state'] ?? null, ['done', 'failed'], true)) {
                 $ready[$s['n']] = $answer;
-            } elseif ($status === 404 || time() - $s['at'] > self::PATIENCE) {
+            } elseif ($status === 404 || time() - $s['at'] > self::PATIENCE + (empty($s['own']) ? 0 : 60)) {
                 $ready[$s['n']] = ['state' => 'failed', 'why' => 'slow'];
             }
         }
@@ -249,11 +257,18 @@ TEXT;
             $about = self::about(is_array($answer['facts'] ?? null) ? $answer['facts'] : [], (string)($answer['seen']['hue'] ?? ''), array_merge($strings($answer['acts'] ?? null), $strings($answer['motion'] ?? null)));
             $theme = is_string($said['theme'] ?? null) ? self::clean($said['theme'], '') : null;
             $s = ['state' => 'done', 'about' => $about, 'theme' => $theme, 'sign' => $sign, 'moves' => array_values(array_filter(array_merge([$sign], $moves))), 'picture' => self::picture($answer['picture'] ?? null)] + $s;
-            $seen = array_filter(['look.tone' => $answer['seen']['tone'] ?? null, 'look.hue' => $answer['seen']['hue'] ?? null, 'look.density' => $answer['seen']['density'] ?? null,
+            $seen = !empty($s['own']) ? [] : array_filter(['look.tone' => $answer['seen']['tone'] ?? null, 'look.hue' => $answer['seen']['hue'] ?? null, 'look.density' => $answer['seen']['density'] ?? null,
                 'look.mood' => array_slice(array_values(array_intersect($strings($said['mood'] ?? null), self::MOODS)), 0, 2)]);
             foreach ($seen as $field => $value) {
                 // What the person has said is above it: merge() does not let it through.
                 [$talk['brief']] = SiteBrief::merge($talk['brief'], ['set' => [['field' => $field, 'value' => $value, 'from' => 'seen']]]);
+            }
+            if (!empty($s['own'])) {
+                $own = is_array($answer['own'] ?? null) ? $answer['own'] : [];
+                $s = ['found' => SiteTalkOwn::found($talk, $own), 'troubles' => $strings($own['troubles'] ?? null), 'pages' => count(is_array($own['pages'] ?? null) ? $own['pages'] : [])] + $s;
+                [$text, $options] = SiteTalkOwn::told($s);
+                self::say($talk, $text, $options, [], isset($s['picture']) ? $s['n'] : null, $s['found'] ? 'found' : null);
+                continue;
             }
             [$text, $picks] = self::question($s, $moves);
             self::say($talk, $text, array_keys($picks), $picks, isset($s['picture']) ? $s['n'] : null);
@@ -274,10 +289,12 @@ TEXT;
         return [$text, $picks];
     }
 
-    private static function say(array &$talk, string $text, array $options, array $picks, ?int $sample = null): void
+    private static function say(array &$talk, string $text, array $options, array $picks, ?int $sample = null, ?string $own = null): void
     {
-        $talk['asks']['look.moves'] = ($talk['asks']['look.moves'] ?? 0) + 1;
-        $talk['messages'][] = ['role' => 'assistant', 'text' => $text, 'raw' => ['kind' => $talk['brief']['kind'], 'set' => (object)[], 'reply' => $text], 'options' => $options, 'ask' => ['look.moves'], 'picks' => $picks] + ($sample !== null ? ['sample' => $sample] : []);
+        $own !== null && $talk['step'] = $own;
+        $asked = $own === null ? ['look.moves'] : [];
+        $own === null && $talk['asks']['look.moves'] = ($talk['asks']['look.moves'] ?? 0) + 1;
+        $talk['messages'][] = ['role' => 'assistant', 'text' => $text, 'raw' => ['kind' => $talk['brief']['kind'], 'set' => (object)[], 'reply' => $text], 'options' => $options, 'ask' => $asked, 'picks' => $picks] + ($own !== null ? ['own' => $own] : []) + ($sample !== null ? ['sample' => $sample] : []);
     }
 
     private static function failed(string $host, string $why): string
@@ -417,6 +434,6 @@ TEXT;
     /** For the page: no words of the site but its name, no picture — it is asked for by itself. */
     public static function view(array $talk): array
     {
-        return array_map(static fn(array $s): array => ['n' => $s['n'], 'host' => $s['host'], 'state' => $s['state'], 'sign' => $s['sign'] ?? '', 'picture' => isset($s['picture'])], array_values($talk['samples']));
+        return array_map(static fn(array $s): array => ['n' => $s['n'], 'host' => $s['host'], 'state' => $s['state'], 'own' => !empty($s['own']), 'sign' => $s['sign'] ?? '', 'picture' => isset($s['picture'])], array_values($talk['samples']));
     }
 }

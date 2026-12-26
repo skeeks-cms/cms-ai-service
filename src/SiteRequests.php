@@ -210,7 +210,7 @@ final class SiteRequests
     /** The brief of a talk for an employee: the lines of the card, then what is not there and the words of the person. */
     private static function brief(array $brief): string
     {
-        $lines = array_map(static fn(array $row): string => $row['title'] . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
+        $lines = array_map(static fn(array $row): string => $row['title'] . (isset($row['note']) ? ' (' . $row['note'] . ')' : '') . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
         return ($brief['missing'] ? 'Разговор с ИИ-помощником не закончен. Не хватает: ' . implode('; ', $brief['missing']) . '.' : 'Бриф сайта, собран в разговоре с ИИ-помощником.')
             . ($lines ? "\n\n" . implode("\n", $lines) : '') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '');
     }

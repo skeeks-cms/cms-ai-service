@@ -103,7 +103,7 @@ final class SiteTalkIdeas
     }
 
     /** true — yes, false — no, null — neither; of both the first one said. */
-    private static function word(string $last): ?bool
+    public static function word(string $last): ?bool
     {
         $yes = preg_match(self::YES, $last, $y, PREG_OFFSET_CAPTURE) ? $y[0][1] : null;
         $no = preg_match(self::NO, $last, $n, PREG_OFFSET_CAPTURE) ? $n[0][1] : null;

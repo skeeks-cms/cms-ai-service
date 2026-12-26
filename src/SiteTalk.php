@@ -351,7 +351,7 @@ final class SiteTalk
 
     private static function open(array $row, string $key): array
     {
-        $blank = ['messages' => [], 'samples' => [], 'ideas' => [], 'topics' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
+        $blank = ['messages' => [], 'samples' => [], 'ideas' => [], 'topics' => [], 'whose' => null, 'step' => null, 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
         if ((string)$row['data'] === '') {
             return $blank;
         }
@@ -457,6 +457,12 @@ final class SiteTalk
         $consent = (string)($talk['consent']['document'] ?? '');
         $system = SiteTalkRules::system($terms, $consent);
         $heard = array_values(array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
+        if ($own = SiteTalkOwn::reply($talk, (string)end($heard))) {
+            [$text, $options, $step, $ask] = $own;
+            $talk['step'] = $step === 'look' ? null : $step;
+            $talk['messages'][] = ['role' => 'assistant', 'text' => $text, 'raw' => ['kind' => $talk['brief']['kind'], 'set' => (object)[], 'reply' => $text], 'options' => $options, 'ask' => $ask, 'own' => $step];
+            return;
+        }
         $picked = SiteTalkLooks::pick($talk, (string)end($heard));
         $started = microtime(true);
         SiteTalkIdeas::stopped((string)end($heard)) && $talk['brief']['decide'] = true;
@@ -515,11 +521,17 @@ final class SiteTalk
         }
         $more = SiteTalkLooks::begin($talk, $row, $answer['look'] ?? null, (string)end($heard), $reply);
         $reply .= $more !== '' ? ' ' . $more : '';
+        SiteTalkOwn::confirmed($talk, $answer, (string)end($heard));
+        if ($more === '' && ($whose = SiteTalkOwn::whose($talk, (string)end($heard), array_flip(array_map(static fn(array $s): string => (string)key(SiteTalkLooks::links($s['url'])), $talk['samples']))))) {
+            $reply .= ' ' . $whose[0];
+            $options = $whose[1];
+        }
         $talk['again'] = array_values(array_unique(array_merge(array_keys($lost), array_intersect(array_keys($first['lost'] ?? []), $asked))));
         [$talk['brief']] = SiteBrief::merge($talk['brief'], ['ask' => array_values(array_diff($asked, $talk['brief']['kind'] === null ? [] : SiteBrief::rules($talk['brief'])['skip']))]);
         foreach ($asked as $field) {
             $talk['asks'][$field] = ($talk['asks'][$field] ?? 0) + 1;
         }
+        $options = $options ?: SiteTalkOwn::waiting($talk);
         $set = array_diff_key(is_array($answer['set'] ?? null) ? $answer['set'] : [], $lost);
         $talk['messages'][] = ['role' => 'assistant', 'text' => $reply, 'raw' => ['kind' => $talk['brief']['kind'], 'set' => (object)$set, 'reply' => $reply], 'options' => $options, 'ask' => $asked];
     }
@@ -550,7 +562,7 @@ final class SiteTalk
      * Facts are added, never replaced: the model sends only the new ones, and one that is lost is a scene the site will not have. A line that says the same and
      * more takes the place of the former one. The whole list sent again — its order, the strongest first.
      */
-    private static function facts(?array $was, $value): array
+    public static function facts(?array $was, $value): array
     {
         $new = SiteBrief::value('content.facts', $value);
         $words = static fn(array $i): array => preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($i['title'] . ' ' . ($i['text'] ?? '')), $m) ? array_unique($m[0]) : [];
@@ -804,7 +816,7 @@ final class SiteTalk
     }
 
     /** One call to the executor. @return array{0:?array,1:array,2:bool,3:string[]} the answer, or null for one that is no good; the unheard fields; is there a number in the last words; what they tell and neither the brief nor the answer has */
-    private static function ask(string $system, array $messages, array $heard, array $brief): array
+    public static function ask(string $system, array $messages, array $heard, array $brief): array
     {
         $body = ['version' => 1, 'system' => $system, 'messages' => $messages, 'heard' => $heard, 'known' => SiteTalkRules::json(array_column($brief['fields'], 'v'))];
         // Two letters of Russian are about a token; the most it may cost is set aside before the call and put right after it.
@@ -917,7 +929,7 @@ final class SiteTalk
             'rows' => array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['by'] !== 'chosen')),
             'missing' => array_column($missing, 'why'), 'ready' => !$missing,
             // Nothing more to ask, or no use in asking again: the list is shown by itself.
-            'finish' => !$missing && !SiteTalkLooks::looking($talk) && !in_array('look.moves', $last['ask'] ?? [], true) && ($brief['decide'] || (!SiteTalkIdeas::topics($talk) && $last !== null && !str_contains($last['text'], '?'))), 'stuck' => $tired,
+            'finish' => !$missing && !SiteTalkLooks::looking($talk) && !in_array('look.moves', $last['ask'] ?? [], true) && !isset($last['own']) && ($brief['decide'] || (!SiteTalkIdeas::topics($talk) && $last !== null && !str_contains($last['text'], '?'))), 'stuck' => $tired,
             'samples' => SiteTalkLooks::view($talk), 'looking' => SiteTalkLooks::looking($talk),
             'left' => max(0, (int)self::setting('messages') - (int)$row['said']),
             'phone' => SiteContacts::first($brief, 'contact.phone', $talk['marks']), 'email' => SiteContacts::first($brief, 'contact.email', $talk['marks']),
