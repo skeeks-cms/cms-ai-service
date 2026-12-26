@@ -111,7 +111,7 @@
 
 ## Приёмка
 
-`tests/site-talk-http.php` (115 проверок), `tests/site-talk-looks-http.php` (60), `tests/site-talk-ideas-http.php` (29), `tests/site-contacts.php` (51), `talk-scenarios.mjs` в исполнителе (104), `docker/bin/test-site-talk.py` в портале (22), окно в браузере — `cms-ai-client/tests/talk.py`. Модель в проверках подставная: они доказывают правила программы, а не чуткость настоящей модели.
+`tests/site-talk-http.php` (118 проверок), `tests/site-talk-looks-http.php` (60), `tests/site-talk-ideas-http.php` (29), `tests/site-contacts.php` (51), `talk-scenarios.mjs` в исполнителе (104), `docker/bin/test-site-talk.py` в портале (22), окно в браузере — `cms-ai-client/tests/talk.py`. Модель в проверках подставная: они доказывают правила программы, а не чуткость настоящей модели.
 
 ## Чего программа не ловит
 
