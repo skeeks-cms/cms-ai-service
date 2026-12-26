@@ -13,7 +13,7 @@ namespace skeeks\cms\ai\service;
  *   knowledge/targets/<kind>/sets/<set>/<name>/  skills of one set only (SiteSets)
  *
  *   Two ways to make a site (SiteBrief::way), never both at once: WAYS names the skills of each; a line that begins with «[по брифу] » or
- *   «[из набора] » is for one of them. «[вид программы] », «[вид навыков] » — for the sets whose look is chosen so; «[с site_craft] » — for the set that has it.
+ *   «[из набора] » is for one of them. «[со скриптом] », «[без скрипта] » — whether pages of this run may have a script; SCRIPTS is the skill of it. «[вид программы] », «[вид навыков] » — for the sets whose look is chosen so; «[с site_craft] » — for the set that has it.
  *
  * One text serves both audiences: a line that begins with «[сотруднику] » or «[клиенту] » is for one of them. A folder of a skill may have
  * files/ — samples the assistant takes one by one (bridge agentSkillFile). «{{каталог}}» in the text becomes their list, made of the
@@ -23,19 +23,23 @@ namespace skeeks\cms\ai\service;
 final class Skills
 {
     /** A file of a skill: small text only. */
-    private const FILE = '~^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+){0,2}\.(html|css|md|svg|csv|py)$~D';
+    private const FILE = '~^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+){0,2}\.(html|css|js|md|svg|csv|py)$~D';
     /** Groups of the list in their order: what it is and how many are described; the other files are not in the list, only given. */
     private const SHOWN = ['characters' => ['Характеры', 4], 'hero' => ['Первые экраны', 3], 'services' => ['Услуги', 2], 'prices' => ['Цены', 2], 'works' => ['Работы', 2], 'reviews' => ['Отзывы', 2],
         'faq' => ['Вопросы', 2], 'contacts' => ['Контакты', 3], 'header' => ['Шапка (site.header), обычно её выбирает характер', 0], 'footer' => ['Подвал (site.footer), обычно его выбирает характер', 0]];
-    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора|вид программы|вид навыков|с site_craft)\] ?~u';
+    private const MARK = '~^\[(сотруднику|клиенту|по брифу|из набора|вид программы|вид навыков|с site_craft|со скриптом|без скрипта)\] ?~u';
+    private const SCRIPTS = 'page_script';
     private const WAYS = ['brief' => ['site_brief', 'frontend-design'], 'kit' => ['site_build']];
 
     /** @return array<int, array{name: string, description: string, body: string, files?: string[], label?: string}> */
-    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief', string $set = SiteSets::BASE): array
+    public static function forRun(bool $client, ?string $target, int $project, string $way = 'brief', string $set = SiteSets::BASE, bool $scripts = false): array
     {
         $skills = [];
         foreach (self::folders($client, $target, $way, $set) as $name => $folder) {
-            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way, $set);
+            if ($name === self::SCRIPTS && !$scripts) {
+                continue;
+            }
+            $body = self::words((string)file_get_contents($folder . '/SKILL.md'), $client, $way, $set, $scripts);
             $files = self::files($folder);
             $skills[] = ['name' => $name, 'description' => preg_match('/^description:\s*(.+)$/m', $body, $m) ? trim($m[1]) : $name,
                 'body' => str_replace('{{каталог}}', self::catalog($folder, $files, $project), $body)] + ($files ? ['files' => $files] : [])
@@ -56,7 +60,7 @@ final class Skills
     /** @return string[] names of the skills */
     public static function names(bool $client, ?string $target, string $way = 'brief'): array
     {
-        return array_keys(self::folders($client, $target, $way));
+        return array_values(array_diff(array_keys(self::folders($client, $target, $way)), [self::SCRIPTS]));
     }
 
     /** @return array<string, string> name → folder */
@@ -86,9 +90,9 @@ final class Skills
         return $files;
     }
 
-    private static function words(string $text, bool $client, string $way, string $set): string
+    private static function words(string $text, bool $client, string $way, string $set, bool $scripts): string
     {
-        $odd = [$client ? 'сотруднику' : 'клиенту', $way === 'brief' ? 'из набора' : 'по брифу', SiteSets::free($set) ? 'вид программы' : 'вид навыков', $set === 'craft' ? '' : 'с site_craft'];
+        $odd = [$client ? 'сотруднику' : 'клиенту', $way === 'brief' ? 'из набора' : 'по брифу', SiteSets::free($set) ? 'вид программы' : 'вид навыков', $set === 'craft' ? '' : 'с site_craft', $scripts ? 'без скрипта' : 'со скриптом'];
         $lines = [];
         foreach (preg_split('/\R/u', $text) as $line) {
             if (preg_match(self::MARK, $line, $m)) {
