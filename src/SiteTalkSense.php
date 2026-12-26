@@ -20,7 +20,7 @@ final class SiteTalkSense
     {
         $brief = $talk['brief'];
         $asked = static fn(string ...$fields): bool => (bool)array_filter($fields, static fn(string $f): bool => isset($brief['fields'][$f]) || ($talk['asks'][$f] ?? 0) > 0);
-        $clear = isset($brief['fields']['about.what']) && (SiteTalkRules::told($brief) || ($talk['asks']['content.facts'] ?? 0) > 0) && $asked('look.colors', 'look.mood', 'look.tone', 'look.moves', 'look.avoid', 'logo');
+        $clear = isset($brief['fields']['about.what']) && (SiteTalkRules::told($brief) || ($talk['asks']['content.facts'] ?? 0) > 0 || in_array('own', $talk['topics'] ?? [], true)) && (in_array('look', $talk['topics'] ?? [], true) || $asked('look.colors', 'look.mood', 'look.tone', 'look.moves', 'look.avoid', 'logo'));
         return !$brief['decide'] && !$clear && count(array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')) < 7;
     }
 

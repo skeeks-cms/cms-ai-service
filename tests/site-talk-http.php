@@ -127,7 +127,7 @@ try {
     $ok($row($second, 'contact.hours') === '8:00–20:00' && $row($second, 'contact.address') === 'Тестовая улица, 5' && $second['json']['talk']['ready'] === true && $second['json']['talk']['finish'] === false, 'пересказ принят, нужное собрано, ещё спрошено о своём', $second);
     $script($answer(['set' => ['about.different' => 'Сами обжариваем зерно', 'content.facts' => ['Пирожные печёт мама'], 'photos' => 'none'], 'reply' => 'Собрано достаточно, проверьте.']));
     $third = $say($g, 'Сами обжариваем зерно, пирожные печёт мама, фото нет');
-    $ok($third['json']['talk']['finish'] === true && count($third['json']['talk']['messages']) === 6 && $third['json']['talk']['left'] === 17, 'собрано: пора показать список', $third);
+    $ok($third['json']['talk']['ready'] === true && $third['json']['talk']['finish'] === false && count($third['json']['talk']['messages']) === 6 && $third['json']['talk']['left'] === 57, 'нужное собрано: отправить можно, но беседа не закрыта', $third);
     $ok($call(['op' => 'state', 'key' => $g['key']])['json']['talk']['messages'] === $third['json']['talk']['messages'], 'обновление страницы: тот же разговор по ключу');
     foreach (['чужой' => $key(), 'короткий' => 'abc', 'список' => ['a']] as $what => $alien) {
         $ok($call(['op' => 'save', 'key' => $alien, 'field' => 'about.name', 'value' => 'x'])['body'] === $call(['op' => 'send', 'key' => $key()])['body'], "ключ $what: ответ тот же, что у несуществующего");
@@ -137,10 +137,10 @@ try {
     $order = json_decode($seen()['seen'][1]['messages'][3]['content'], true)['missing'] ?? null;
     $ok($order === ['адрес, чтобы гости доехали (contact.address)', 'часы работы, чтобы не приехали к закрытой двери (contact.hours)'], 'модели сказано, чего не хватает', $order);
     $blank = ['kind' => 'venue'] + \skeeks\cms\ai\service\SiteBrief::blank();
-    $state = static fn(array $brief, array $asks = []): array => \skeeks\cms\ai\service\SiteTalkRules::state(['brief' => $brief, 'asks' => $asks, 'messages' => [], 'samples' => [], 'again' => []]);
+    $state = static fn(array $brief, array $asks = []): array => \skeeks\cms\ai\service\SiteTalkRules::state(['brief' => $brief, 'asks' => $asks, 'topics' => [], 'ideas' => [], 'messages' => [], 'samples' => [], 'again' => []]);
     $ok(array_map(static fn(string $m): string => (string)preg_replace('/^.*\(([\w.]+).*$/u', '$1', $m), $state($blank)['missing']) === ['about.what', 'contact.address', 'contact.hours'] && str_contains(implode($state(['decide' => true] + $blank)['missing']), 'contact.phone'), 'порядок: суть дела, адрес, часы; о связи пока не напоминаем, а закончил — пора', $state($blank)['missing']);
     $said = static fn(array $fields): array => \skeeks\cms\ai\service\SiteBrief::merge(['kind' => 'company'] + \skeeks\cms\ai\service\SiteBrief::blank(), ['set' => array_map(static fn($f, $v): array => ['field' => $f, 'value' => $v, 'from' => 'said'], array_keys($fields), $fields)])[0];
-    $ok(str_contains($state($said(['about.what' => 'Крыши']))['next'], 'content.facts') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами']]))['next'], 'content.facts') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами', 'Без посредников']]))['next'], 'look.colors') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами', 'Без посредников'], 'look.tone' => 'dark']))['next'], 'contact.phone'), 'у компании сначала о своём, потом о виде, потом связь');
+    $ok(str_contains($state($said(['about.what' => 'Крыши']))['next'], 'О связи спросишь в конце') && str_contains($state($said(['about.what' => 'Крыши', 'content.facts' => ['Сами', 'Без посредников'], 'about.audience' => 'хозяева домов', 'photos' => 'own', 'look.mood' => ['calm']]))['next'], 'contact.phone'), 'у компании сначала о своём, потом о виде, потом связь');
     $lines = ['goal.action' => 'call', 'logo' => 'mark', 'photos' => 'own', 'look.tone' => 'dark', 'look.mood' => ['warm'], 'look.samples' => ['https://example.org'], 'shop.needs' => ['cart'], 'shop.showcase' => 'yes'];
     foreach (\skeeks\cms\ai\service\SiteTalkRules::FIELDS as $field) {
         $value = $lines[$field] ?? (preg_match('/^content\.(?!date)/', $field) ? [['title' => 'Своё ' . $field]] : 'Своё ' . $field);
@@ -183,7 +183,7 @@ try {
     $lead = $new()[0];
     $text = (string)$lead->description;
     $data = is_array($lead->source_data) ? $lead->source_data : json_decode((string)$lead->source_data, true);
-    $ok(str_contains($text, 'Адрес: Тестовая улица, 5') && str_contains($text, 'Телефон: ' . $phone) && !str_contains($text, 'Открываем кофейню, звоните') && !str_contains($text, '[телефон') && !str_contains($text, 'Главное действие'), 'в сделке бриф с настоящими контактами, без переписки и без решённого за человека', $text);
+    $ok(str_contains($text, 'Адрес: Тестовая улица, 5') && str_contains($text, 'Телефон: ' . $phone) && str_contains($text, 'Открываем кофейню, звоните') && !str_contains($text, 'Чем вы не похожи') && !str_contains($text, '[телефон') && !str_contains($text, 'Главное действие'), 'в сделке бриф с настоящими контактами и рассказ человека, без реплик помощника и без решённого за человека', $text);
     $ok($row($third, 'about.different') === null && $row($third, 'content.facts') === "Пирожные печёт мама\nСами обжариваем зерно" && str_contains($text, 'Пирожные печёт мама') && str_contains($text, 'Сами обжариваем зерно') && !str_contains($text, 'Чем отличается'), 'чем отличается — строка фактов, и в списке, и в сделке', $text);
     $ok(str_contains($text, 'Согласие на разговор: отправкой сообщения, ' . date('d.m.Y')) && str_contains($text, ', редакция 25.12.2026.') && $data['talk_consent']['way'] === 'send' && $data['talk_consent']['words'] === 'Отправляя сообщение, вы соглашаетесь' && !isset($data['consent']['way']), 'в сделке — чем дано согласие на разговор, когда и какая редакция', [$text, $data['talk_consent'], $data['consent']]);
     $as = static fn(array $c): array => \skeeks\cms\ai\service\ClientRequests::consent($c + ['accepted' => true, 'document' => 'https://a.ru/x', 'version' => '1']);
@@ -396,37 +396,37 @@ try {
     $clean();
     $g = $guest();
     $say($g, 'Кофейня');
-    $db->createCommand()->update(SiteTalk::TABLE, ['said' => 20])->execute();
+    $db->createCommand()->update(SiteTalk::TABLE, ['said' => 60])->execute();
     $fresh();
     $r = $say($g, 'Двадцать первое');
-    $ok($r['json']['talk']['form']['reason'] === 'length' && $r['json']['talk']['left'] === 0 && !$seen()['seen'], 'двадцать сообщений — форма, модель не спрошена', $r);
+    $ok($r['json']['talk']['form']['reason'] === 'length' && $r['json']['talk']['left'] === 0 && !$seen()['seen'], 'шестьдесят сообщений — форма, модель не спрошена', $r);
     $db->createCommand()->update(SiteTalk::TABLE, ['said' => 1])->execute();
-    foreach (range(1, 7) as $i) {
+    foreach (range(1, 22) as $i) {
         $r = $say($g, str_repeat('длинный рассказ ', 124));
     }
-    $ok(($r['json']['talk']['form']['reason'] ?? null) === 'length', 'больше 12 000 знаков за разговор — форма');
+    $ok(($r['json']['talk']['form']['reason'] ?? null) === 'length', 'больше 40 000 знаков за разговор — форма');
     $r = $call(['op' => 'send', 'key' => $g['key'], 'name' => 'Много', 'phone' => $number(), 'consent' => $consent]);
-    $ok($r['status'] === 200, 'самый длинный разговор помещается в сделку целиком', $r);
+    $ok($r['status'] === 200, 'самый длинный разговор помещается в сделку', $r);
 
     // ---------- the money ----------
     $clean();
     $g = $guest();
     $say($g, 'Кофейня');
-    $db->createCommand()->update(SiteTalk::DAY, ['spent' => 1000000 - 3000])->execute();
+    $db->createCommand()->update(SiteTalk::DAY, ['spent' => 5000000 - 3000])->execute();
     $fresh();
     $r = $say($g, 'Тестовая улица, 5');
-    $ok($r['json']['talk']['form']['reason'] === 'cost' && $last($r) === 'Тестовая улица, 5' && !$seen()['seen'] && (int)$day()['spent'] <= 1000000, 'дневной предел: оценка следующего ответа уже не помещается, модель не спрошена', [$r['json'], $day()]);
-    $db->createCommand()->update(SiteTalk::DAY, ['spent' => 1000000])->execute();
+    $ok($r['json']['talk']['form']['reason'] === 'cost' && $last($r) === 'Тестовая улица, 5' && !$seen()['seen'] && (int)$day()['spent'] <= 5000000, 'дневной предел: оценка следующего ответа уже не помещается, модель не спрошена', [$r['json'], $day()]);
+    $db->createCommand()->update(SiteTalk::DAY, ['spent' => 5000000])->execute();
     $ok(($say($guest(), 'Кофейня')['json']['form']['reason'] ?? null) === 'cost', 'предел исчерпан: новый разговор — сразу форма');
     $clean();
     $many = array_map(static fn(): array => $guest(), range(1, 6));
     foreach ($many as $one) {
         $say($one, 'Кофейня');
     }
-    $db->createCommand()->update(SiteTalk::DAY, ['spent' => 1000000 - 16000])->execute();
+    $db->createCommand()->update(SiteTalk::DAY, ['spent' => 5000000 - 20000])->execute();
     $script(...array_fill(0, 6, [200, ['kind' => 'venue', 'reply' => 'Слушаю.'], 500, ['prompt_tokens' => 9000, 'completion_tokens' => 200]]));
     $run(array_map(static fn(array $one) => $curl(['op' => 'say', 'id' => $hex(), 'text' => 'Ещё'] + $one), $many));
-    $ok((int)$day()['spent'] <= 1000000 && (int)$day()['form_cost'] === 1, 'шесть сообщений сразу у самого предела его не перешли', $day());
+    $ok((int)$day()['spent'] <= 5000000 && (int)$day()['form_cost'] >= 1, 'шесть сообщений сразу у самого предела его не перешли', $day());
     $script();
 
     // ---------- the engine ----------

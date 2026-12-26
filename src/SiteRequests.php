@@ -107,6 +107,10 @@ final class SiteRequests
         if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 10)', [':n' => self::LOCK])->queryScalar()) {
             throw new ConflictHttpException('Не получилось отправить заявку. Повторите через минуту.');
         }
+        if ($brief !== null) {
+            $brief = self::fitted($brief);
+            $text = $brief['text'];
+        }
         try {
             // The visitor may have come from another address the second time: the key alone tells the repeat.
             $today = (int)UnitAccount::parseDay(UnitAccount::format('Y-m-d', time()));
@@ -178,10 +182,37 @@ final class SiteRequests
         return [$page, $utm];
     }
 
+    /**
+     * Both columns of a deal (description, source_data) hold 64 KB, and a longer one is no deal at all: the long parts of the lists give way first, then the words of the person. Room is left
+     * for the consents, the marks and the names.
+     */
+    private static function fitted(array $brief): array
+    {
+        $room = 58000;
+        $size = static fn(array $b): int => max(strlen(self::brief(['text' => ''] + $b)), strlen((string)json_encode($b['data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
+        foreach ([1500, 600, 200, 0] as $limit) {
+            // What is long in the lists is his words once more: some room is always left for the story itself.
+            if ($size($brief) + min(16000, 2 * strlen($brief['text'])) <= $room) {
+                break;
+            }
+            foreach ($brief['data']['fields'] as &$f) {
+                is_array($f['v'] ?? null) && $f['v'] = array_map(static fn($i) => is_array($i) && isset($i['text']) ? ($limit ? ['text' => mb_strimwidth($i['text'], 0, $limit, '…')] + $i : array_diff_key($i, ['text' => 1])) : $i, $f['v']);
+            }
+            unset($f);
+            $brief['rows'] = array_map(static fn(array $r): array => ['value' => mb_strimwidth($r['value'], 0, max(2000, $limit * 4), '…')] + $r, $brief['rows']);
+        }
+        $left = max(0, $room - $size($brief));
+        // The same words in JSON: a new line and a quote take two bytes.
+        while ($brief['text'] !== '' && strlen((string)json_encode($brief['text'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) > $left) {
+            $brief['text'] = $left < 400 ? '' : rtrim(mb_substr($brief['text'], 0, (int)(mb_strlen($brief['text']) * 0.9))) . '…';
+        }
+        return $brief;
+    }
+
     /** The brief of a talk for an employee: the lines of the card, then what is not there and the words of the person. */
     private static function brief(array $brief): string
     {
-        $lines = array_map(static fn(array $row): string => $row['title'] . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
+        $lines = array_map(static fn(array $row): string => $row['title'] . (isset($row['note']) ? ' (' . $row['note'] . ')' : '') . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
         return ($brief['missing'] ? 'Разговор с ИИ-помощником не закончен. Не хватает: ' . implode('; ', $brief['missing']) . '.' : 'Бриф сайта, собран в разговоре с ИИ-помощником.')
             . ($lines ? "\n\n" . implode("\n", $lines) : '') . (empty($brief['files']) ? '' : "\n\nФайлы — в ленте сделки. " . SiteTalkFiles::words($brief['files']) . '.') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '') . self::agreed($brief['consent'] ?? null);
     }

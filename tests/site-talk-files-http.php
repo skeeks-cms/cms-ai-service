@@ -208,6 +208,25 @@ try {
     $ok($stored->mime_type === 'image/jpeg' && $stored->original_name === 'Мой логотип.php.jpg', 'имя и вид файла верные', $stored->attributes);
     $ok($call(['op' => 'send', 'key' => $g['key'], 'name' => 'Проверка', 'phone' => $phone, 'consent' => $consent])['json'] === ['accepted' => true] && count($known()) === count($before) + 2, 'повтор отправки ничего не добавил');
 
+    // ---------- a long talk ----------
+    $clean();
+    $g = $guest();
+    $put($g, 'прайс.docx', $docx);
+    $script($answer(['set' => ['about.what' => 'Кровельные работы', 'content.services' => ['Ремонт крыши — 900 ₽ за метр']], 'files' => ['1' => 'price']]));
+    $say($g, 'Вот прайс', ['files' => [1]]);
+    // Fifty-eight more messages of five hundred letters: neither the count, nor the letters, nor the size of a call stop them.
+    foreach (range(1, 58) as $n) {
+        $script($answer(['reply' => 'Понятно, случай ' . $n . ' интересный. Что было дальше?']));
+        $r = $say($g, "Случай $n: " . str_repeat('приехали на объект и сделали, ', 17));
+        if ($r['status'] !== 200 || isset($r['json']['talk']['form'])) {
+            break;
+        }
+    }
+    $all = $seen()['seen'];
+    $sent = $json(end($all)['messages']);
+    $ok($n === 58 && $r['status'] === 200 && !isset($r['json']['talk']['form']) && $r['json']['talk']['left'] === 1, 'пятьдесят девять сообщений: пределы беседе не мешают', [$n, $r['status'], $r['json']['talk']['form'] ?? null, $r['json']['talk']['left'] ?? null]);
+    $ok(strlen($sent) < 200000 && str_contains($sent, 'Начало разговора, кратко') && $value($r['json']['talk'], 'content.services') === 'Ремонт крыши — 900 ₽ за метр' && $r['json']['talk']['files'][0]['title'] === 'Прайс', 'начало сокращено, записанное из прайса и сам файл на месте', strlen($sent));
+
     // ---------- limits and the end ----------
     $clean();
     $g = $guest();
