@@ -251,11 +251,12 @@ final class SiteOrders
             $save(['ai_project_id' => $project]);
         }
         $project = (int)$row['ai_project_id'];
-        // 3. The brief: never over one that is there already.
+        // 3. His files, then the brief that tells of them: never over one that is there already.
+        $files = SiteTalkFiles::toProject($lead, $project, $brief);
         SiteBrief::adopt($project, $brief);
         // 4. The chat, together with the end of the order.
-        $chat = $db->transaction(static function () use ($lead, $brief, $project, $engine, $save): int {
-            $chat = ChatApi::begin($project, $engine, mb_substr('Сайт: ' . self::name($brief), 0, 100), self::opening($lead, $brief));
+        $chat = $db->transaction(static function () use ($lead, $brief, $project, $engine, $save, $files): int {
+            $chat = ChatApi::begin($project, $engine, mb_substr('Сайт: ' . self::name($brief), 0, 100), self::opening($lead, $brief, $files));
             $save(['chat_id' => $chat, 'state' => self::DONE]);
             return $chat;
         });
@@ -264,7 +265,7 @@ final class SiteOrders
     }
 
     /** The first messages of the chat: what the brief is from, the words of the person when it is not whole, and what to do now. */
-    private static function opening(CmsLead $lead, array $brief): array
+    private static function opening(CmsLead $lead, array $brief, array $files): array
     {
         $words = is_string($lead->source_data['text'] ?? null) ? trim($lead->source_data['text']) : '';
         $messages = [];
@@ -276,6 +277,7 @@ final class SiteOrders
         }
         $missing = array_column(SiteBrief::missing($brief)['blocking'], 'why');
         $messages[] = ['assistant', 'Бриф клиента уже здесь, он из разговора на сайте (сделка №' . (int)$lead->id . '). Заново расспрашивать не нужно.' . "\n\n"
+            . ($files ? "Файлы клиента уже в проекте:\n" . implode("\n", array_map(static fn(string $path, string $what): string => '- ' . $path . ' — ' . mb_strtolower($what), array_keys($files), $files)) . "\n\n" : '')
             . ($missing ? 'Не хватает: ' . implode('; ', $missing) . '. Напишите это здесь или поправьте строку в карточке брифа.' : 'Нужное собрано. Проверьте карточку брифа и нажмите «Собрать сайт».')];
         return $messages;
     }

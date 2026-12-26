@@ -95,7 +95,7 @@ try {
     $g = $guest();
     $r = $say($g, 'Открываем кофейню');
     $ok($r['status'] === 200 && $r['json']['form']['reason'] === 'off' && $r['json']['talk'] === null && !$seen()['seen'] && (int)$db->createCommand('SELECT COUNT(*) FROM ' . SiteTalk::TABLE)->queryScalar() === 0, 'выключено: форма, модель не спрошена, ничего не сохранено', $r);
-    $ok($call(['op' => 'state'] + $g)['json'] === ['on' => false, 'talk' => null], 'выключено видно до первого сообщения');
+    $ok($call(['op' => 'state'] + $g)['json'] === ['on' => false, 'talk' => null, 'files' => ['max' => 10, 'size' => 10485760]], 'выключено видно до первого сообщения');
     SiteTalk::turn(true, 1);
     $ok($call(['op' => 'state'] + $g)['json']['on'] === true, 'включено со следующего запроса, без сброса кеша');
 
