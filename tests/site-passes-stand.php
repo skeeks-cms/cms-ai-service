@@ -172,8 +172,20 @@ try {
     $state = json_decode((string)ChatApi::findRun($run['id'])['state'], true);
     $ok(!empty($state['building']) && ($state['brief'] ?? null) === 'auto' && SitePasses::builds(['state' => '{"building":true}']) && !SitePasses::builds(['state' => '{"brief":"each"}']), 'a run that has begun to build is marked, one that asks for every step is no build in passes');
 
-    // ---------- after a stop ----------
+    // ---------- questions during a build ----------
     $as($a['who'], $a['deal']);
+    $view = static fn(): array => SiteBrief::view(ChatApi::find($chat));
+    $ok(!isset($view()['questions']) && $view()['minutes'] === '30–50', 'no questions yet; the card says how long it takes');
+    $ok($code(fn() => SiteBrief::save($chat, 0, 'answers', 'Ехать час')) === 409, 'nobody has asked: ' . $text);
+    SiteBrief::report($row($chat), ['run' => $run['id'], 'pictures' => 1, 'questions' => ['Сколько  ехать?', '', ['x'], 'Четвёртый']]);
+    $ok($view()['questions'] === ['Сколько ехать?'], 'three at most, only words: ' . json_encode($view()['questions'], JSON_UNESCAPED_UNICODE));
+    $ok($code(fn() => SiteBrief::save($chat, 0, 'answers', ' ')) === 400 && $code(fn() => SiteBrief::save($chat, 0, 'answers', str_repeat('я', 1201))) === 400 && isset($view()['questions']), 'an empty or an endless answer is none');
+    SiteBrief::save($chat, 0, 'answers', 'От города час на автобусе');
+    $notes = $bridge('agentHeartbeat', $run['id'], ['acceptsNotes' => true])['notes'];
+    $ok($run['free'] === 'build' && count($notes) === 1 && str_contains($notes[0], 'Сколько ехать?') && str_contains($notes[0], 'От города час') && !isset($view()['questions']), 'the answer gets into the build of the studio too, once: ' . json_encode($notes, JSON_UNESCAPED_UNICODE));
+    $ok($code(fn() => SiteBrief::save($chat, 0, 'answers', 'И реферат напиши')) === 409, 'a second answer is an ordinary message');
+
+    // ---------- after a stop ----------
     $act = static fn(int $run, int $id, array $more = []) => ['ref' => bin2hex(random_bytes(12)), 'tool' => 'cms_tree_update', 'args' => ['id' => $id, 'attributes' => ['description_full' => 'x']], 'beforeKey' => $a['project'] . '/' . str_repeat('a', 64), 'now' => ['id' => $id, 'name' => 'Главная'], 'wanted' => []] + $more;
     $mine = ['run_id' => $run['id'], 'chat_id' => $chat, 'ref' => bin2hex(random_bytes(12)), 'record' => 'quick_site:' . $a['site'], 'url' => 'x', 'tool' => 'cms_tree_update', 'object_id' => 1, 'title' => 'x', 'state' => 'done', 'created_at' => time(), 'expires_at' => time() + 99];
     $db->createCommand()->insert(RunActions::TABLE, $mine)->execute();

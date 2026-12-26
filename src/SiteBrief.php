@@ -61,6 +61,8 @@ final class SiteBrief
         'look.font' => ['Шрифт', 'text', 200], 'pages.list' => ['Страницы', 'list', 80], 'pages.own' => ['Свой приём', 'text', 400], 'pages.heading' => ['Мысль заголовка', 'text', 300], 'pages.drop' => ['Старые разделы', 'list', 80],
         'shop.needs' => ['Нужно магазину', 'many', null], 'shop.showcase' => ['Витрина без корзины', 'one', ['yes' => 'подходит']],
     ];
+    /** «field» of the card for the answer to the questions of a build (save). */
+    public const ANSWERS = 'answers';
     private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];
     /** What may come from a sample: values of closed lists only, so nothing written on a stranger's page gets into the brief. */
     private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
@@ -621,6 +623,11 @@ final class SiteBrief
         $button = SiteBuild::byButton(Space::of($chat));
         [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button, $set): array {
             [$brief, $told] = self::merge($brief, $data);
+            if (is_array($data['questions'] ?? null) && isset($data['run'])) {
+                // While the site is being made (SitePasses): what would make it stronger. For this run only, nobody waits for the answer.
+                $items = array_values(array_filter(array_map(static fn($q): string => is_string($q) ? mb_substr(trim(preg_replace('/\s+/u', ' ', $q)), 0, 200) : '', array_slice($data['questions'], 0, 3))));
+                $brief['questions'] = $items ? ['run' => (int)$data['run'], 'items' => $items] : null;
+            }
             if (!empty($data['again']) && $brief['state'] === 'made' && $button) {
                 // Another site instead of this one: it is built by the button again, and the card tells what it takes.
                 [$brief['state'], $brief['built']] = ['talk', true];
@@ -677,6 +684,7 @@ final class SiteBrief
         $missing = self::missing($row['data']);
         return ['rows' => self::card($row['data']), 'ready' => !$missing['blocking'], 'missing' => array_column($missing['blocking'], 'why'), 'state' => $row['data']['state'], 'revision' => $row['revision'], 'canSave' => $can,
             'open' => self::rules($row['data'])['open'], 'price' => $row['data']['state'] === 'made' ? null : SiteBuild::price((int)$chat['ai_project_id'], Space::of($chat)), 'working' => ChatApi::working((int)$chat['id'])]
+            + (($row['data']['questions']['run'] ?? 0) && ChatApi::working((int)$chat['id']) && (int)(ChatApi::activeRun((int)$chat['id'])['id'] ?? 0) === (int)$row['data']['questions']['run'] ? ['questions' => $row['data']['questions']['items']] : [])
             // The words of the card about the time: only the first site takes that long (SitePasses).
             + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => '30–50'] : []);
     }
@@ -689,6 +697,9 @@ final class SiteBrief
         Projects::ofChat($chat, Projects::EDIT);
         if (!self::offered($chat)) {
             throw new ConflictHttpException('У проекта больше нет сайта.');
+        }
+        if ($field === self::ANSWERS) {
+            return self::answer($chat, $value);
         }
         $value = is_string($value) && trim($value) === '' ? null : $value;
         self::change($project, $revision, static function (array $brief) use ($project, $field, $value): array {
@@ -704,6 +715,25 @@ final class SiteBrief
             ChatApi::steer($chatId, (int)$run['id'], 'Поправил бриф: ' . ($field === 'kind' ? 'вид сайта' : self::title($field)) . ' — ' . mb_substr($field === 'kind' ? SiteKinds::of($brief['kind'])['title'] : self::show($field, $brief['fields'][$field]['v']), 0, 1200), true);
         }
         return ['brief' => self::view(ChatApi::find($chatId))];
+    }
+
+    /** The answer to the questions asked during a build: his own words for the run, once. Taken by a build the studio pays for too — it was asked for. */
+    private static function answer(array $chat, $value): array
+    {
+        $text = is_string($value) ? trim($value) : '';
+        if ($text === '' || mb_strlen($text) > 1200) {
+            throw new BadRequestHttpException('Напишите ответ, до 1200 символов.');
+        }
+        $run = ChatApi::activeRun((int)$chat['id']);
+        [, $asked] = self::change((int)$chat['ai_project_id'], null, static function (array $brief) use ($run): array {
+            $asked = $brief['questions'] ?? null;
+            if (!$run || !$asked || $asked['run'] !== (int)$run['id'] || $run['cancel_requested_at']) {
+                throw new ConflictHttpException('Сборка уже закончилась. Напишите об этом обычным сообщением.');
+            }
+            return [['questions' => null] + $brief, $asked['items']];
+        });
+        ChatApi::steer((int)$chat['id'], (int)$run['id'], 'Ответ на вопросы (' . implode(' ', $asked) . "):\n" . $text, true);
+        return ['brief' => self::view(ChatApi::find((int)$chat['id']))];
     }
 
     /** «Собрать сайт»: $strong — a paid one on the strong model, by his own choice; $each — «спрашивая о каждом шаге»; otherwise the changes of this one run are confirmed for the person (Approval::once). */
