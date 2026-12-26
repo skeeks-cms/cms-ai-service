@@ -46,7 +46,7 @@ $ok(count($lines) > 60 && implode("\n", preg_replace('/^(\[(вид програ�
 $inPasses = static fn(string $set): string => implode("\n", array_column(Skills::forRun(true, 'quick_site', 5, 'brief', $set, false, true), 'body'));
 foreach (array_keys(SiteSets::titles()) as $set) {
     $t = $inPasses($set);
-    $ok(str_contains($t, 'site_plan') && !preg_match('/Снимков — два|обычно 4–8|закажи все сразу|в уме, без лишних|^\[[а-я_ a-z]+\] /mu', $t) && !str_contains($text($run($set)), 'site_plan'), "$set: in passes nothing is told of one go, and the other way round");
+    $ok(str_contains($t, 'site_plan') && str_contains($t, 'коротко на первом экране и подробно в своём разделе') && !str_contains($t, 'не больше двух раз') && str_contains($text($run($set)), 'не больше двух раз') && !preg_match('/Снимков — два|обычно 4–8|закажи все сразу|в уме, без лишних|^\[[а-я_ a-z]+\] /mu', $t) && !str_contains($text($run($set)), 'site_plan'), "$set: in passes nothing is told of one go, and the other way round");
 }
 $ok(str_contains($inPasses('four'), 'Чисел автора не держись') && !str_contains($text($four), 'Чисел автора') && str_contains($inPasses('four'), 'ничего не выдумывай') && str_contains($inPasses('base'), 'look обязателен'), 'the numbers of the author are put aside in passes only; the truth and the look of the program stay');
 $ok(str_contains($craft['site_brief']['body'], 'прочитай site_craft') && str_replace("- До вёрстки прочитай site_craft: картинки, буквы, кнопки, движение, первый экран.\n", '', $craft['site_brief']['body']) === $base['site_brief']['body'], 'the set with site_craft has one line more');
