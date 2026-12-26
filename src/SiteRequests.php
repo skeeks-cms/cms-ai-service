@@ -7,6 +7,7 @@ namespace skeeks\cms\ai\service;
 use skeeks\cms\models\CmsLead;
 use skeeks\cms\models\CmsLeadEmail;
 use skeeks\cms\models\CmsLeadPhone;
+use skeeks\cms\models\CmsUser;
 use skeeks\cms\services\CmsLeadService;
 use Yii;
 use yii\db\Query;
@@ -59,8 +60,11 @@ final class SiteRequests
      * $brief — of a talk with the assistant (SiteTalk): `rows` of the card, `missing`, `data` by the scheme of SiteBrief, `text` — words of the
      * person when there is something the brief has not, `consent` to the talk. Then a mail is enough instead of a phone, and the limits of an
      * address and the same words are the talk's own.
+     *
+     * $user — the person who has signed in to send it: the deal is his, its contacts are the confirmed ones of his account. What he has typed is a line of
+     * the text, never a contact (ClientRequests tells why), and is asked for only when the account has nothing to answer to.
      */
-    public static function create(array $data, ?array $brief = null): void
+    public static function create(array $data, ?array $brief = null, ?CmsUser $user = null): void
     {
         $key = $data['key'] ?? null;
         $visitor = $data['visitor'] ?? null;
@@ -73,15 +77,23 @@ final class SiteRequests
             throw new BadRequestHttpException('Напишите хотя бы пару слов о сайте.');
         }
         $name = self::words($data['name'] ?? '', 100, 'Слишком длинное имя.');
+        $own = $user ? self::contactsOf((int)$user->id) : null;
+        if ($own && ($own['phones'] || $own['emails'])) {
+            unset($data['phone'], $data['email']);
+        }
+        if ($name === '' && $user) {
+            $name = mb_substr(self::nameOf($user), 0, 100);
+        }
         if ($name === '') {
             throw new BadRequestHttpException('Напишите, как к вам обращаться.');
         }
         $phone = new CmsLeadPhone(['value' => self::words($data['phone'] ?? '', 40, 'Проверьте номер телефона.')]);
         $email = new CmsLeadEmail(['value' => $brief !== null ? self::words($data['email'] ?? '', 120, 'Проверьте адрес почты.') : '']);
-        if ($brief !== null && $phone->value === '' && $email->value === '') {
+        $has = $own && ($own['phones'] || $own['emails']);
+        if (!$has && $brief !== null && $phone->value === '' && $email->value === '') {
             throw new BadRequestHttpException('Оставьте телефон или почту, чтобы мы могли ответить.');
         }
-        if (($phone->value === '' && $email->value === '') || ($phone->value !== '' && !$phone->validate(['value']))) {
+        if ((!$has && $phone->value === '' && $email->value === '') || ($phone->value !== '' && !$phone->validate(['value']))) {
             throw new BadRequestHttpException('Проверьте номер телефона.');
         }
         if ($email->value !== '' && !$email->validate(['value'])) {
@@ -100,7 +112,7 @@ final class SiteRequests
                 return;
             }
             $by = $phone->value !== '' ? $phone : $email;
-            $samePhone = self::sent()->innerJoin(['p' => $by::tableName()], 'p.cms_lead_id = l.id')->andWhere(['p.value' => $by->value])->andWhere(['>=', 'l.created_at', $today]);
+            $samePhone = $user ? self::sent()->andWhere(['l.cms_user_id' => (int)$user->id])->andWhere(['>=', 'l.created_at', $today]) : self::sent()->innerJoin(['p' => $by::tableName()], 'p.cms_lead_id = l.id')->andWhere(['p.value' => $by->value])->andWhere(['>=', 'l.created_at', $today]);
             // The page opened anew has another key, but the same words with the same phone are the same request.
             foreach ($brief !== null ? [] : (clone $samePhone)->select('l.source_data')->column() as $source) {
                 if ((json_decode((string)$source, true)['text'] ?? null) === $text) {
@@ -120,15 +132,33 @@ final class SiteRequests
             (new CmsLeadService())->createFromSource([
                 'source_type' => CmsLead::SOURCE_API, 'source_name' => 'SkeekS Сайт', 'source_ref' => self::REF . $visitor . ':' . $key, 'source_url' => $page !== '' ? $page : null,
                 'name' => 'SkeekS Сайт: ' . $name,
-                'description' => ($brief !== null ? self::brief($brief) : "Человек описал сайт:\n" . $text) . "\n\nСогласие на обработку данных: " . UnitAccount::format('d.m.Y H:i', $consent['at']) . ', версия «' . $consent['version'] . '», документ ' . $consent['document'],
-                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'consent' => $consent, 'utm' => $utm] + ($brief !== null ? ['email' => $email->value, 'talk_consent' => $brief['consent'], 'brief' => $brief['data']] : []),
+                'description' => ($brief !== null ? self::brief($brief) : "Человек описал сайт:\n" . $text) . ($user ? "\n\nОтправил, войдя в свою учётную запись" . ($has ? ': телефон и почта — из неё.' : '. Подтверждённых контактов в ней нет, для ответа указал: ' . trim($phone->value . ' ' . $email->value)) : '') . "\n\nСогласие на обработку данных: " . UnitAccount::format('d.m.Y H:i', $consent['at']) . ', версия «' . $consent['version'] . '», документ ' . $consent['document'],
+                'source_data' => ['kind' => 'site', 'text' => $text, 'name' => $name, 'phone' => $phone->value, 'user_id' => $user ? (int)$user->id : null, 'consent' => $consent, 'utm' => $utm] + ($brief !== null ? ['email' => $email->value, 'talk_consent' => $brief['consent'], 'brief' => $brief['data']] : []),
                 'executor_id' => ClientRequests::executor($config['executor'] ?? null),
-                'phones' => $phone->value !== '' ? [['value' => $phone->value, 'name' => $name]] : [],
-                'emails' => $email->value !== '' ? [['value' => $email->value, 'name' => $name]] : [],
-            ]);
+                'phones' => $user ? $own['phones'] : ($phone->value !== '' ? [['value' => $phone->value, 'name' => $name]] : []),
+                'emails' => $user ? $own['emails'] : ($email->value !== '' ? [['value' => $email->value, 'name' => $name]] : []),
+            ] + ($user ? ['cms_user_id' => (int)$user->id] : []));
         } finally {
             $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::LOCK])->queryScalar();
         }
+    }
+
+    /** Confirmed contacts of the account. @return array{phones:string[],emails:string[]} */
+    public static function contactsOf(int $user): array
+    {
+        return ['phones' => ClientRequests::contacts('{{%cms_user_phone}}', $user, CmsLeadPhone::class), 'emails' => ClientRequests::contacts('{{%cms_user_email}}', $user, CmsLeadEmail::class)];
+    }
+
+    /** What the person calls himself; '' — he has not told, and a phone in place of a name is not a name. */
+    public static function nameOf(CmsUser $user): string
+    {
+        return trim((string)preg_replace('/\p{C}+/u', ' ', $user->first_name . ' ' . $user->last_name));
+    }
+
+    /** The deal of a brief from this page. */
+    public static function is(CmsLead $lead): bool
+    {
+        return (string)$lead->source_type === CmsLead::SOURCE_API && str_starts_with((string)$lead->source_ref, self::REF);
     }
 
     /** The address of the page and its marks, whatever has come. @return array{0:string,1:array<string,string>} */
