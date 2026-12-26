@@ -505,14 +505,15 @@ final class SiteTalk
         $options = array_values(array_filter(array_slice(is_array($answer['options'] ?? null) ? $answer['options'] : [], 0, 4), static fn($o): bool => is_string($o) && trim($o) !== '' && mb_strlen($o) <= 80 && !preg_match('/\[/', $o)));
         if (!empty($turn['soft'])) {
             // The words and the brief must not part: what the person reads now is the program's own, about what is really there.
-            [$reply, $asked] = self::own($talk, $lost);
+            [$reply, $asked] = self::own($talk, $lost, SiteTalkLooks::begins($talk, $answer['look'] ?? null, (string)end($heard)));
             $options = [];
         }
+        $reply = SiteTalkSense::tidy($reply, $talk['messages']);
         // Asked who he is: the way to the document is there whatever the model has written.
         if (SiteTalkRules::asksWho((string)end($heard)) && !str_contains($reply, $consent)) {
             $reply = SiteTalkRules::about($consent) . ' ' . $reply;
         }
-        $more = SiteTalkLooks::begin($talk, $row, $answer['look'] ?? null, (string)end($heard), $heard, $reply);
+        $more = SiteTalkLooks::begin($talk, $row, $answer['look'] ?? null, (string)end($heard), $reply);
         $reply .= $more !== '' ? ' ' . $more : '';
         $talk['again'] = array_values(array_unique(array_merge(array_keys($lost), array_intersect(array_keys($first['lost'] ?? []), $asked))));
         [$talk['brief']] = SiteBrief::merge($talk['brief'], ['ask' => array_values(array_diff($asked, $talk['brief']['kind'] === null ? [] : SiteBrief::rules($talk['brief'])['skip']))]);
@@ -588,6 +589,21 @@ final class SiteTalk
             $own = array_filter($m[0], static fn(string $w): bool => !preg_match('/^(\p{L}|мы|на|до|по|за|от|из|наш\p{L}*|руб\p{L}*|цена|цены|стоит|стоят|стоимость|адрес|телефон|почта|связь|звоните|пишите|часы|работаем|открыты|открыто|находимся|расположены|каждый|день|дня|ежедневно|утра|вечера)$/u', $w));
             return array_unique(array_map(static fn(string $w): string => mb_strlen($w) > 3 && !ctype_digit($w) ? mb_substr($w, 0, max(3, mb_strlen($w) - 2)) : $w, $own));
         };
+        // «Занимаюсь микроэлектроникой», «компания „Контур“»: what the site is about and whose it is have lines of their own. Only a fact that says that and nothing else, not every one that shares a word.
+        $plain = static function (string $text): array {
+            preg_match_all('/\d+|\p{L}{3,}/u', mb_strtolower(str_replace('ё', 'е', $text)), $m);
+            return array_values(array_unique(array_filter($m[0], static fn(string $w): bool => !preg_match('/^(мы|наш\p{L}*|мо[йяе]\p{L}*|это|занима\p{L}*|компани\p{L}*|фирм\p{L}*|организаци\p{L}*|предприяти\p{L}*|называ\p{L}*|работа\p{L}*|дела\p{L}*|для|сфер\p{L}*|област\p{L}*|направлени\p{L}*|деятельност\p{L}*|ооо|как)$/u', $w))));
+        };
+        $alike = static function (string $a, string $b): bool {
+            $n = min(mb_strlen($a), mb_strlen($b));
+            return $a === $b || ($n >= 4 && mb_substr($a, 0, max(4, $n - 2)) === mb_substr($b, 0, max(4, $n - 2)));
+        };
+        $about = $plain(implode(' ', array_filter([$brief['fields']['about.what']['v'] ?? null, $brief['fields']['about.name']['v'] ?? null], 'is_string')));
+        $facts = array_values(array_filter($facts, static function (array $fact) use ($plain, $alike, $about): bool {
+            $said = $plain($fact['title'] . ' ' . ($fact['text'] ?? ''));
+            $new = array_filter($said, static fn(string $w): bool => !array_filter($about, static fn(string $o): bool => $alike($w, $o)));
+            return $new || !$about || (count($said) > 2 && count($said) < 0.75 * count($about));
+        }));
         $lines = [];
         foreach (['content.services', 'content.goods'] as $field) {
             foreach (is_array($brief['fields'][$field]['v'] ?? null) ? $brief['fields'][$field]['v'] : [] as $item) {
@@ -720,6 +736,7 @@ final class SiteTalk
         if ($brief['decide'] && !$missing && str_contains($reply, '?')) {
             $soft[] = 'Человек закончил: вопросов и новых идей больше нет. Подытожь двумя фразами и предложи отправить.';
         }
+        $soft = array_merge($soft, SiteTalkSense::troubles($talk, $reply, $ask, SiteTalkLooks::begins($talk, $answer['look'] ?? null, $last)));
         if (substr_count($reply, '?') > 2) {
             $soft[] = 'Не больше двух вопросов.';
         }
@@ -741,18 +758,49 @@ final class SiteTalk
     }
 
     /** The program's own words after two answers it could not take. @return array{0:string,1:string[]} the reply, the fields it asks of */
-    private static function own(array $talk, array $lost): array
+    private static function own(array $talk, array $lost, bool $begins): array
     {
         $rules = $talk['brief']['kind'] === null ? [] : SiteBrief::rules($talk['brief'])['skip'];
         $fields = array_slice(array_values(array_filter(array_keys($lost), static fn(string $f): bool => !in_array($f, $rules, true) && ($talk['asks'][$f] ?? 0) < 2)), 0, 2);
+        $ways = [];
         if ($fields) {
-            return ['Уточните, пожалуйста: ' . implode('; ', array_map(static fn(string $f): string => SiteBrief::title($f) . (isset(SiteTalkRules::EXAMPLES[$f]) ? ', например «' . SiteTalkRules::EXAMPLES[$f] . '»' : ''), $fields)) . '.', $fields];
+            $ways[] = ['Уточните, пожалуйста: ' . implode('; ', array_map(static fn(string $f): string => SiteBrief::title($f) . (isset(SiteTalkRules::EXAMPLES[$f]) ? ', например «' . SiteTalkRules::EXAMPLES[$f] . '»' : ''), $fields)) . '.', $fields];
         }
-        $missing = array_values(array_filter(SiteTalkRules::missing($talk['brief']), static fn(array $m): bool => $m['fields'] === ['kind'] || max(array_map(static fn(string $f): int => $talk['asks'][$f] ?? 0, $m['fields'])) < 2));
-        if ($missing) {
-            return [$missing[0]['fields'] === ['kind'] ? 'Расскажите, пожалуйста, для чего нужен сайт: о вас, о компании, о заведении, магазин или событие?' : 'Чтобы собрать сайт, не хватает: ' . $missing[0]['why'] . '. Напишите, пожалуйста.', $missing[0]['fields'] === ['kind'] ? [] : [$missing[0]['fields'][0]]];
+        $words = SiteTalkSense::words($talk);
+        if (SiteTalkSense::asksAboutSite((string)end($words)) && ($talk['samples'] || SiteTalkLooks::links(implode("\n", $words))) && !$begins && !array_filter($talk['samples'], static fn(array $s): bool => $s['state'] === 'done')) {
+            $ways[] = !SiteTalkLooks::looking($talk) && $talk['samples'] ? ['Самого сайта мы так и не видели, поэтому о его цветах и стиле не скажем. Опишите его словами, и мы это учтём.', []] : (SiteTalkLooks::looking($talk) ? ['Сайт ещё открывается. Как только посмотрим, расскажем, что увидели.', []] : ['Самого сайта мы не видели. Расскажите, пожалуйста, что в нём нравится: цвета, настроение, какой-то приём?', ['look.moves']]);
         }
-        return ['Проверьте, что получилось. Строку можно поправить прямо в списке. Потом отправьте, и мы соберём сайт.', []];
+        foreach (SiteTalkSense::asksAboutSite((string)end($words)) ? array_reverse($talk['samples']) : [] as $s) {
+            if ($s['state'] === 'done' && !empty($s['about'])) {
+                $ways[] = ['На ' . $s['host'] . ': ' . implode('; ', array_map(static fn(string $k): string => $k . ' — ' . $s['about'][$k], array_intersect(['цвета', 'фон', 'заголовки'], array_keys($s['about'])))) . '.', []];
+                break;
+            }
+        }
+        $early = SiteTalkSense::early($talk);
+        foreach (SiteTalkRules::missing($talk['brief']) as $m) {
+            if ($m['fields'] === ['kind']) {
+                $ways[] = ['Расскажите, пожалуйста, для чего нужен сайт: о вас, о компании, о заведении, магазин или событие?', []];
+            } elseif (max(array_map(static fn(string $f): int => $talk['asks'][$f] ?? 0, $m['fields'])) < 2 && !($early && SiteTalkSense::asksContact('', $m['fields']))) {
+                $ways[] = ['Чтобы собрать сайт, не хватает: ' . $m['why'] . '. Напишите, пожалуйста.', [$m['fields'][0]]];
+            }
+        }
+        $begins && !$fields && $ways = [];
+        if (!SiteTalkRules::told($talk['brief']) && !$talk['brief']['decide']) {
+            $ways[] = ['Расскажите подробнее о вашем деле: чем вы отличаетесь от других?', ['content.facts']];
+            $ways[] = ['А каким вы хотите видеть сайт: есть логотип, фирменные цвета, настроение?', ['look.colors']];
+        }
+        $ways[] = ['Проверьте, что получилось. Строку можно поправить прямо в списке. Потом отправьте, и мы соберём сайт.', []];
+        // Not the words he has just read, and nothing he has been asked of a moment ago.
+        $before = null;
+        foreach ($talk['messages'] as $m) {
+            $m['role'] === 'assistant' && $before = $m;
+        }
+        foreach ($ways as $way) {
+            if ($before === null || ($way[0] !== $before['text'] && !SiteTalkSense::same($way[0], $before['text']) && (!$way[1] || $way[1] === $fields || !array_intersect($way[1], $before['ask'] ?? [])))) {
+                return $way;
+            }
+        }
+        return end($ways);
     }
 
     /** One call to the executor. @return array{0:?array,1:array,2:bool,3:string[]} the answer, or null for one that is no good; the unheard fields; is there a number in the last words; what they tell and neither the brief nor the answer has */

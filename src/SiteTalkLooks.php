@@ -21,7 +21,7 @@ final class SiteTalkLooks
     /** Pages that are nothing without a sign-in or do not let a program in. */
     private const CLOSED = '/(^|\.)(vk\.(com|ru)|ok\.ru|t\.me|telegram\.(me|org)|instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|tiktok\.com|youtube\.com|youtu\.be|rutube\.ru|pinterest\.\w+|threads\.net|linkedin\.com|dzen\.ru|wildberries\.\w+|wb\.ru|ozon\.\w+|avito\.ru|aliexpress\.\w+|market\.yandex\.ru|megamarket\.ru|lamoda\.ru|amazon\.\w+|ebay\.com|drive\.google\.com|docs\.google\.com|disk\.yandex\.\w+|figma\.com)$/i';
     private const ZONES = 'ru|рф|su|com|net|org|io|app|dev|site|online|shop|store|pro|me|info|biz|by|kz|ua|uz|am|ge|de|fr|it|es|nl|pl|cz|ch|at|uk|us|ca|au|jp|eu|co|ai|tv|cc|studio|design|agency|art|xyz|tech|space|cafe|house|life|club|moscow|москва|дети|онлайн|сайт';
-    private const LIKED = '/нрав|понрав|как\s+(у|на|здесь|тут)(?!\p{L})|похож|образ(ец|ц)|пример|вроде|референс|хочу\s+так|в\s+(таком|этом)\s+(дух|стил)|посмотри|глян/ui';
+    private const LIKED = '/нрав|понрав|как\s+(у|на|здесь|тут)(?!\p{L})|похож|образ(ец|ц)|пример|вроде|референс|хочу\s+так|в\s+(таком|этом)\s+(дух|стил)|так(ой|ую|ое|ие)\s+же|как\s+эт(от|а)|за\s+основу|посмотри|глян/ui';
     /** A look the executor has forgotten is not waited for. */
     private const PATIENCE = 150;
     /** Two pictures, the description and the answer: set aside before the look, put right after it. */
@@ -73,7 +73,7 @@ TEXT;
         foreach (array_diff_key(self::links($last), self::known($talk)) as $address) {
             $links[] = ['адрес' => $address, 'можно' => self::closed($address) ? 'не откроется: соцсеть, маркетплейс или страница со входом, попроси описать словами' : (count(self::opened($talk)) >= (int)SiteTalk::setting('samples') ? 'больше сайтов в разговоре не открыть, попроси описать словами' : 'откроется, если назвать в look')];
         }
-        $samples = array_map(static fn(array $s): array => ['сайт' => $s['host'], 'что с ним' => ['looking' => 'программа смотрит, ответит сама', 'done' => 'посмотрели'][$s['state']] ?? 'не открылся'] + (($s['moves'] ?? []) ? ['увиденное' => $s['moves']] : []), array_values($talk['samples']));
+        $samples = array_map(static fn(array $s): array => ['сайт' => $s['host'], 'что с ним' => ['looking' => 'программа смотрит, ответит сама', 'done' => 'посмотрели'][$s['state']] ?? 'не открылся'] + (($s['about'] ?? []) ? ['как он выглядит' => $s['about']] : []) + (($s['moves'] ?? []) ? ['увиденное' => $s['moves']] : []), array_values($talk['samples']));
         return ($links ? ['links' => $links] : []) + ($samples ? ['samples' => $samples] : []);
     }
 
@@ -90,19 +90,38 @@ TEXT;
     // ---------- the look ----------
 
     /**
-     * The links the model has called samples, and those a person has sent with «нравится» or alone, whatever the model says. Only an address from his own words.
-     * @return string what to add to the reply
+     * Sites to open with this answer: those the model has called samples, those a person has sent alone or with «нравится», «такой же», and one sent before when he asks whether it has been
+     * looked at — whatever the model says. Only an address from his own words.
      */
-    public static function begin(array &$talk, array $row, $named, string $last, array $heard, string $reply): string
+    public static function wanted(array $talk, $named, string $last): array
     {
+        $heard = SiteTalkSense::words($talk);
         $mine = self::links($last);
-        $rest = trim((string)preg_replace('/[^\p{L}]+/u', ' ', str_replace(array_values($mine), ' ', $last)));
-        $wanted = $mine && ($rest === '' || (preg_match(self::LIKED, $last) && !preg_match('/(наш|мой|моя|свой|старый|прежний|нынешний)\s+(\p{L}+\s+)?(сайт|страниц|портфолио)/ui', $last))) ? $mine : [];
         $all = self::links(implode("\n", $heard));
+        $rest = trim((string)preg_replace('/[^\p{L}]+/u', ' ', str_replace(array_values($mine), ' ', $last)));
+        $his = static fn(string $text): bool => (bool)preg_match('/(наш|мой|моя|моё|свой|старый|прежний|нынешний|существующий)\s+(\p{L}+\s+)?(сайт|страниц|портфолио)|сайт\p{L}*\s+(нашей|моей|уже\s+есть)/ui', $text);
+        $wanted = $mine && ($rest === '' || (preg_match(self::LIKED, $last) && !$his($last))) ? $mine : [];
+        if (!$mine && SiteTalkSense::asksAboutSite($last)) {
+            foreach ($heard as $words) {
+                $his($words) || $wanted += self::links($words);
+            }
+        }
         foreach (is_array($named) ? array_filter($named, 'is_string') : [] as $address) {
             $wanted += array_intersect_key($all, [self::same($address) => 1]);
         }
-        $wanted = array_slice(array_diff_key($wanted, self::known($talk)), 0, 2, true);
+        return array_slice(array_diff_key($wanted, self::known($talk)), 0, 2, true);
+    }
+
+    /** Will anything be opened: the reply may say so. */
+    public static function begins(array $talk, $named, string $last): bool
+    {
+        return (bool)array_filter(self::wanted($talk, $named, $last), static fn(string $a): bool => !self::closed($a)) && count(self::opened($talk)) < (int)SiteTalk::setting('samples');
+    }
+
+    /** @return string what to add to the reply */
+    public static function begin(array &$talk, array $row, $named, string $last, string $reply): string
+    {
+        $wanted = self::wanted($talk, $named, $last);
         $words = [];
         foreach ($wanted as $address) {
             $sample = ['n' => count($talk['samples']) + 1, 'url' => $address, 'host' => self::host($address), 'at' => time(), 'moves' => []];
@@ -227,8 +246,9 @@ TEXT;
             $moves = array_slice($moves ?: array_map([self::class, 'first'], $strings($answer['acts'] ?? null)), 0, 5);
             $signs = array_merge($strings($answer['signs'] ?? null), array_slice($strings($answer['motion'] ?? null), 0, 1));
             $sign = self::first(implode(', ', array_slice($signs, 0, 3)));
+            $about = self::about(is_array($answer['facts'] ?? null) ? $answer['facts'] : [], (string)($answer['seen']['hue'] ?? ''), array_merge($strings($answer['acts'] ?? null), $strings($answer['motion'] ?? null)));
             $theme = is_string($said['theme'] ?? null) ? self::clean($said['theme'], '') : null;
-            $s = ['state' => 'done', 'theme' => $theme, 'sign' => $sign, 'moves' => array_values(array_filter(array_merge([$sign], $moves))), 'picture' => self::picture($answer['picture'] ?? null)] + $s;
+            $s = ['state' => 'done', 'about' => $about, 'theme' => $theme, 'sign' => $sign, 'moves' => array_values(array_filter(array_merge([$sign], $moves))), 'picture' => self::picture($answer['picture'] ?? null)] + $s;
             $seen = array_filter(['look.tone' => $answer['seen']['tone'] ?? null, 'look.hue' => $answer['seen']['hue'] ?? null, 'look.density' => $answer['seen']['density'] ?? null,
                 'look.mood' => array_slice(array_values(array_intersect($strings($said['mood'] ?? null), self::MOODS)), 0, 2)]);
             foreach ($seen as $field => $value) {
@@ -244,8 +264,8 @@ TEXT;
     private static function question(array $s, array $moves): array
     {
         $low = static fn(string $t): string => mb_strtolower(mb_substr($t, 0, 1)) . mb_substr($t, 1);
-        $text = 'Вот что видно на ' . $s['host'] . ($s['theme'] !== null ? ' (' . $low($s['theme']) . ')' : '') . ': ' . ($s['sign'] !== '' ? $low($s['sign']) : 'спокойная страница без резких приёмов') . '.'
-            . ($moves ? ' Приёмы: ' . implode('; ', array_map($low, $moves)) . '.' : '') . ($s['moves'] ? ' Что из этого взять для вашего сайта?' : ' Что в нём нравится?') . ' Если дело в другом, напишите словами.';
+        $text = 'Посмотрели ' . $s['host'] . ($s['theme'] !== null ? ' (' . $low($s['theme']) . ')' : '') . ': ' . ($s['sign'] !== '' ? $low($s['sign']) : 'спокойная страница без резких приёмов') . '.'
+            . (isset($s['about']['цвета']) ? ' Цвета: ' . $s['about']['цвета'] . '.' : '') . ($moves ? ' Приёмы: ' . implode('; ', array_map($low, $moves)) . '.' : '') . ($s['moves'] ? ' Что из этого хочется повторить у вас?' : ' Что в нём нравится?');
         $picks = [];
         foreach (array_merge($s['sign'] !== '' ? [$s['sign']] : [], array_slice($moves, 0, 2)) as $one) {
             mb_strlen($one) <= 80 && $picks[$one] = [$one];
@@ -270,6 +290,50 @@ TEXT;
     private static function first(string $text): string
     {
         return $text === '' ? '' : mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
+    }
+
+    /**
+     * The look in the program's own words: it stays in the talk, so «какие там цвета?» has an answer. No word of the page is here but the name of a font, letters and spaces only.
+     * @return array<string, string>
+     */
+    private static function about(array $facts, string $hue, array $acts): array
+    {
+        $colors = [];
+        foreach (array_slice(is_array($facts['цвета'] ?? null) ? $facts['цвета'] : [], 0, 5) as $one) {
+            $name = is_string($one['color'] ?? null) ? self::colorName($one['color']) : null;
+            $name !== null && $colors[$name] = $name;
+        }
+        $accent = ['green' => 'зелёный', 'blue' => 'синий', 'red' => 'красный', 'yellow' => 'жёлтый', 'orange' => 'оранжевый', 'violet' => 'фиолетовый'][$hue] ?? null;
+        $colors = array_slice($colors, 0, 3);
+        $list = implode(', ', $colors) . ($accent !== null && !array_filter($colors, static fn(string $c): bool => str_contains($c, mb_substr($accent, 0, 4))) ? ($colors ? ', ' : '') . $accent . ' для кнопок и акцентов' : '');
+        $head = $facts['шрифты']['заголовок'] ?? [];
+        $font = is_string($head['family'] ?? null) && preg_match('/^[A-Za-z][A-Za-z -]{1,30}$/D', $head['family']) ? $head['family'] : null;
+        $size = (int)($head['size'] ?? 0);
+        $number = static fn(string $key): int => is_numeric($facts[$key] ?? null) ? min(999, (int)$facts[$key]) : 0;
+        return array_filter(['цвета' => $list, 'фон' => is_string($facts['тон'] ?? null) && preg_match('/^[\p{Cyrillic} ,]{4,60}$/uD', $facts['тон']) ? $facts['тон'] : '',
+            'заголовки' => $size ? ($size >= 64 ? 'очень крупные' : ($size >= 40 ? 'крупные' : 'небольшие')) . ($font !== null ? ', шрифт ' . $font : '') : '',
+            'разделов на главной' => (string)(count(is_array($facts['разделы'] ?? null) ? $facts['разделы'] : []) ?: ''), 'страниц в меню' => (string)($number('страниц в меню') ?: ''),
+            'что двигается и нажимается' => implode(', ', array_slice(array_filter($acts, static fn(string $a): bool => (bool)preg_match('/^[\p{Cyrillic} ]{4,60}$/uD', $a)), 0, 6))], static fn(string $v): bool => $v !== '');
+    }
+
+    /** A colour as people call it. */
+    public static function colorName(string $hex): ?string
+    {
+        if (!preg_match('/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/iD', $hex, $m)) {
+            return null;
+        }
+        [$r, $g, $b] = [hexdec($m[1]), hexdec($m[2]), hexdec($m[3])];
+        [$max, $min] = [max($r, $g, $b), min($r, $g, $b)];
+        $d = $max - $min;
+        if ($max < 48) {
+            return 'почти чёрный';
+        }
+        if ($d < 26 || $d / $max < 0.16) {
+            return $min > 238 ? 'белый' : ($min > 200 ? 'светло-серый' : ($max > 110 ? 'серый' : 'тёмно-серый'));
+        }
+        $h = $max === $r ? fmod(($g - $b) / $d + 6, 6) : ($max === $g ? ($b - $r) / $d + 2 : ($r - $g) / $d + 4);
+        $name = match (true) { $h < 0.3 || $h >= 5.6 => 'красный', $h < 0.75 => 'оранжевый', $h < 1.15 => 'жёлтый', $h < 2.7 => 'зелёный', $h < 3.3 => 'бирюзовый', $h < 4.3 => 'синий', default => 'фиолетовый' };
+        return ($max < 120 ? 'тёмно-' : ($min > 170 ? 'светло-' : '')) . $name;
     }
 
     private static function picture($value): ?string
