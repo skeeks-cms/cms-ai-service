@@ -158,6 +158,8 @@ try {
     $old = $bridge('agentStart', $run['id'], ['brief' => 2]);
     $ok(!isset($old['brief']['passes']) && !str_contains(json_encode($old['knowledge'], JSON_UNESCAPED_UNICODE), 'site_plan'), 'an executor that knows nothing of passes makes the site the former way');
 
+    $ok(!isset($start['brief']['unbounded'], $start['brief']['passes']['rounds']) && !isset(SiteBrief::view(ChatApi::find($chat))['level']) && $code(fn() => SiteBrief::save($chat, $revision($a), 'level', ['level' => 'max'])) === 400, 'a client neither sees nor chooses how strong, and his guards stay');
+
     // ---------- one at a time ----------
     $b = $client(1000000);
     [$chatB] = $gather($b);

@@ -63,6 +63,8 @@ final class SiteBrief
     ];
     /** «field» of the card for the answer to the questions of a build (save). */
     public const ANSWERS = 'answers';
+    /** …and for the choice of an employee, how strong the site is made (SiteLevel). */
+    public const LEVEL = 'level';
     private const PERSONAL = ['contact.phone', 'contact.email', 'contact.messenger', 'contact.address', 'photos'];
     /** What may come from a sample: values of closed lists only, so nothing written on a stranger's page gets into the brief. */
     private const SEEN = ['look.tone', 'look.hue', 'look.mood', 'look.density'];
@@ -604,7 +606,9 @@ final class SiteBrief
         $state = json_decode((string)$run['state'], true) ?: [];
         return self::known(self::forModel(self::get((int)$chat['ai_project_id']), $set), $pictures) + ['build' => $state['brief'] ?? null, 'fieldsAll' => self::fields(), 'moodsAll' => SiteLook::MOODS, 'kinds' => SiteKinds::codes(), 'personalKinds' => SiteKinds::personal(), 'button' => SiteBuild::byButton(Space::of($chat))]
             // The site is made in passes (SitePasses). Told for a site already made too: its last pass may have been cut off by a crash.
-            + ($passes && Approval::ofRun($run) && SitePasses::config() !== null ? ['passes' => ['on' => true, 'parallel' => SitePasses::config()['parallel']]] : []);
+            + ($passes && Approval::ofRun($run) && SitePasses::on($chat, true, true) ? ['passes' => ['on' => true, 'parallel' => SitePasses::config()['parallel']] + (Space::of($chat) === null ? SiteLevel::forRun(self::get((int)$chat['ai_project_id'])) : [])] : [])
+            // Nothing is counted in a build of the studio (SiteLevel).
+            + (Space::of($chat) === null ? ['unbounded' => true] : []);
     }
 
     /** An executor that knows nothing of the pictures of a site is not told of them: its engine would make what nobody checks. */
@@ -633,6 +637,12 @@ final class SiteBrief
         $button = SiteBuild::byButton(Space::of($chat));
         [$brief, $told] = self::change($project, null, static function (array $brief) use ($project, $data, $button, $set): array {
             [$brief, $told] = self::merge($brief, $data);
+            if (array_key_exists('paused', $data)) {
+                // «Покажи и жди меня»: the pass that comes next; the button of the card goes on from it.
+                $brief['paused'] = in_array($data['paused'], ['first', 'sections', 'review', 'polish'], true) ? $data['paused'] : null;
+            } elseif (!empty($data['build']) || !empty($data['again'])) {
+                $brief['paused'] = null;
+            }
             if (is_array($data['questions'] ?? null) && isset($data['run'])) {
                 // While the site is being made (SitePasses): what would make it stronger. For this run only, nobody waits for the answer.
                 $items = array_values(array_filter(array_map(static fn($q): string => is_string($q) ? mb_substr(trim(preg_replace('/\s+/u', ' ', $q)), 0, 200) : '', array_slice($data['questions'], 0, 3))));
@@ -672,7 +682,7 @@ final class SiteBrief
         });
         // The window takes the card anew by this event.
         ChatApi::event(['chat_id' => $chat['id'], 'id' => (int)($data['run'] ?? 0)] + $data, 'brief', 'Бриф сайта обновлён');
-        !empty($data['build']) && $brief['state'] === 'build' && SitePasses::config() !== null && isset($data['run']) && SitePasses::mark((int)$data['run']);
+        !empty($data['build']) && $brief['state'] === 'build' && isset($data['run']) && (SitePasses::config() !== null || SiteLevel::offered($chat)) && SitePasses::mark((int)$data['run'], SiteLevel::offered($chat) ? SiteLevel::title($brief, (string)$chat['engine'], (string)($chat['model'] ?? '')) : null);
         return ['brief' => self::known(self::forModel($brief, $set), !empty($data['pictures'])), 'told' => $told];
     }
 
@@ -695,8 +705,10 @@ final class SiteBrief
         return ['rows' => self::card($row['data']), 'ready' => !$missing['blocking'], 'missing' => array_column($missing['blocking'], 'why'), 'state' => $row['data']['state'], 'revision' => $row['revision'], 'canSave' => $can,
             'open' => self::rules($row['data'])['open'], 'price' => $row['data']['state'] === 'made' ? null : SiteBuild::price((int)$chat['ai_project_id'], Space::of($chat)), 'working' => ChatApi::working((int)$chat['id'])]
             + (($row['data']['questions']['run'] ?? 0) && ChatApi::working((int)$chat['id']) && (int)(ChatApi::activeRun((int)$chat['id'])['id'] ?? 0) === (int)$row['data']['questions']['run'] ? ['questions' => $row['data']['questions']['items']] : [])
+            + (!empty($row['data']['paused']) && !ChatApi::working((int)$chat['id']) ? ['paused' => true] : [])
+            + (SiteLevel::offered($chat) && ($row['data']['state'] !== 'made' || !empty($row['data']['paused'])) ? ['level' => SiteLevel::view($chat, $row['data'])] : [])
             // The words of the card about the time: only the first site takes that long (SitePasses).
-            + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => '30–50'] : []);
+            + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => SiteLevel::offered($chat) ? SiteLevel::usual($row['data']) : '30–50'] : []);
     }
 
     /** A line of the card corrected by the person: his word, above everything. An empty text — there is none. During a run the assistant is told of it. */
@@ -707,6 +719,14 @@ final class SiteBrief
         Projects::ofChat($chat, Projects::EDIT);
         if (!self::offered($chat)) {
             throw new ConflictHttpException('У проекта больше нет сайта.');
+        }
+        if ($field === self::LEVEL) {
+            if (!SiteLevel::offered($chat)) {
+                throw new BadRequestHttpException();
+            }
+            $level = SiteLevel::accept($value, (int)Yii::$app->user->id);
+            self::change($project, $revision, static fn(array $brief): array => [['level' => $level] + $brief, []]);
+            return ['brief' => self::view(ChatApi::find($chatId))];
         }
         if ($field === self::ANSWERS) {
             return self::answer($chat, $value);
@@ -764,8 +784,11 @@ final class SiteBrief
         }
         // Pressed twice — one run; pressed again after a run that has failed — a new one.
         $last = (int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $chatId])->andWhere(['not in', 'status', ChatApi::ACTIVE])->max('id');
+        $user = (int)Yii::$app->user->id;
+        $chosen = SiteLevel::offered($chat) ? SiteLevel::engine($row['data'], $user) : null;
+        $on = $chosen ?? ['engine' => (string)$chat['engine'], 'model' => (string)($chat['model'] ?? '')];
         return ChatApi::send(['chatId' => $chatId, 'message' => 'Собери сайт по брифу.', 'model' => (string)(Space::isClient() ? '' : $chat['model']), 'effort' => (string)$chat['effort'],
-            'clientKey' => substr(hash('sha256', 'brief|' . $chatId . '|' . $revision . '|' . $last), 0, 40)], [], $each ? 'each' : 'auto', $strong);
+            'clientKey' => substr(hash('sha256', 'brief|' . $chatId . '|' . $revision . '|' . $last), 0, 40)], [], $each ? 'each' : 'auto', $chosen ?? $strong, SiteLevel::offered($chat) && !$each ? ['level' => SiteLevel::title($row['data'], $on['engine'], $on['model'])] : []);
     }
 
     /** The site is made by several confirmed runs, none of which could tell it (SiteBuild::settle). */

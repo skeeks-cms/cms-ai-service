@@ -332,6 +332,7 @@ final class RunBridge
                 if ($run['status'] === 'queued') {
                     $db->createCommand()->update(ChatApi::RUN, ['status' => 'running', 'updated_at' => time()], ['id' => $run['id']])->execute();
                     Reverts::is($run) || ChatApi::event($run, 'started', 'Начинаю работу.');
+                    empty($state['level']) || ChatApi::event($run, 'step', 'Сборка: ' . $state['level']);
                 } elseif ((int)$run['deliveries'] > 1) {
                     ChatApi::event($run, 'step', 'Продолжаю после перезапуска исполнителя');
                 }

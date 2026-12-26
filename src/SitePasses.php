@@ -39,10 +39,15 @@ final class SitePasses
         return $result;
     }
 
-    /** May a run of this chat make the site in passes: the first site by the brief, changes confirmed for the person. */
-    public static function on(array $chat, bool $auto): bool
+    /** May a run of this chat make the site in passes: the first site by the brief, changes confirmed for the person. $going — a site already made counts too: its last pass may have been cut off. */
+    public static function on(array $chat, bool $auto, bool $going = false): bool
     {
-        return $auto && self::config() !== null && SiteBrief::byBrief($chat) && empty(SiteBrief::get((int)$chat['ai_project_id'])['built']);
+        if (!$auto || self::config() === null || !SiteBrief::byBrief($chat)) {
+            return false;
+        }
+        $brief = SiteBrief::get((int)$chat['ai_project_id']);
+        // «Быстро» of an employee is one go; a site shown and waiting for him goes on though it is made.
+        return ($going || empty($brief['built']) || !empty($brief['paused'])) && (Space::of($chat) !== null || SiteLevel::of($brief)['level'] !== SiteLevel::QUICK);
     }
 
     /** Seconds a run of this chat may take, 0 — nothing special. $build — by the button of the card. */
@@ -52,7 +57,8 @@ final class SitePasses
             return $build ? SiteBuild::SECONDS : 0;
         }
         // A brief without a kind is not begun: an ordinary order of a new project keeps its ordinary time.
-        return $build || SiteBrief::get((int)$chat['ai_project_id'])['kind'] !== null ? self::config()['minutes'] * 60 : 0;
+        $brief = SiteBrief::get((int)$chat['ai_project_id']);
+        return $build || $brief['kind'] !== null ? (Space::of($chat) === null ? SiteLevel::minutes($brief) : self::config()['minutes']) * 60 : 0;
     }
 
     /** A build by the button waits until another one is over: it holds a place of the machine for most of an hour, and edits need the rest. */
@@ -73,10 +79,12 @@ final class SitePasses
         return ($state['brief'] ?? null) === 'auto' || !empty($state['building']);
     }
 
-    public static function mark(int $run): void
+    /** $level — how strong, for «Расход»: known already for a build by the button. */
+    public static function mark(int $run, ?string $level = null): void
     {
         $row = ChatApi::findRun($run);
         $state = json_decode((string)$row['state'], true) ?: [];
+        $level !== null && $state += ['level' => $level];
         if (empty($state['building'])) {
             Yii::$app->db->createCommand()->update(ChatApi::RUN, ['state' => json_encode(['building' => true] + $state, JSON_THROW_ON_ERROR)], ['id' => $run])->execute();
         }
