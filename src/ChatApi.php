@@ -201,8 +201,12 @@ final class ChatApi
         $units = UnitGate::enabled();
         $tokens = self::showTokens();
         foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id'], 'kind' => null])->andWhere(['not in', 'status', self::ACTIVE])
-            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis', 'free'])->all() as $row) {
+            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis', 'free', 'state'])->all() as $row) {
             $stat = &$runStats[$row['message_id']];
+            // How strong a site was made (SiteLevel): the studio's own business.
+            if (!Space::isClient() && ($level = (json_decode((string)$row['state'], true) ?: [])['level'] ?? null)) {
+                $stat['level'] = (string)$level;
+            }
             if ($tokens) {
                 $stat['tokens'] = ($stat['tokens'] ?? 0) + (int)$row['tokens_input'] + (int)$row['tokens_output'];
                 $stat['cached'] = ($stat['cached'] ?? 0) + (int)$row['tokens_cached'];
@@ -297,7 +301,7 @@ final class ChatApi
      *
      * @param array $files [['name' => string, 'bytes' => string]], or `path` — a local file instead of `bytes`
      */
-    public static function send(array $data, array $files, ?string $build = null, bool $strong = false): array
+    public static function send(array $data, array $files, ?string $build = null, bool|array $strong = false, array $more = []): array
     {
         $scope = self::scope();
         $text = trim((string)($data['message'] ?? ''));
@@ -356,8 +360,13 @@ final class ChatApi
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
             $covered = UnitGate::enabled() && SiteBuild::covers($projectId, Space::current(), $build !== null);
-            $on = $build !== null && ($covered || $strong) ? SiteBuild::strong() : null;
-            if ($on !== null) {
+            // The model an employee has chosen on the card of the brief (SiteLevel): checked there, refused here only when its limit is spent.
+            $chosen = is_array($strong) ? $strong : null;
+            $on = $chosen ?? ($build !== null && ($covered || $strong) ? SiteBuild::strong() : null);
+            if ($chosen !== null) {
+                EngineLimits::ensure($chosen['engine'], $chosen['model']);
+                UnitGate::enabled() && ($covered ? UnitGate::ensurePriced($chosen['engine'], $chosen['model']) : UnitGate::accept($scope['site_id'], $known, $chosen['engine'], $chosen['model'], false, $projectId));
+            } elseif ($on !== null) {
                 // Before the try is counted: the brief waits for the strong model, a weaker one never takes its place in silence.
                 if (($delay = SiteBuild::delay($on)) !== null) {
                     throw new TooManyRequestsHttpException($delay);
@@ -382,7 +391,7 @@ final class ChatApi
         }
         $files = $stored;
         $db = Yii::$app->db;
-        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own, $build, $strong) {
+        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own, $build, $strong, $more) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
             if ($chatId) {
                 // Ownership first: a repeated key of another employee's chat reveals nothing.
@@ -409,7 +418,7 @@ final class ChatApi
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // Locks: the chat (above), then the account. A chat created before accounting gets its project's account now.
                 $free = $build !== null ? SiteBuild::begin($projectId, $scope['space_deal_id']) : SiteBuild::talk($projectId, $scope['space_deal_id']);
-                $on = $build !== null && ($free !== null || $strong) ? SiteBuild::strong() : null;
+                $on = is_array($strong) ? $strong : ($build !== null && ($free !== null || $strong) ? SiteBuild::strong() : null);
                 $account = $free !== null ? null : UnitGate::accept($scope['site_id'], $chat, $on['engine'] ?? (string)$chat['engine'], $on['model'] ?? $model, true, $projectId);
                 $own = UnitGate::remembered($account, $projectId);
                 if ($own !== null && (int)($chat['account_id'] ?? 0) !== $own) {
@@ -484,7 +493,7 @@ final class ChatApi
             }
             // In a site being made the mode stays with the chat after the build, unless the employee has chosen to be asked.
             $once !== null && (Approval::preset($projectId) === Approval::AUTO ? Approval::keep($chatId, $once) : Approval::once($chatId, $once, $runId));
-            $build !== null && $db->createCommand()->update(self::RUN, ['state' => json_encode(['brief' => $build], JSON_THROW_ON_ERROR)], ['id' => $runId])->execute();
+            $build !== null && $db->createCommand()->update(self::RUN, ['state' => json_encode(['brief' => $build] + $more, JSON_THROW_ON_ERROR)], ['id' => $runId])->execute();
             return [$runId, true];
         // With accounting on, READ COMMITTED: the balance check, taken after the account lock, sees the runs another
         // request committed while this one waited (REPEATABLE READ would read them from a snapshot taken before).
@@ -966,7 +975,7 @@ final class ChatApi
     /** The run of the chat that is queued or going: [id, status, created_at], null — none; the caller has checked the chat. */
     public static function activeRun(int $chatId): ?array
     {
-        return (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->select(['id', 'status', 'created_at'])->orderBy(['id' => SORT_DESC])->one() ?: null;
+        return (new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->select(['id', 'chat_id', 'kind', 'status', 'state', 'cancel_requested_at', 'created_at'])->orderBy(['id' => SORT_DESC])->one() ?: null;
     }
 
     /** A run of the chat is queued or going. */
@@ -1134,7 +1143,7 @@ final class ChatApi
         }
         $mode = ['space_deal_id' => $space, 'approval' => $auto ? Approval::AUTO : null];
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
-        $limit = max(ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60, $free === SiteBuild::BUILD ? SiteBuild::SECONDS : 0);
+        $limit = max(ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60, SitePasses::seconds($chat, $auto, $free === SiteBuild::BUILD));
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
         $free ??= SiteBuild::inherited($messageId, $confirmation);
         if ($confirmation !== null && ($former = SiteBuild::engineOf($messageId)) !== null) {

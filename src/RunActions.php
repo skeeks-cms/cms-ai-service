@@ -54,7 +54,7 @@ final class RunActions
             throw new BadRequestHttpException();
         }
         $no = static fn(string $reason, array $more = []): array => $more + ['decision' => 'no', 'reason' => $reason];
-        if ($run['cancel_requested_at']) {
+        if ($run['cancel_requested_at'] && !(($data['closing'] ?? false) === true && SitePasses::closing($run, $chat, $tool, $args))) {
             return $no('Поручение остановлено, ничего не изменено.', ['cancel' => true]);
         }
         if (isset($data['confirm']) && !empty((json_decode((string)$run['state'], true) ?: [])['claimed'])) {

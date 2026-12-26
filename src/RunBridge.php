@@ -94,7 +94,7 @@ final class RunBridge
      * usage.long: the calls larger than agentStart.context.longFrom, a part of the run's tokens. Only by the bound of the very model that has worked: another
      * one (the engine has named not the one expected) goes by the ordinary price rather than by a wrong one.
      */
-    private static function longCalls($long, string $model, int $input, int $cached, int $output): array
+    public static function longCalls($long, string $model, int $input, int $cached, int $output): array
     {
         $price = ModelCatalog::long($model);
         if ($price === null || !is_array($long) || ($long['from'] ?? null) !== $price['from'] || !is_int($long['calls'] ?? null) || $long['calls'] < 1) {
@@ -353,6 +353,7 @@ final class RunBridge
                 if ($run['status'] === 'queued') {
                     $db->createCommand()->update(ChatApi::RUN, ['status' => 'running', 'updated_at' => time()], ['id' => $run['id']])->execute();
                     Reverts::is($run) || ChatApi::event($run, 'started', 'Начинаю работу.');
+                    empty($state['level']) || ChatApi::event($run, 'step', 'Сборка: ' . $state['level']);
                 } elseif ((int)$run['deliveries'] > 1) {
                     ChatApi::event($run, 'step', 'Продолжаю после перезапуска исполнителя');
                 }
@@ -361,7 +362,7 @@ final class RunBridge
                 }
                 $site = RunTargets::issued((int)$run['id']);
                 $set = $site && !empty($data['brief']) && SiteBrief::byBrief($chat) ? SiteSets::forRun($run, (int)$chat['ai_project_id'], !empty($data['skillFiles'])) : SiteSets::BASE;
-                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2, $set) : null;
+                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2, $set, !empty($data['passes'])) : null;
                 // Scripts of pages: an executor that knows how, a kind of the site that judges them, the mode in which pages are written at once.
                 $scripts = $site && !empty($data['scripts']) && $brief && Approval::ofRun($run) && !empty(ProjectTargets::kinds()[$site['kind']]->scripts);
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
@@ -373,7 +374,7 @@ final class RunBridge
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
                     // An executor that knows of the brief says so; for an older one sites are made the former way.
-                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $brief ? 'brief' : 'kit', $set, $scripts), 'brief' => $brief, 'scripts' => $scripts,
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $brief ? 'brief' : 'kit', $set, $scripts, isset($brief['passes']) && !empty($brief['first'])), 'brief' => $brief, 'scripts' => $scripts,
                     // What the project is and the record the chat is about, for the engine: data written by employees, never orders
                     // (skeeks-ai-runner).
                     // The project's site: its name when the run works with it, or why it is closed.
@@ -413,7 +414,7 @@ final class RunBridge
             case 'agentBacked':
                 return Reverts::end($run, $data);
             case 'agentHeartbeat':
-                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + SiteBrief::enough($run, $chat);
             case 'agentRelease':
                 // The executor stops gracefully: the next observation hands the run to a new delivery with this checkpoint.
                 $checkpoint = $data['checkpoint'] ?? null;
@@ -433,9 +434,10 @@ final class RunBridge
                 if ($text === '' || !preg_match('/^[a-z_]{1,24}$/D', $type)) {
                     throw new BadRequestHttpException();
                 }
-                ChatApi::event($run, $type, $text);
+                $spent = SiteLevel::spent($run, $data['usage'] ?? null);
+                ChatApi::event($run, $type, $text . ($spent === null ? '' : '. Потрачено: ' . $spent));
                 // Only an executor that declares it reads the notes gets them; otherwise they start a follow-up run.
-                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)];
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + SiteBrief::enough($run, $chat);
             case 'workspaceIndex':
                 // The draft's state goes to the chat, a change of the project to the pointer; the last report stays on the run.
                 $index = self::workspaceIndex($data);

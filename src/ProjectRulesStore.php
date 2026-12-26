@@ -107,12 +107,12 @@ final class ProjectRulesStore
      * rules, the CRM or its people. $way — how sites are made here (SiteBrief::way), $set — with which skills (SiteSets),
      * $scripts — pages of this run may have a script.
      */
-    public static function forRun(int $project, ?string $target = null, string $way = 'brief', string $set = SiteSets::BASE, bool $scripts = false): array
+    public static function forRun(int $project, ?string $target = null, string $way = 'brief', string $set = SiteSets::BASE, bool $scripts = false, bool $passes = false): array
     {
         $row = Projects::row($project);
         $client = Space::of($row) !== null;
         $own = ($row['kind'] ?? null) === Projects::PROJECT ? self::get($project) : self::blank();
-        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project, $way, $set, $scripts),
+        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project, $way, $set, $scripts, $passes),
             'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 

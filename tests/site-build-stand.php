@@ -138,7 +138,7 @@ try {
     $ok($code(fn() => $say($a, 'Сделай сайт')) === 429 && str_contains($text, 'Юниты закончились'), 'the account of the studio is not named: everything is paid as before — ' . $text);
     $params['units']['siteBuild'] = ['account' => 999999999];
     $ok($code(fn() => $say($a, 'Сделай сайт')) === 429, 'an account that does not exist pays for nobody');
-    $params['units']['siteBuild'] = ['account' => $account($studio)];
+    $params['units']['siteBuild'] = ['perDay' => 99, 'account' => $account($studio)];
 
     // ---------- the talk ----------
     $before = $balance($studio);
@@ -190,7 +190,7 @@ try {
     $params['units']['siteBuild']['talkMessages'] = 4;
     $end($say($idle, 'Четвёртый', $chat3)['id']);
     $ok($code(fn() => $say($idle, 'Пятый', $chat3)) === 429, 'nor is a talk endless');
-    $params['units']['siteBuild'] = ['account' => $account($studio), 'talkUnits' => 1000];
+    $params['units']['siteBuild'] = ['perDay' => 99, 'account' => $account($studio), 'talkUnits' => 1000];
     $as($a['who'], $a['deal']);
     $ok($code(fn() => $say($a, 'И ещё', $chat)) === 429, 'the units of a talk have a limit too');
     unset($params['units']['siteBuild']['talkUnits']);
@@ -501,7 +501,7 @@ try {
     $was = [$balance($late['deal']), $balance($studio)];
     $ok($code(fn() => $build($late, $c8)) === 429 && str_contains($text, 'нажмите «Собрать сайт» завтра') && $right($late) === false && !ChatApi::activeRun($c8) && [$balance($late['deal']), $balance($studio)] === $was, 'the builds of the day are over: tomorrow, nothing is taken from him: ' . $text);
     $ok(ChatApi::chat($c8)['brief']['price']['wait'] === true, 'the card tells it before he presses');
-    unset($params['units']['siteBuild']['perDay']);
+    $params['units']['siteBuild']['perDay'] = 99;
     $ok(ChatApi::findRun((int)$build($late, $c8)['id'])['free'] === 'build', 'the next day it is free as it was');
 
     // ---------- the studio itself ----------
