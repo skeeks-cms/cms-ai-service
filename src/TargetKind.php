@@ -26,6 +26,8 @@ abstract class TargetKind extends BaseObject
     public string $title = '';
     /** The longest life of a key, seconds. */
     public int $maxSeconds = 14400;
+    /** The kind judges scripts of pages (`scripts` of an action, `text` of a .js file): without it no assistant is offered to write one. */
+    public bool $scripts = false;
 
     /**
      * The record for the employee now, by the CRM's own data: called for every opened chat and before every write, so no
@@ -79,7 +81,7 @@ abstract class TargetKind extends BaseObject
      * here, beside the rights: whatever is not in it — an unknown tool, field or value — is `ask`. A kind without a list always asks.
      *
      *   $action   tool; args — what would be sent; now — the record as it is (null — there is none or it was not read); parent —
-     *             what a new record is made in; file — [name, size, text?] of an upload, its bytes are not in args
+     *             what a new record is made in; file — [name, size, text?] of an upload, its bytes are not in args; scripts — [src, text] of every script named in the text of a page
      *   $context  url, address — of the site; made — records made in this chat, `<object>:<number>`
      *
      * decision — do, ask (reason for the employee) or no (reason for the assistant, nothing will be done); title — what it is,

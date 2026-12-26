@@ -137,6 +137,14 @@ try {
     $ok($action($x['ref'])['before_key'] === null && str_contains($events($one), 'Сайт не выполнил: Раздел «О нас»: текст. Поля: name — пусто'), 'refused by the site: nothing to go back to, the reason is told');
     $bad = $act($one, ['args' => ['id' => 2, 'x' => 'never']]);
     $ok($bad['decision'] === 'no' && $bad['reason'] === 'Так не делают.' && $action($bad['ref'])['state'] === 'refused', 'never: refused');
+    // Scripts of pages: the kind gets their texts; a question about a file of the engine's own is a refusal for the engine, nothing is written and the person is not asked.
+    $before = [$events($one), (int)(new Query())->from(RunActions::TABLE)->where(['run_id' => $one])->count()];
+    $script = $act($one, ['tool' => 'cms_storage_file_upload', 'args' => ['filename' => 'risky.js'], 'file' => ['name' => 'risky.js', 'size' => 5, 'text' => 'let a'], 'check' => true]);
+    $ok($script['decision'] === 'no' && (string)$script['reason'] !== '' && $seen[0]['file']['text'] === 'let a' && !$action($script['ref']) && $before === [$events($one), (int)(new Query())->from(RunActions::TABLE)->where(['run_id' => $one])->count()], 'a script the kind does not like: the reason goes to the engine, no question, no row');
+    $act($one, ['args' => ['id' => 2, 'x' => 'never'], 'scripts' => [['src' => '/uploads/a.js', 'text' => 'let a=1']]]);
+    $ok($seen[0]['scripts'] === [['src' => '/uploads/a.js', 'text' => 'let a=1']], 'the texts of the scripts of a page reach the kind');
+    $act($one, ['args' => ['id' => 2, 'x' => 'never'], 'scripts' => 'x']);
+    $ok($seen[0]['scripts'] === [], 'anything else in their place is nothing');
     TestSiteTarget::$judge = null;
     $ok($act($one)['decision'] === 'ask', 'a kind without a list always asks');
     TestSiteTarget::$judge = static fn() => throw new RuntimeException('broken');
