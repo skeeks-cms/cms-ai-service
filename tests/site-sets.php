@@ -40,10 +40,10 @@ foreach (['craft' => 'site_craft', 'four' => 'ui-ux-pro-max'] as $set => $name) 
     $ok(!array_filter(array_diff(array_keys(SiteSets::titles()), [$set]), static fn($other) => isset($run($other)[$name]) || Skills::file(true, 'quick_site', $name, 'data/styles.csv', $other) !== null), $name . ': neither its text nor its files come to another set');
 }
 // The words for the set of today are the ones there were before the sets: its lines are only marked, never changed for the sake of another set.
-$lines = array_filter(preg_split('/\R/u', (string)file_get_contents($root . 'skills/site_brief/SKILL.md')), static fn($l) => !preg_match('/^(\[в один заход\] )?\[(вид навыков|с site_craft|сотруднику|из набора|в заходах)\]/u', $l));
-$ok(count($lines) > 60 && implode("\n", preg_replace('/^(\[(вид программы|клиенту|по брифу|в один заход)\] ?)+/u', '', $lines)) === $base['site_brief']['body'] && substr_count($base['site_brief']['body'], 'look обязателен') === 1, 'the ordinary set reads every line of its own and no other');
+$lines = array_filter(preg_split('/\R/u', (string)file_get_contents($root . 'skills/site_brief/SKILL.md')), static fn($l) => !preg_match('/^(\[(в один заход|без скрипта)\] )?\[(вид навыков|с site_craft|сотруднику|из набора|в заходах|со скриптом)\]/u', $l));
+$ok(count($lines) > 60 && implode("\n", preg_replace('/^(\[(вид программы|клиенту|по брифу|в один заход|без скрипта)\] ?)+/u', '', $lines)) === $base['site_brief']['body'] && substr_count($base['site_brief']['body'], 'look обязателен') === 1, 'the ordinary set reads every line of its own and no other');
 // The first site in passes (SitePasses): the same skills, a few lines instead of others.
-$inPasses = static fn(string $set): string => implode("\n", array_column(Skills::forRun(true, 'quick_site', 5, 'brief', $set, true), 'body'));
+$inPasses = static fn(string $set): string => implode("\n", array_column(Skills::forRun(true, 'quick_site', 5, 'brief', $set, false, true), 'body'));
 foreach (array_keys(SiteSets::titles()) as $set) {
     $t = $inPasses($set);
     $ok(str_contains($t, 'site_plan') && !preg_match('/Снимков — два|обычно 4–8|закажи все сразу|в уме, без лишних|^\[[а-я_ a-z]+\] /mu', $t) && !str_contains($text($run($set)), 'site_plan'), "$set: in passes nothing is told of one go, and the other way round");

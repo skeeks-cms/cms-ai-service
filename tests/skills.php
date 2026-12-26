@@ -3,7 +3,7 @@
  * Shared skills (src/Skills.php, knowledge/): the words for an employee and a client from one text, files of a skill only by their
  * names, the order of samples by the project, and the samples themselves. No database, no site.
  *
- *   php tests/skills.php [<src/ai/SiteMarkup.php of cms-hosting>]
+ *   php tests/skills.php [<src/ai/SiteMarkup.php of cms-hosting> [<vendor/autoload.php with mck89/peast>]]
  *
  * With the rules of cms-hosting every sample is also judged as the site would judge it: none may stop the assistant with a question.
  */
@@ -33,6 +33,21 @@ $ok(!preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|мо
 $folder = dirname(__DIR__) . '/knowledge/targets/quick_site/skills/frontend-design/';
 $ok(is_file($folder . 'LICENSE.txt') && str_contains((string)file_get_contents($folder . 'LICENSE.txt'), 'Apache License') && is_file($folder . 'NOTICE.md') && sha1(str_replace("\r\n", "\n", (string)file_get_contents($folder . 'SKILL.md'))) === '0104e02516f7149f19eceab54581762f53a4174c', 'frontend-design is as its authors wrote it, with the licence and where it is from');
 $ok(mb_strlen($brief[1]['site_brief']['body']) < 9600 && max(array_map(static fn($s) => mb_strlen($s['description']), $brief[1])) <= 260, 'the skill of the brief is short: ' . mb_strlen($brief[1]['site_brief']['body']));
+// Scripts of pages: a skill of its own and other lines in the two that speak of them, only for a run that may write one.
+$with = [$by(Skills::forRun(false, 'quick_site', 5, 'brief', 'base', true)), $by(Skills::forRun(true, 'quick_site', 5, 'brief', 'base', true))];
+$ok(!isset($brief[0]['page_script'], $brief[1]['page_script'], $staff['page_script']) && !in_array('page_script', Skills::names(true, 'quick_site'), true) && isset($with[0]['page_script'], $with[1]['page_script']) && !preg_match('/page_script/', $text), 'the skill of scripts comes only to a run that may write one');
+$ok(str_contains($brief[1]['site_brief']['body'], '- Скриптов нет.') && !str_contains($with[1]['site_brief']['body'], 'Скриптов нет') && str_contains($with[1]['site_brief']['body'], 'page_script') && str_contains($with[1]['quick_site']['body'], 'page_script') && !preg_match('/^\[/mu', $with[1]['quick_site']['body'] . $with[1]['site_brief']['body']), 'one rule about scripts, never both');
+$ok($with[1]['page_script']['files'] === ['calculator.js', 'filter.js', 'gallery.js', 'scene.html', 'scene.js'] && mb_strlen($with[1]['page_script']['body']) < 5000 && mb_strlen($with[1]['page_script']['description']) <= 260 && !preg_match('/\bCRM\b|сотрудник|админк|движ(ок|к)|модел[ьи]|openai|anthropic|claude|codex/iu', $with[1]['page_script']['body']), 'the skill of scripts is short and is read by a client as well: ' . mb_strlen($with[1]['page_script']['body']));
+if (is_file((string)($argv[2] ?? '')) && is_file(dirname((string)($argv[1] ?? '')) . '/SiteScript.php')) {
+    require $argv[2];
+    require_once $argv[1];
+    require_once dirname($argv[1]) . '/SiteScript.php';
+    foreach ($with[1]['page_script']['files'] as $file) {
+        $sample = (string)Skills::file(true, 'quick_site', 'page_script', $file);
+        $why = str_ends_with($file, '.html') ? (new \skeeks\hosting\ai\SiteMarkup(['https://a.example']))->closed()->html($sample) : \skeeks\hosting\ai\SiteScript::check($sample);
+        $ok($why === null, $file . ' passes the rules of the site' . $why);
+    }
+}
 $all = implode("\n", array_merge(array_column($staff, 'body'), array_column($client, 'body'), array_column($client, 'description')));
 
 $ok(array_keys($staff) === ['site-content', 'quick_site', 'site_build'] && array_keys($client) === ['quick_site', 'site_build'], 'a site gives two skills; the skills of the studio only to an employee');
@@ -79,7 +94,7 @@ foreach ($texts as $file => $text) {
     $ok(!$bad, $file . ($bad ? ': ' . implode(', ', $bad) : ''));
 }
 if (isset($argv[1])) {
-    require $argv[1];
+    require_once $argv[1];
     $markup = new \skeeks\hosting\ai\SiteMarkup(['https://site.example']);
     foreach ($texts as $file => $text) {
         $why = str_ends_with($file, '.css') ? $markup->css($text) : $markup->html((string)preg_replace(['/mailto:\{\{[^{}]+\}\}/', '/\{\{[^{}]+\}\}/'], ['mailto:a@b.ru', 'x'], $text));

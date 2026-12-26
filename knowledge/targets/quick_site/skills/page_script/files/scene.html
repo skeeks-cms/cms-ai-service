@@ -1,0 +1,35 @@
+<!-- Предмет из слоёв, который посетитель раздвигает сам, с выбором начинки. Скрипт — scene.js. Кому: товар в разрезе, стена, пирог, матрас, прибор, упаковка. Нарисуй слои своего предмета вместо этих; без скрипта он раскрыт, а все варианты видны списком. -->
+<style>
+.sloi{display:grid;gap:32px;align-items:center;padding-block:clamp(48px,8vw,112px)}
+@media(min-width:900px){.sloi{grid-template-columns:7fr 5fr}}
+.sloi-view{--open:1;--core:#c8963e;touch-action:pan-y;user-select:none}
+.sloi-view svg{display:block;width:100%;height:auto;overflow:visible}
+.sloi-top{transform:translateY(calc(var(--open) * -62px))}
+.sloi-low{transform:translateY(calc(var(--open) * 62px))}
+.sloi-core{fill:var(--core)}
+.sloi-view[role=slider]{cursor:grab}
+.sloi-view[role=slider]:focus-visible{outline:3px solid currentColor;outline-offset:12px}
+.sloi-list{margin:24px 0;padding-left:1.2em;line-height:1.5}
+.sloi-kinds{list-style:none;margin:16px 0 0;padding:0;line-height:1.5}
+.sloi-pick{display:flex;flex-wrap:wrap;gap:8px;margin-top:24px}
+.sloi-pick[hidden]{display:none}
+.sloi-pick button{min-height:48px;padding:0 20px;border:1px solid currentColor;border-radius:999px;background:none;color:inherit;font:inherit;cursor:pointer}
+.sloi-pick button[aria-pressed=true]{background:#1b1d21;color:#fff}
+@media(prefers-reduced-motion:no-preference){.sloi-view.is-free .sloi-top,.sloi-view.is-free .sloi-low{transition:transform .7s cubic-bezier(.2,.8,.2,1)}.sloi-core{transition:fill .3s}}
+</style>
+<section class="sloi" data-layers>
+<div class="sloi-view" data-view data-label="{{Предмет}}: сдвиньте, чтобы раскрыть слои">
+<svg viewBox="0 -20 480 400" role="img" aria-label="{{Предмет}} в разрезе">
+<g class="sloi-low"><path fill="#8d959c" d="M40 222 240 310v14L40 236z"/><path fill="#6d757c" d="M240 310 440 222v14L240 324z"/><path fill="#b7bec4" d="M40 222 240 134 440 222 240 310z"/></g>
+<g class="sloi-core"><path d="M40 152 240 64 440 152v66L240 306 40 218z"/><path fill="#000" fill-opacity=".14" d="M40 152 240 240v66L40 218z"/><path fill="#000" fill-opacity=".3" d="M240 240 440 152v66L240 306z"/></g>
+<g class="sloi-top"><path fill="#8d959c" d="M40 136 240 224v14L40 150z"/><path fill="#6d757c" d="M240 224 440 136v14L240 238z"/><path fill="#d3d8dc" d="M40 136 240 48 440 136 240 224z"/><path fill="none" stroke="#aeb6bc" stroke-width="4" d="M90 158 290 70M140 180 340 92M190 202 390 114"/></g>
+</svg>
+</div>
+<div>
+<h2>{{Мысль: что внутри и почему это важно}}</h2>
+<ol class="sloi-list"><li>{{Верхний слой — что даёт}}</li><li>{{Начинка — что даёт}}</li><li>{{Нижний слой — что даёт}}</li></ol>
+<div class="sloi-pick" data-pick hidden><button type="button" data-kind="a" aria-pressed="true">{{Начинка А}}</button><button type="button" data-kind="b" aria-pressed="false">{{Начинка Б}}</button></div>
+<ul class="sloi-kinds"><li data-about="a" data-color="#c8963e"><b>{{Начинка А}}</b> — {{чем хороша, толщина, цена}}</li><li data-about="b" data-color="#dfe6ea"><b>{{Начинка Б}}</b> — {{чем хороша, толщина, цена}}</li></ul>
+<p><a href="tel:{{телефон}}" style="display:inline-block;padding:14px 0">{{Главное действие}}</a></p>
+</div>
+</section>
