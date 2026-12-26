@@ -31,8 +31,8 @@ use yii\web\NotFoundHttpException;
  * old one and one that never was are the same 404. Words of a guest are never written to a journal: every failure here is a code.
  * Whatever is not possible — a limit, the money, the engine, the switch — is `form: {reason}`: the page gives way to the ordinary form.
  *
- *     'cmsAi' => ['client' => ['siteTalk' => ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100,
- *         'dayCost' => 1.0, 'samples' => 3, 'looksPerVisitor' => 10, 'looksPerDay' => 60, 'price' => ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2]]]]     // dollars; the price — of a million tokens
+ *     'cmsAi' => ['client' => ['siteTalk' => ['messages' => 60, 'length' => 2000, 'total' => 40000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100,
+ *         'dayCost' => 5.0, 'output' => 4000, 'samples' => 3, 'looksPerVisitor' => 10, 'looksPerDay' => 60, 'price' => ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2]]]]     // dollars; the price — of a million tokens
  */
 final class SiteTalk
 {
@@ -41,16 +41,19 @@ final class SiteTalk
     public const SWITCH = '{{%cms_ai_site_talk_switch}}';
     public const JOB_TYPE = 'cms-ai.site-talk';
     public const KEEP = 86400;
-    private const DEFAULTS = ['messages' => 20, 'length' => 2000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100, 'dayCost' => 1.0, 'samples' => 3, 'looksPerVisitor' => 10, 'looksPerDay' => 60];
+    private const DEFAULTS = ['messages' => 60, 'length' => 2000, 'total' => 40000, 'output' => 4000, 'perBrowser' => 3, 'perVisitor' => 10, 'perHour' => 30, 'perDay' => 100, 'dayCost' => 5.0, 'samples' => 3, 'looksPerVisitor' => 10, 'looksPerDay' => 60];
     private const PRICE = ['input' => 0.3, 'cached' => 0.006, 'output' => 1.2];
-    /** Words of one talk altogether: they all have to fit into the deal. */
-    private const TOTAL = 12000;
+    /** Words of the person in the deal: its columns hold 64 KB, the brief is there too (SiteRequests). */
+    private const WORDS = 14000;
+    /** The talk as it is for the model; what was before — briefly (SiteTalkIdeas). */
+    private const HISTORY = 24000;
     private const LOCK = 'cms-ai-site-talk';
     private const BUSY = 60;
     private const PAUSE = 300;
-    private const OUTPUT = 1500;
-    /** The executor waits for a place 5 s and for the model 12 s. */
-    private const WAIT = 18;
+    /** The executor waits for a place 5 s and for the model up to 20 s. */
+    private const WAIT = 27;
+    /** The site waits 40 s: later than this the model is not asked again. */
+    private const LATE = 11;
 
     // ---------- the switch and the limits ----------
 
@@ -186,7 +189,7 @@ final class SiteTalk
             $again = ($last['id'] ?? null) === $id;
             if (!$again) {
                 $said = array_sum(array_map(static fn(array $m): int => $m['role'] === 'user' ? mb_strlen(SiteContacts::show($m['text'], $talk['marks'])) : 0, $talk['messages']));
-                if ((int)$row['said'] >= (int)self::setting('messages') || $said + mb_strlen($text) > self::TOTAL) {
+                if ((int)$row['said'] >= (int)self::setting('messages') || $said + mb_strlen($text) > (int)self::setting('total')) {
                     self::count(['form_limit' => 1]);
                     // The words are not taken in: the page keeps them in the field of the form.
                     return ['talk' => ['form' => ['reason' => 'length']] + self::view($row, $talk)];
@@ -264,12 +267,12 @@ final class SiteTalk
         try {
             $talk = self::open($row, $key);
             $missing = array_column(SiteTalkRules::missing($talk['brief']), 'why');
-            $said = implode("\n\n", array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
+            $said = SiteTalkIdeas::words($talk['messages'], self::WORDS);
             // What the person has put in the form is his last word; by itself the talk goes only when the brief is not ready.
-            $own = self::words($data['text'] ?? '', self::TOTAL + 2000, 'Слишком длинное описание.', true);
+            $own = self::words($data['text'] ?? '', (int)self::setting('total') + 2000, 'Слишком длинное описание.', true);
             $rows = array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['value'] !== null && $r['by'] === 'said'));
             $request = array_intersect_key($data, array_flip(['name', 'phone', 'email', 'consent'])) + ['key' => 'talk_' . substr(hash('sha256', 'deal|' . $key), 0, 48), 'visitor' => $row['visitor'], 'page' => $talk['page'], 'utm' => $talk['utm']];
-            $brief = ['rows' => $rows, 'missing' => $missing, 'text' => $own !== '' ? $own : ($missing ? SiteContacts::show($said, $talk['marks']) : ''), 'data' => SiteContacts::showAll($talk['brief'], $talk['marks']), 'consent' => $talk['consent']];
+            $brief = ['rows' => $rows, 'missing' => $missing, 'text' => mb_strimwidth($own !== '' ? $own : SiteContacts::show($said, $talk['marks']), 0, self::WORDS + 2000, '…'), 'data' => SiteContacts::showAll($talk['brief'], $talk['marks']), 'consent' => $talk['consent']];
             for ($try = 1; ; $try++) {
                 try {
                     // In a transaction of its own the ingestion does not write the failed statement, that is the words, to the journal.
@@ -348,7 +351,7 @@ final class SiteTalk
 
     private static function open(array $row, string $key): array
     {
-        $blank = ['messages' => [], 'samples' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
+        $blank = ['messages' => [], 'samples' => [], 'ideas' => [], 'topics' => [], 'brief' => SiteBrief::blank(), 'marks' => [], 'asks' => [], 'again' => [], 'consent' => null, 'page' => '', 'utm' => []];
         if ((string)$row['data'] === '') {
             return $blank;
         }
@@ -455,12 +458,21 @@ final class SiteTalk
         $system = SiteTalkRules::system($terms, $consent);
         $heard = array_values(array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
         $picked = SiteTalkLooks::pick($talk, (string)end($heard));
+        $started = microtime(true);
+        SiteTalkIdeas::stopped((string)end($heard)) && $talk['brief']['decide'] = true;
         $messages = [];
+        $cut = SiteTalkIdeas::split($talk['messages'], self::HISTORY);
+        if ($cut) {
+            $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => 'Начало разговора, кратко. Записанное — в brief.', 'earlier' => SiteTalkIdeas::briefly(array_slice($talk['messages'], 0, $cut))])];
+        }
         foreach ($talk['messages'] as $i => $m) {
-            $messages[] = $m['role'] === 'user' ? ['role' => 'user', 'text' => SiteTalkRules::json(['message' => $m['text']] + ($i === count($talk['messages']) - 1 ? SiteTalkRules::state($talk['brief'], $talk['asks']) + SiteTalkLooks::state($talk, (string)end($heard)) + ($picked ? ['program' => 'Ответ о сайте уже записан, это видно в brief.'] : []) : []))]
+            if ($i < $cut) {
+                continue;
+            }
+            $messages[] = $m['role'] === 'user' ? ['role' => 'user', 'text' => SiteTalkRules::json(['message' => $m['text']] + ($i === count($talk['messages']) - 1 ? SiteTalkRules::state($talk) + SiteTalkIdeas::state($talk) + SiteTalkLooks::state($talk, (string)end($heard)) + ($picked ? ['program' => 'Ответ о сайте уже записан, это видно в brief.'] : []) : []))]
                 : ['role' => 'assistant', 'text' => SiteTalkRules::json($m['raw'] ?? ['reply' => $m['text']])];
         }
-        $before = $talk['brief'];
+        $before = [$talk['brief'], $talk['ideas']];
         $talk['kept'] = $picked;
         $first = null;
         for ($try = 1; ; $try++) {
@@ -469,12 +481,12 @@ final class SiteTalk
             $first ??= $turn;
             if (empty($turn['hard']) && empty($turn['soft'])) {
                 $untold = array_filter($untold, static fn($t): bool => is_string($t) && !str_contains(SiteTalkRules::json($talk['brief']['fields']), trim(SiteTalkRules::json($t), '"')));
-                if ($try === 1 && $untold) {
+                if ($try === 1 && $untold && microtime(true) - $started < self::LATE / 2) {
                     [$answer, $turn] = self::reminded($talk, $system, $messages, $heard, $answer, $turn, $untold, $terms);
                 }
                 break;
             }
-            if ($try === 2) {
+            if ($try === 2 || microtime(true) - $started > self::LATE) {
                 break;
             }
             if ($answer !== null) {
@@ -483,12 +495,13 @@ final class SiteTalk
             $messages[] = ['role' => 'user', 'text' => SiteTalkRules::json(['program' => ($turn['hard'] ?? implode(' ', $turn['soft'])) . ' Дай весь ответ заново.'])];
         }
         if (!empty($turn['hard'])) {
-            $talk['brief'] = $before;
+            [$talk['brief'], $talk['ideas']] = $before;
             throw new TalkDown('answer');
         }
         $lost = $turn['lost'];
         $asked = $turn['ask'];
         $reply = trim((string)$answer['reply']);
+        empty($turn['soft']) && SiteTalkIdeas::offer($talk, $answer, $reply);
         $options = array_values(array_filter(array_slice(is_array($answer['options'] ?? null) ? $answer['options'] : [], 0, 4), static fn($o): bool => is_string($o) && trim($o) !== '' && mb_strlen($o) <= 80 && !preg_match('/\[/', $o)));
         if (!empty($turn['soft'])) {
             // The words and the brief must not part: what the person reads now is the program's own, about what is really there.
@@ -612,6 +625,12 @@ final class SiteTalk
                         $lost[$field] = 'такого приёма человек не выбирал и не называл';
                         continue;
                     }
+                } elseif (in_array($field, ['pages.ideas', 'pages.refused', 'content.faq'], true)) {
+                    $value = SiteTalkIdeas::own($brief, $field, $value, array_column(array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user'), 'text'));
+                    if ($value === null) {
+                        $lost[$field] = 'это не слова человека' . ($field === 'pages.ideas' ? ', твоя идея называется в ideas, а согласие — в agreed' : '');
+                        continue;
+                    }
                 } elseif ($field === 'look.samples') {
                     $value = array_values(array_unique(array_merge($brief['fields'][$field]['v'] ?? [], array_filter((array)$value, 'is_string'))));
                 }
@@ -644,19 +663,23 @@ final class SiteTalk
         if (($answer['decide'] ?? null) === true) {
             $brief['decide'] = true;
         }
+        [$brief, $ideas] = SiteTalkIdeas::answered($talk, $brief, $answer, $last);
         $talk['brief'] = $brief;
         $ask = array_slice(array_values(array_intersect(SiteTalkRules::FIELDS, array_filter(is_array($answer['ask'] ?? null) ? $answer['ask'] : [], 'is_string'))), 0, 2);
         $about = $brief['fields'];
         $subject = implode(' ', array_map(static fn(string $f): string => is_string($about[$f]['v'] ?? null) ? $about[$f]['v'] : '', ['about.what', 'about.name']))
             . ' ' . implode(' ', array_column($about['content.facts']['v'] ?? [], 'title'));
         $before = array_column(array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'assistant'), 'text');
-        $soft = array_filter([SiteTalkRules::betrayed($reply, $subject), SiteTalkRules::promised($reply, $terms, $before, $last)]);
+        $soft = array_merge($ideas, array_filter([SiteTalkRules::betrayed($reply, $subject), SiteTalkRules::promised($reply, $terms, $before, $last)]));
         foreach ($lost as $field => $why) {
             $soft[] = $field . ' не записано: ' . $why . '. Человек этого не говорил — убери из set и из reply. Сказал неясно — не пиши, что записано, а переспроси только об этом и назови поле в ask.';
         }
         $missing = SiteTalkRules::missing($brief);
         if ($missing && (!empty($answer['done']) || preg_match('/(всё|все|собран\p{L}*|достаточно)[^.!?]{0,30}(собран|достаточно|готово|провер)/ui', $reply))) {
             $soft[] = 'Ещё не собрано: ' . implode('; ', array_column($missing, 'why')) . '. Не говори, что всё готово.';
+        }
+        if ($brief['decide'] && !$missing && str_contains($reply, '?')) {
+            $soft[] = 'Человек закончил: вопросов и новых идей больше нет. Подытожь двумя фразами и предложи отправить.';
         }
         if (substr_count($reply, '?') > 2) {
             $soft[] = 'Не больше двух вопросов.';
@@ -698,7 +721,7 @@ final class SiteTalk
     {
         $body = ['version' => 1, 'system' => $system, 'messages' => $messages, 'heard' => $heard, 'known' => SiteTalkRules::json(array_column($brief['fields'], 'v'))];
         // Two letters of Russian are about a token; the most it may cost is set aside before the call and put right after it.
-        $most = self::cost(['input' => (int)(mb_strlen(SiteTalkRules::json($body)) / 2), 'cached' => 0, 'output' => self::OUTPUT]);
+        $most = self::cost(['input' => (int)(mb_strlen(SiteTalkRules::json($body)) / 2), 'cached' => 0, 'output' => (int)self::setting('output')]);
         if (!self::reserve($most)) {
             throw new TalkDown('cost');
         }
@@ -807,7 +830,7 @@ final class SiteTalk
             'rows' => array_values(array_filter(self::rows($talk), static fn(array $r): bool => $r['by'] !== 'chosen')),
             'missing' => array_column($missing, 'why'), 'ready' => !$missing,
             // Nothing more to ask, or no use in asking again: the list is shown by itself.
-            'finish' => !$missing && !SiteTalkLooks::looking($talk) && !in_array('look.moves', $last['ask'] ?? [], true) && ($brief['decide'] || ((SiteTalkRules::told($brief) || $asked('content.facts') > 0) && $has('photos'))), 'stuck' => $tired,
+            'finish' => !$missing && !SiteTalkLooks::looking($talk) && !in_array('look.moves', $last['ask'] ?? [], true) && ($brief['decide'] || (!SiteTalkIdeas::topics($talk) && $last !== null && !str_contains($last['text'], '?'))), 'stuck' => $tired,
             'samples' => SiteTalkLooks::view($talk), 'looking' => SiteTalkLooks::looking($talk),
             'left' => max(0, (int)self::setting('messages') - (int)$row['said']),
             'phone' => SiteContacts::first($brief, 'contact.phone', $talk['marks']), 'email' => SiteContacts::first($brief, 'contact.email', $talk['marks']),

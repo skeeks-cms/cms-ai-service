@@ -124,7 +124,7 @@ try {
     $http($fake . '/looks', 'POST', $done);
     $after = $look($whole);
     $script(['reply' => 'Хорошо.']);
-    $ok($r['json']['talk']['ready'] && !$r['json']['talk']['finish'] && !$after['json']['talk']['finish'] && $say($whole, 'Всё это')['json']['talk']['finish'] === true, 'всё собрано, но сайт ещё смотрят: список не закрывает вопрос о нём', [$r['json'], $after['json']]);
+    $ok($r['json']['talk']['ready'] && !$r['json']['talk']['finish'] && !$after['json']['talk']['finish'] && $say($whole, 'Всё это')['json']['talk']['finish'] === false && $say($whole, 'Хватит')['json']['talk']['finish'] === true, 'всё собрано, но сайт ещё смотрят: список не закрывает вопрос о нём', [$r['json'], $after['json']]);
     $script();
 
     // ---------- the word of the guest ----------
