@@ -371,7 +371,7 @@ try {
     $clear();
     EngineLimits::record('codex', [$w(300, 87.5, $now + 3600), $w(10080, 100, null)], ['resetsAt' => $now + 3600]);
     $html = EngineLimitsView::render();
-    $ok(str_contains($html, 'Основной') && str_contains($html, 'Израсходовано 87,5 %') && str_contains($html, 'Когда обновится, неизвестно') && str_contains($html, 'Данных нет') && str_contains($html, 'Снять запрет') && str_contains($html, '_csrf'), 'an administrator sees each connection, «Данных нет» for one without a report and the button of a closed one');
+    $ok(str_contains($html, 'Основной') && str_contains($html, 'Израсходовано 87,5 %') && str_contains($html, 'Когда обновится, неизвестно') && str_contains($html, 'Данных ещё нет') && str_contains($html, 'Снять запрет') && str_contains($html, '_csrf'), 'an administrator sees each connection, «Данных ещё нет» for one without a report and the button of a closed one');
     $db->createCommand()->update(EngineLimits::TABLE, ['resets_at' => $now - 5], ['engine' => 'codex'])->execute();
     $html = EngineLimitsView::render();
     $ok(str_contains($html, 'Обновился, свежих данных ещё нет') && !str_contains($html, '87,5') && !str_contains($html, 'Снять запрет'), 'a period that is over says so instead of its former per cent');
