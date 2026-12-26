@@ -248,7 +248,7 @@ final class SiteBrief
         if (!empty($change['again']) && $brief['look']) {
             $brief['former'][] = $brief['look'];
             $brief['former'] = array_slice($brief['former'], -5);
-            $brief['look'] = null;
+            [$brief['look'], $brief['art']] = [null, null];
         }
         return [$brief, array_values(array_unique($told))];
     }
@@ -465,7 +465,7 @@ final class SiteBrief
                 continue;
             }
             if ($field === 'photos' && $f === null && isset($brief['look']['manner'])) {
-                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => isset($now['look.manner']) ? 'создаст помощник' : 'создаст помощник: ' . SiteLook::title('manner', $brief['look']['manner']), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
+                $rows[] = ['field' => $field, 'title' => 'Картинки', 'value' => isset($now['look.manner']) ? 'создаст помощник' : 'создаст помощник: ' . ($brief['art']['technique'] ?? SiteLook::title('manner', $brief['look']['manner'])), 'by' => 'chosen', 'edit' => 'one', 'now' => 'make', 'options' => $more];
                 continue;
             }
             if ($f === null) {
@@ -486,10 +486,27 @@ final class SiteBrief
                 if (($axis === 'manner' && (!isset($brief['look'][$axis]) || !isset($now['photos']) || isset($now['look.manner']))) || ($axis === 'fonts' && !empty($now['look.font'])) || ($axis === 'palette' && !empty($now['look.colors'])) || ($axis === 'motion' && in_array('motion', $brief['off'], true))) {
                     continue;
                 }
-                $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
+                $rows[] = ['field' => 'look.' . $axis, 'title' => $title, 'value' => $axis === 'manner' && isset($brief['art']) ? $brief['art']['technique'] : SiteLook::title($axis, $brief['look'][$axis]), 'by' => 'chosen', 'edit' => null];
             }
         }
         return $rows;
+    }
+
+    /**
+     * How the pictures of the site are made, by the plan of its build (skeeks-ai-runner, art.mjs): kept, so that a picture ordered later is of the same hand. It goes to the executor as it is and into
+     * the request for a picture: plain short lines only. null — nothing usable, the ready manner of the look stays.
+     */
+    private static function art(array $given): ?array
+    {
+        $art = ['drawn' => ($given['drawn'] ?? true) !== false];
+        foreach (['technique', 'texture', 'light', 'palette', 'like', 'avoid', 'why'] as $key) {
+            $line = is_string($given[$key] ?? null) ? mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags($given[$key]))), 0, 300) : '';
+            if ($line === '') {
+                return null;
+            }
+            $art[$key] = $line;
+        }
+        return $art;
     }
 
     /** For the model: what is known, what is not, the rules of the kind and the look when it is chosen. No field that is hidden. */
@@ -506,7 +523,7 @@ final class SiteBrief
             'act' => $rules === null || isset($brief['fields']['goal.words']) ? null : $brief['fields']['goal.action']['v'] ?? $rules['action'], 'common' => $rules['common'] ?? [],
             'blocks' => $rules['blocks'] ?? null, 'tone' => $rules['tone'] ?? null, 'personal' => $rules['open'] ?? false, 'pictures' => !$brief['look'] ? self::pictures($brief) : (isset($brief['look']['manner']) ? 'made' : (isset($brief['look']['drawing']) ? 'drawn' : null)), 'pictureLimit' => self::pictureLimit($brief), 'scenes' => self::scenes($brief), 'first' => empty($brief['built']), 'look' => $brief['look'] ? SiteLook::words($brief['look']) : ($free && $brief['state'] !== 'talk' ? SiteSets::look(self::pictures($brief), self::current($brief)['look.manner']['v'] ?? null) : null)]
             // The skills of the set choose it: nothing of the program's own choice is here, so nothing of it is asked by the check.
-            + ($free ? ['lookBy' => 'skills'] : []);
+            + ($free ? ['lookBy' => 'skills'] : []) + ['art' => $brief['art'] ?? null];
     }
 
     // ---------- the brief of a project ----------
@@ -630,7 +647,7 @@ final class SiteBrief
     private static function known(array $brief, bool $pictures): array
     {
         if (!$pictures) {
-            unset($brief['pictures'], $brief['pictureLimit'], $brief['scenes'], $brief['first'], $brief['look']['manner'], $brief['look']['drawing']);
+            unset($brief['pictures'], $brief['pictureLimit'], $brief['scenes'], $brief['first'], $brief['look']['manner'], $brief['look']['drawing'], $brief['art']);
         }
         return $brief;
     }
@@ -680,6 +697,9 @@ final class SiteBrief
                     }
                 }
                 $brief['replaced'] = array_slice($brief['replaced'] ?? [], -20);
+            }
+            if (is_array($data['art'] ?? null)) {
+                $brief['art'] = self::art($data['art']) ?? $brief['art'] ?? null;
             }
             if (isset($data['plain'])) {
                 $brief['plain'] = (bool)$data['plain'];

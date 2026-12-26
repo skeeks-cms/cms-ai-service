@@ -109,6 +109,9 @@ try {
     $ok([$r['engine'], $r['model'], $r['effort']] === ['codex', 'm-strong', 'high'] && (int)$r['time_limit'] === 6000 && $row($chat)['model'] === null, 'the build runs on the chosen model for as long as he said; the choice of the chat is his as before');
     $ok(array_diff_key($start['brief']['passes'], ['on' => 1, 'parallel' => 1]) === ['rounds' => 3, 'light' => true, 'watch' => true, 'pictures' => 20] && $start['brief']['unbounded'] === true, 'the executor gets the level: ' . json_encode($start['brief']['passes']));
     $ok($start['brief']['fields']['pages.said']['value'] === ['Хочу, чтобы было по-новому'] && $start['brief']['fields']['pages.said']['from'] === 'said', 'what he has said besides goes to the build');
+    $art = ['drawn' => true, 'technique' => "линогравюра  в два\nоттиска", 'texture' => 'зерно бумаги', 'light' => 'утренний свет', 'palette' => 'уголь и рожь', 'like' => 'старые вывески', 'avoid' => 'гладкие заливки', 'why' => 'хлеб пекут руками', 'odd' => 'x'];
+    $kept = $bridge('agentBrief', $id, ['art' => $art, 'pictures' => 1])['brief']['art'] ?? null;
+    $ok($kept !== null && $kept['technique'] === 'линогравюра в два оттиска' && !isset($kept['odd']) && ($bridge('agentBrief', $id, [])['brief']['art'] ?? null) === $kept && $bridge('agentBrief', $id, ['art' => ['technique' => 'x'], 'pictures' => 1])['brief']['art'] === $kept, 'the hand of the pictures is kept with the brief, half of it changes nothing: ' . json_encode($kept, JSON_UNESCAPED_UNICODE));
     $events = array_column(ChatApi::chat($chat)['events'], 'text');
     $ok(in_array('Сборка: Максимум (кругов до 3, картинок до 20, с показом заходов) · Astra', $events, true), 'and the progress says it: ' . implode(' | ', $events));
     $ok(!isset($card()['level']['guess']) || $card()['working'], 'the card knows that it is going');
