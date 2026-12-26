@@ -97,6 +97,8 @@ final class EngineLimitsView
         $text = $at > 0 ? ($at < time() - EngineCheck::STALE ? Html::tag('span', 'Устарело', ['class' => 'sx-status sx-status--warning']) . ' ' : '') . 'Получено ' . Html::encode(self::at($at)) . '.' : '';
         if (($state['status'] ?? null) === 'failed') {
             $text .= ' Проверка ' . Html::encode(self::at($state['checkedAt']) . ' не удалась: ' . (self::REASONS[$state['reason']] ?? 'ответ не разобран')) . '.';
+        } elseif (($state['status'] ?? null) === 'busy') {
+            $text .= ' Исполнитель занят поручениями, проверим позже.';
         } elseif (($state['status'] ?? null) === 'unsupported' && $at === 0) {
             return '';
         }
@@ -204,7 +206,7 @@ final class EngineLimitsView
                     // The answer may take half a minute: other pages of the person must not wait for it.
                     Yii::$app->session->close();
                     $states = EngineCheck::run(true);
-                    [$tone, $text] = array_intersect(['old', 'offline'], $states) ? ['error', 'Исполнитель не ответил на проверку, показаны прежние данные.'] : ['success', 'Лимиты подключений проверены.'];
+                    [$tone, $text] = array_intersect(['old', 'offline'], $states) ? ['error', 'Исполнитель не ответил на проверку, показаны прежние данные.'] : ['success', in_array('busy', $states, true) ? 'Исполнитель занят поручениями: часть подключений проверим позже.' : 'Лимиты подключений проверены.'];
                 }
                 Yii::$app->session->setFlash(self::FLASH, [$tone, $text]);
                 return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);

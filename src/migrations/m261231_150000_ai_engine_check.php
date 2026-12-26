@@ -17,7 +17,7 @@ class m261231_150000_ai_engine_check extends Migration
         if ($this->db->getTableSchema(self::TABLE, true) === null) {
             $this->createTable(self::TABLE, [
                 'engine' => 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL',
-                'status' => 'VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT "ok, unsupported, failed"',
+                'status' => 'VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT "ok, unsupported, failed, busy"',
                 'reason' => 'VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL',
                 'checked_at' => $this->integer()->notNull(),
                 'balance' => $this->string(500)->comment('JSON: available, amounts [currency => amount]'),

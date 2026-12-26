@@ -11,7 +11,8 @@ use yii\db\Query;
  * Fresh figures of the connections without a run: the executor is asked (POST /limits of skeeks-ai-runner) by the job cms-ai.limits every
  * quarter of an hour and by the button «Обновить». It asks the suppliers only what they offer for this and never a model.
  *
- * A check closes nothing and opens nothing: only a run does (EngineLimits). A failed one leaves the former figures with their time.
+ * A check closes nothing and opens nothing: only a run does (EngineLimits). A failed one leaves the former figures with their time; `busy` —
+ * runs take every place of the machine and the programs were not started — is no failure: Codex tells its figures with the end of a run.
  * Kept are a state, a reason of our own list, per cents and amounts of money; no words of a supplier, no key and no name of an account.
  *
  * What is our own — runs, tokens, the cost by the catalog — is told apart from what is left at the supplier (own(), money()).
@@ -30,7 +31,7 @@ final class EngineCheck
     public const AGAIN = 60;
 
     private const WARN_BALANCE = ['USD' => 5.0, 'CNY' => 35.0];
-    /** The longest answer: every program of the executor has 28 s. */
+    /** The executor's whole check is not longer than 34 s (limits-check.mjs, TOTAL). */
     private const WAIT = 40;
     private const AHEAD = 300;
     private const OLDEST = 3600;
@@ -73,8 +74,8 @@ final class EngineCheck
         $at = is_array($item) && is_int($item['at'] ?? null) && $item['at'] > $now - self::OLDEST && $item['at'] <= $now + self::AHEAD ? min($item['at'], $now) : null;
         $status = is_array($item) ? $item['status'] ?? null : null;
         $balance = $status === 'ok' && isset($item['balance']) ? self::balance($item['balance']) : null;
-        $windows = $status === 'ok' && is_array($item['windows'] ?? null) ? $item['windows'] : [];
-        if ($at === null || !in_array($status, ['ok', 'unsupported', 'failed'], true) || ($status === 'ok' && $balance === null && !$windows)) {
+        $windows = in_array($status, ['ok', 'busy'], true) && is_array($item['windows'] ?? null) ? $item['windows'] : [];
+        if ($at === null || !in_array($status, ['ok', 'unsupported', 'failed', 'busy'], true) || ($status === 'ok' && $balance === null && !$windows)) {
             [$balance, $windows] = [null, []];
             [$status, $item, $at] = ['failed', ['reason' => 'answer'] + (is_array($item) ? array_intersect_key($item, ['talk' => 1]) : []), $at ?? $now];
         }
@@ -94,7 +95,7 @@ final class EngineCheck
                 $level = self::level($balance);
                 // Told once until there is enough again: the money that comes and goes about nothing is one trouble.
                 $set += ['balance' => json_encode($balance, JSON_THROW_ON_ERROR), 'balance_at' => $at, 'told_level' => $level === 0 ? 0 : max($level, (int)$row['told_level'])];
-            } elseif ($status !== 'failed') {
+            } elseif (in_array($status, ['ok', 'unsupported'], true)) {
                 $set += ['balance' => null, 'balance_at' => null, 'told_level' => 0];
             }
             $db->createCommand()->update(self::TABLE, $set, ['engine' => $engine])->execute();

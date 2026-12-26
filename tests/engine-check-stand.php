@@ -106,6 +106,19 @@ try {
     $say(['claude-deepseek' => ['status' => 'failed', 'reason' => 'key']]);
     $ok(EngineCheck::run()['antigravity'] === 'absent' && str_contains($card('claude-deepseek'), 'поставщик не принял ключ') && str_contains($card('antigravity'), 'этого подключения нет') && EngineLimits::ban('claude-deepseek') === null, 'a connection that is off on the machine and a key that is not taken: said, not closed');
 
+    // ---------- runs take every place of the machine ----------
+    $clear();
+    $db->createCommand()->delete('{{%cms_web_notify}}', ['kind' => EngineCheck::KIND_BALANCE])->execute();
+    EngineCheck::accept('codex', ['status' => 'ok', 'windows' => [$w(300, 20, $now + 3600, $now - 900)], 'at' => $now - 900], $now);
+    EngineCheck::accept('claude-deepseek', ['status' => 'ok', 'balance' => $money('9.00'), 'talk' => true, 'at' => $now - 900], $now);
+    $say(['codex' => ['status' => 'busy', 'windows' => [$w(300, 20, $now + 3600, $now - 900)]], 'claude-deepseek' => ['status' => 'busy', 'talk' => true], 'antigravity' => ['status' => 'busy']]);
+    $states = EngineCheck::run();
+    $ok($states['codex'] === 'busy' && (int)$window('codex', 300)['received_at'] === $now - 900 && $row('codex')['reason'] === null && str_contains($row('claude-deepseek')['balance'], '9.00') && (int)$row('claude-deepseek')['is_talk'] === 1, 'busy: the former figures stay with their own time', [$states, $window('codex', 300)]);
+    $ok(str_contains($card('codex'), 'Израсходовано 20 %') && str_contains($card('codex'), 'Исполнитель занят поручениями, проверим позже.') && !str_contains($card('codex'), 'не удалась') && str_contains($card('antigravity'), 'Данных ещё нет.') && EngineLimits::ban('codex') === null, 'busy: said calmly, not as a failure', $card('codex'));
+    EngineLimits::record('codex', [$w(300, 33, $now + 3600, $now)], null);
+    EngineCheck::accept('codex', ['status' => 'busy', 'windows' => [$w(300, 20, $now + 3600, $now - 900)], 'at' => $now + 1], $now + 1);
+    $ok((float)$window('codex', 300)['used_percent'] === 33.0, 'busy: figures told with the end of a run are not put back');
+
     // ---------- an old message after a new one ----------
     $clear();
     EngineCheck::accept('claude-deepseek', ['status' => 'ok', 'balance' => $money('9.00'), 'at' => $now], $now);
