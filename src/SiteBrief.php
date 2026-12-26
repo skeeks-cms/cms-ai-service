@@ -676,7 +676,9 @@ final class SiteBrief
         }
         $missing = self::missing($row['data']);
         return ['rows' => self::card($row['data']), 'ready' => !$missing['blocking'], 'missing' => array_column($missing['blocking'], 'why'), 'state' => $row['data']['state'], 'revision' => $row['revision'], 'canSave' => $can,
-            'open' => self::rules($row['data'])['open'], 'price' => $row['data']['state'] === 'made' ? null : SiteBuild::price((int)$chat['ai_project_id'], Space::of($chat)), 'working' => ChatApi::working((int)$chat['id'])];
+            'open' => self::rules($row['data'])['open'], 'price' => $row['data']['state'] === 'made' ? null : SiteBuild::price((int)$chat['ai_project_id'], Space::of($chat)), 'working' => ChatApi::working((int)$chat['id'])]
+            // The words of the card about the time: only the first site takes that long (SitePasses).
+            + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => '30–50'] : []);
     }
 
     /** A line of the card corrected by the person: his word, above everything. An empty text — there is none. During a run the assistant is told of it. */
