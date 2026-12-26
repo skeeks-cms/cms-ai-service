@@ -217,7 +217,16 @@ try {
     $acted($off, 'confirm-p1-0-0000000');
     $ok($act($off, ['ref' => 'confirm-p1-1-0000000', 'args' => ['id' => 3, 'publish' => false], 'confirm' => 'p1'])['decision'] === 'do' && $act($off, ['ref' => 'confirm-p2-1-0000000', 'args' => ['id' => 3, 'publish' => false], 'confirm' => 'p2'])['decision'] === 'no', 'another number confirms nothing');
     $acted($off, 'confirm-p1-1-0000000');
-    $bridge('agentFinish', $off, ['text' => 'Сняты с сайта']);
+    // The button behind the button: what the person has not said waits until the old sections are off (claimsAsked of the executor).
+    $bridge('agentFinish', $off, ['text' => 'Сняты с сайта', 'pending' => ['id' => 'p2', 'tool' => 'site_replace', 'args' => ['remove' => ['Детям даём скидку.'], 'places' => [['name' => 'Главная', 'what' => ['фраза']]]], 'target' => 'site', 'messageId' => (int)$run($off)['message_id']]]);
+    $second = ChatApi::chat($chat)['pending'];
+    $ok($second['id'] === 'p2' && $second['args']['remove'] === ['Детям даём скидку.'] && $second['target']['kind'] === 'site', 'a run of one button may propose the next one');
+    $cut = (int)ChatApi::confirm($chat, 'p2')['id'];
+    $execute($cut);
+    $ok($bridge('agentStart', $cut, ['brief' => 1])['confirmed']['tool'] === 'site_replace' && $act($cut, ['ref' => 'confirm-p2-0-0000000', 'args' => ['id' => 2, 'attributes' => ['description_full' => 'x']], 'confirm' => 'p2'])['decision'] === 'do', 'and it is done as any other');
+    $acted($cut, 'confirm-p2-0-0000000');
+    $bridge('agentFinish', $cut, ['text' => 'Убрано']);
+    $ok(RunUnits::calculate($run($cut), RunUnits::facts($run($cut)))['units'] === 0 && ChatApi::chat($chat)['pending'] === null, 'it costs nothing either');
     $ok(($u = RunUnits::calculate($run($off), RunUnits::facts($run($off))))['units'] === 0, 'without the model it costs nothing');
     $ok(RunUnits::calculate(['confirmation' => null] + $run($off), RunUnits::facts(['confirmation' => null] + $run($off)))['units'] > 0, 'any other work without tokens is still counted by time');
     // One value all over the site with one button (site_replace of the executor).
