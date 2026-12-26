@@ -106,6 +106,19 @@ try {
     $bridge('agentFinish', $id, ['text' => 'x']);
     $id = $again($chat, 'Сделай по-другому');
     $ok($bridge('agentStart', $id, ['brief' => 2])['brief']['pictureLimit'] === 16, 'the new executor is told of them and of the guard of the generator');
+    // Scripts of pages: only when the executor, the kind of the site and the mode all allow them; the skill and its rule come together with the mark.
+    $may = static function (array $more = ['scripts' => 1]) use ($bridge, $id): array {
+        $start = $bridge('agentStart', $id, ['brief' => 2] + $more);
+        return [$start['scripts'], in_array('page_script', array_column($start['knowledge']['skills'], 'name'), true)];
+    };
+    $kindOf = &Yii::$app->params['cmsAiTargets']['kinds']['quick_site'];
+    $ok($may() === [false, false], 'a kind that does not judge scripts: none are offered');
+    $kindOf['scripts'] = true;
+    $db->createCommand()->update(ChatApi::RUN, ['approval' => 'auto'], ['id' => $id])->execute();
+    $ok($may() === [true, true] && $may([]) === [false, false], 'offered with the skill; an older executor is told nothing');
+    $db->createCommand()->update(ChatApi::RUN, ['approval' => null], ['id' => $id])->execute();
+    $ok($may() === [false, false], 'nor in the mode where every write is asked for');
+    unset($kindOf['scripts']);
     $b = $tell($id, ['pictures' => 1, 'plain' => false, 'again' => true, 'build' => true]);
     $look = $b['brief']['look'];
     $card = $rows($chat)['Картинки'];

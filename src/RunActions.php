@@ -93,6 +93,10 @@ final class RunActions
         } elseif ($verdict['decision'] === 'do' && !Approval::of($chat)) {
             $verdict = ['decision' => 'ask', 'reason' => 'Режим «Подтверждать за меня» в чате уже выключен.'] + $verdict;
         }
+        if (!empty($data['check']) && $verdict['decision'] === 'ask' && !isset($data['confirm'])) {
+            // A script the engine has written: what is wrong with it is told to the one who can correct it, the person is not asked.
+            return $no((string)($verdict['reason'] ?? 'Сервис не разрешил это изменение.'));
+        }
         $state = ['do' => 'doing', 'ask' => 'asked', 'no' => 'refused'][$verdict['decision']];
         Yii::$app->db->createCommand()->insert(self::TABLE, [
             'run_id' => $run['id'], 'chat_id' => $chat['id'], 'ref' => $ref, 'record' => $site['kind'] . ':' . $site['record_id'], 'url' => $site['public_url'] ?: $site['url'],
@@ -148,7 +152,7 @@ final class RunActions
             $kind = ProjectTargets::kinds()[$site['kind']] ?? null;
             $now = is_array($data['now'] ?? null) ? $data['now'] : null;
             $say = $kind ? $kind->judge(['tool' => $data['tool'], 'args' => $data['args'], 'now' => $now, 'parent' => is_array($data['parent'] ?? null) ? $data['parent'] : null,
-                'file' => is_array($data['file'] ?? null) ? $data['file'] : null], ['url' => $site['public_url'], 'address' => $site['url'], 'made' => self::made((int)$chat['id'], $site)]) : [];
+                'file' => is_array($data['file'] ?? null) ? $data['file'] : null, 'scripts' => is_array($data['scripts'] ?? null) ? array_slice(array_values($data['scripts']), 0, 10) : []], ['url' => $site['public_url'], 'address' => $site['url'], 'made' => self::made((int)$chat['id'], $site)]) : [];
         } catch (\Throwable $e) {
             Yii::error('SkeekS AI: the action ' . $data['tool'] . ' was not judged: ' . get_class($e) . ': ' . $e->getMessage(), self::class);
         }
