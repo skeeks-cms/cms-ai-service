@@ -183,7 +183,13 @@ final class SiteRequests
     {
         $lines = array_map(static fn(array $row): string => $row['title'] . ': ' . (str_contains($row['value'], "\n") ? "\n— " . str_replace("\n", "\n— ", $row['value']) : $row['value']), $brief['rows']);
         return ($brief['missing'] ? 'Разговор с ИИ-помощником не закончен. Не хватает: ' . implode('; ', $brief['missing']) . '.' : 'Бриф сайта, собран в разговоре с ИИ-помощником.')
-            . ($lines ? "\n\n" . implode("\n", $lines) : '') . (empty($brief['files']) ? '' : "\n\nФайлы — в ленте сделки. " . SiteTalkFiles::words($brief['files']) . '.') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '');
+            . ($lines ? "\n\n" . implode("\n", $lines) : '') . (empty($brief['files']) ? '' : "\n\nФайлы — в ленте сделки. " . SiteTalkFiles::words($brief['files']) . '.') . ($brief['text'] !== '' ? "\n\nСлова человека:\n" . $brief['text'] : '') . self::agreed($brief['consent'] ?? null);
+    }
+
+    /** How the consent to the talk was given: a talk begun before it was told has none. */
+    private static function agreed(?array $consent): string
+    {
+        return isset($consent['version'], $consent['at']) ? "\n\nСогласие на разговор: " . (($consent['way'] ?? 'check') === 'send' ? 'отправкой сообщения' : 'галочкой') . ', ' . UnitAccount::format('d.m.Y H:i', (int)$consent['at']) . ', редакция ' . $consent['version'] . '.' : '';
     }
 
     /** ClientRequests::text() with words of its own for a refusal. */
