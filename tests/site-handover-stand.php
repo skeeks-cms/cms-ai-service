@@ -12,8 +12,11 @@ declare(strict_types=1);
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\SiteHandovers;
+use skeeks\cms\ai\service\SiteHandoverTerm;
+use skeeks\cms\ai\service\SiteHandoverWords;
 use skeeks\cms\ai\service\SiteOrders;
 use skeeks\cms\ai\service\SiteTalkAfter;
+use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\communication\bot\BotEvent;
 use skeeks\cms\communication\bot\BotIngest;
 use skeeks\cms\communication\bot\Bots;
@@ -110,7 +113,7 @@ try {
     $ok(array_keys((new SendService($admin))->channels($sendable)) === ['chat', 'email'] && isset($comm->getChannels()['sms']), 'чат, потом почта; SMS нет, хотя в CRM он есть');
     $ok(isset($errors(static fn() => $send($id, 'sms', '79000000001'))['channel']), 'SMS не отправить и мимо окна');
     $words = $sendable->getSendText() . $sendable->getSendTitle();
-    $ok(!preg_match('/\bИИ\b|нейросет|помощник|модел|бот|SkeekS AI|собра|\d/ui', $words) && str_contains($words, 'готов') && $sendable->getSendNote() === null, 'текст клиенту: ни слова о сборке и ИИ, ни срока, ни даты', $words);
+    $ok(!preg_match('/\bИИ\b|нейросет|помощник|модел|бот|SkeekS AI|собра|\d/ui', $words) && str_contains($words, 'готов') && $sendable->getSendNotes() === ['У сайта нет услуги: срок поставить некуда.'], 'текст клиенту: ни слова о сборке и ИИ; услуги у сайта нет — и срока в тексте нет', $words);
     $ok(!in_array('ready_site', array_column(MailUi::sendableSources(), 'type'), true), 'в «Прикрепить из…» обычного письма сайта нет');
 
     // ---------- a chat ----------
@@ -147,7 +150,7 @@ try {
     [$again, $repeated] = $send($id, 'email', 'anna@example.org', $key);
     $ok($repeated && (int)$again->id === (int)$message->id, 'и другим способом из того же окна — тоже');
     $ok(str_contains($errors(static fn() => $send($id, 'chat', (string)$dialog->id))['sendable'] ?? '', 'только что передали') && (int)CmsCommMessage::find()->count() === $count, 'другое окно сразу после: сказано, что уже передали');
-    $ok(str_starts_with((string)(new SendService($admin))->find('ready_site', $id)->getSendNote(), 'Сайт уже передан: '), 'в новом окне видно, что сайт уже передан');
+    $ok(str_starts_with((new SendService($admin))->find('ready_site', $id)->getSendNotes()[0], 'Сайт уже передан: '), 'в новом окне видно, что сайт уже передан');
 
     // ---------- what became of the message ----------
     FakeMessengerDriver::reset();
@@ -205,6 +208,95 @@ try {
     $plain = $deal(['source_ref' => 'form:' . getmypid()]);
     $ok((new SendService($admin))->find('ready_site', $plain) === null && (new SendService($admin))->find('ready_site', 999999999) === null, 'не заявка на сайт — нечего передавать');
 
+    // ---------- the free days ----------
+    $service = static function (array $more = []) use ($db, $site): int {
+        $type = (int)(new Query())->from('{{%cms_deal_type}}')->select('id')->scalar();
+        $db->createCommand()->insert('{{%cms_deal}}', $more + ['cms_deal_type_id' => $type, 'cms_user_id' => 1, 'name' => 'Быстрый сайт', 'description' => '', 'amount' => 0, 'currency_code' => 'RUB', 'is_periodic' => 1, 'period' => 'year', 'is_active' => 1, 'start_at' => time(), 'created_at' => time()])->execute();
+        return (int)$db->lastInsertID;
+    };
+    $ready = static function (string $code, ?int $service) use ($deal, $brief2, $contact): int {
+        $id = $deal();
+        $made = SiteOrders::create($id, ['code' => $code]);
+        $brief2($made['project'], 'made');
+        $service && TestSiteTarget::$services[array_key_last(TestSiteTarget::$sites)] = $service;
+        $contact('email', $id, 'anna@example.org');
+        return $id;
+    };
+    $ends = static fn(int $service): ?int => ($v = (new Query())->from('{{%cms_deal}}')->select('end_at')->where(['id' => $service])->scalar()) ? (int)$v : null;
+    $status = static fn(CmsCommMessage $m, string $s) => $db->createCommand()->update(CmsCommMessage::tableName(), ['status' => $s], ['id' => $m->id])->execute();
+    $open = static fn(int $id) => (new SendService($admin))->find('ready_site', $id);
+    $until = SiteHandoverTerm::end(time());
+    $day = SiteHandoverWords::day($until);
+    $ok(UnitAccount::format('H:i:s', $until) === '23:59:59' && UnitAccount::format('Y-m-d', $until) === UnitAccount::format('Y-m-d', time() + 7 * 86400) && SiteHandoverWords::DAYS === 7, 'семь дней от сегодняшнего, до конца дня');
+
+    $s1 = $service();
+    $f1 = $ready('srok', $s1);
+    $ok(str_contains($open($f1)->getSendText(), 'бесплатно, до ' . $day) && str_contains(implode($open($f1)->getSendNotes()), 'Сайт будет работать бесплатно до ' . $day), 'дата — в тексте и в окне до нажатия, одна и та же', $open($f1)->getSendNotes());
+    [$m1] = $send($f1, 'email', 'anna@example.org');
+    $ok($ends($s1) === null && str_contains(SiteTalkAfter::cardBlock($lead($f1)), 'начнутся, когда сообщение уйдёт') && SiteHandoverTerm::settle() === 0 && $ends($s1) === null, 'сообщение в очереди: срок ещё не начался');
+    $status($m1, CmsCommMessage::STATUS_SENT);
+    $ok(SiteHandoverTerm::settle() === 1 && $ends($s1) === $until && SiteHandoverTerm::settle() === 0, 'сообщение ушло: в услуге та же дата, один раз', [$ends($s1), $until]);
+    $ok(str_contains(SiteTalkAfter::cardBlock($lead($f1)), 'Бесплатно до ' . $day), 'в сделке видно, до какого дня');
+    $db->createCommand()->update(SiteOrders::TABLE, ['handed_at' => time() - 3 * 86400, 'free_since' => time() - 3 * 86400, 'free_until' => $until - 3 * 86400], ['cms_lead_id' => $f1])->execute();
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => $until - 3 * 86400], ['id' => $s1])->execute();
+    $ok(str_contains($open($f1)->getSendText(), 'до ' . SiteHandoverWords::day($until - 3 * 86400)) && str_contains(implode($open($f1)->getSendNotes()), 'срок не меняет'), 'повторная передача через три дня: в тексте прежняя дата');
+    [$m1] = $send($f1, 'email', 'anna@example.org');
+    $status($m1, CmsCommMessage::STATUS_SENT);
+    SiteHandoverTerm::settle();
+    $ok($ends($s1) === $until - 3 * 86400, 'и срок она не сдвинула');
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => $until + 30 * 86400], ['id' => $s1])->execute();
+    $ok(!str_contains($open($f1)->getSendText(), 'бесплатно') && str_contains(implode($open($f1)->getSendNotes()), 'теперь срок — в услуге'), 'сотрудник продлил услугу: о бесплатных днях больше не говорим');
+
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => time() - 60], ['id' => $s1])->execute();
+    $db->createCommand()->update(SiteOrders::TABLE, ['free_until' => time() - 60], ['cms_lead_id' => $f1])->execute();
+    $ok(str_contains(SiteTalkAfter::cardBlock($lead($f1)), 'Бесплатные дни закончились') && !str_contains($open($f1)->getSendText(), 'бесплатно'), 'срок прошёл: так и сказано');
+
+    foreach ([CmsCommMessage::STATUS_FAILED => 'не ушло', CmsCommMessage::STATUS_UNKNOWN => 'итог неизвестен'] as $bad => $what) {
+        $s = $service();
+        $f = $ready('srok-' . $bad, $s);
+        [$m] = $send($f, 'email', 'anna@example.org');
+        $status($m, $bad);
+        $ok(SiteHandoverTerm::settle() === 0 && $ends($s) === null && str_contains(SiteTalkAfter::cardBlock($lead($f)), $bad === CmsCommMessage::STATUS_UNKNOWN ? 'Сообщение дошло' : 'Передал сам'), "сообщение $what: срок не начался, есть чем подтвердить");
+        $ok(SiteHandovers::byHand($lead($f)) === null && $ends($s) === $until && str_contains((string)SiteHandovers::byHand($lead($f)), 'уже передан') === ($bad === CmsCommMessage::STATUS_FAILED), 'сотрудник подтвердил: срок начался', [$ends($s), $until]);
+        $ok($ends($s) === $until, 'второе подтверждение его не сдвигает');
+    }
+    $s = $service();
+    $f = $ready('rukami', $s);
+    $db->createCommand()->delete('{{%cms_lead_email}}', ['cms_lead_id' => $f])->execute();
+    $ok($open($f)->getSendByHand()['label'] === 'Передал сам' && SiteHandovers::byHand($lead($f)) === null && $ends($s) === $until && str_contains(SiteTalkAfter::cardBlock($lead($f)), 'отмечено вручную') && $open($f)->getSendByHand() === null, 'только телефон: «Передал сам» начинает срок, второй раз не предлагается');
+
+    // What an employee has set is not ours.
+    $bill = $service();
+    $db->createCommand()->insert('{{%shop_bill}}', ['shop_pay_system_id' => (int)(new Query())->from('{{%shop_pay_system}}')->select('id')->scalar(), 'amount' => 100, 'currency_code' => 'RUB', 'created_at' => time(), 'code' => 'handover-' . getmypid()])->execute();
+    $db->createCommand()->insert('{{%cms_deal2bill}}', ['cms_deal_id' => $bill, 'shop_bill_id' => (int)$db->lastInsertID, 'created_at' => time()])->execute();
+    foreach ([['srok-est', $service(['end_at' => $until + 86400]), 'уже есть срок'], ['schet', $bill, 'счёт или оплата'], ['vykl', $service(['is_active' => 0]), 'выключена']] as [$code, $s, $why]) {
+        $f = $ready($code, $s);
+        $was = $ends($s);
+        $ok(!str_contains($open($f)->getSendText(), 'бесплатно') && str_contains(implode($open($f)->getSendNotes()), $why), "$code: срок не предлагаем, в окне видно почему", $open($f)->getSendNotes());
+        [$m] = $send($f, 'email', 'anna@example.org');
+        $status($m, CmsCommMessage::STATUS_SENT);
+        $ok(SiteHandoverTerm::settle() === 0 && $ends($s) === $was, 'и не ставим');
+    }
+    $s = $service();
+    $f = $ready('vybran', $s);
+    $db->createCommand()->update(SiteOrders::TABLE, ['code' => null], ['cms_lead_id' => $f])->execute();
+    $ok(str_contains(implode($open($f)->getSendNotes()), 'не по этой заявке') && SiteHandovers::byHand($lead($f)) === null && $ends($s) === null, 'сайт был у клиента раньше: его услугу не трогаем');
+    $s = $service();
+    $f = $ready('uspeli', $s);
+    [$m] = $send($f, 'email', 'anna@example.org');
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => $until + 400 * 86400], ['id' => $s])->execute();
+    $status($m, CmsCommMessage::STATUS_SENT);
+    $ok(SiteHandoverTerm::settle() === 0 && $ends($s) === $until + 400 * 86400, 'срок поставили, пока письмо шло: остаётся он');
+
+    // The date in the text is the date of the service.
+    $s = $service();
+    $f = $ready('pravka', $s);
+    $chat3 = $chat('8001', $f);
+    foreach (['Сайт работает бесплатно до 31 января 2030 года.' => false, 'Бесплатно до 01.02.2030, пользуйтесь.' => false, 'Первые дни бесплатно, до ' . $day . '.' => true, 'Сайт готов, пользуйтесь!' => true, 'Бесплатно до ' . UnitAccount::format('d.m.Y', $until) => true, 'Мы работаем до 20 часов, звоните бесплатно.' => true] as $text => $fine) {
+        $ok((SiteHandoverTerm::mismatch($text, $until) === null) === $fine, ($fine ? 'можно: ' : 'чужая дата: ') . $text, SiteHandoverTerm::mismatch($text, $until));
+    }
+    $ok(str_contains($errors(static fn() => $send($f, 'chat', (string)$chat3->id, null, null, 'Бесплатно до 31 января 2030 года'))['sendable'] ?? '', 'Поставьте эту дату') && $state($f)['handed'] === null, 'другую дату клиенту не обещаем: отказ словами');
+
     // ---------- the cards ----------
     $block = SiteTalkAfter::cardBlock($lead($bare));
     $ok(str_contains($block, 'Можно передать') && str_contains($block, 'Передать клиенту') && str_contains($block, 'ready_site'), 'в сделке — кнопка рядом с «Где ждёт ответа»');
@@ -213,7 +305,7 @@ try {
     $ok($card['handover']['reason'] === null && str_contains($card['handover']['url'], 'ready_site') && $card['handover']['told'] === null, 'на карточке готового брифа — та же кнопка', $card['handover'] ?? null);
     $brief2($made['project'], 'build');
     $ok(!isset(SiteBrief::view($chatOf)['handover']) && str_contains(SiteTalkAfter::cardBlock($lead($bare)), 'Пока не передать') && !str_contains(SiteTalkAfter::cardBlock($lead($bare)), 'Передать клиенту'), 'сайт собирают заново: кнопки нет, видно почему');
-    unset(TestSiteTarget::$sites[array_key_last(TestSiteTarget::$sites)]);
+    unset(TestSiteTarget::$sites[(int)explode(':', SiteOrders::row($bare)['target'])[1]]);
     $ok(str_contains($state($bare)['reason'], 'Сайта ещё нет'), 'сайт удалили: собирают заново');
     echo "OK: $checks checks\n";
 } catch (\Throwable $e) {

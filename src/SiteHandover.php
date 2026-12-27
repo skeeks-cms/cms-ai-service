@@ -27,7 +27,7 @@ final class SiteHandover implements SendableInterface, SendWindowInterface
 
     public function getSendText(): string
     {
-        return SiteHandoverWords::text();
+        return SiteHandoverWords::text($this->asked()['free']['until']);
     }
 
     public function getSendButton(): string
@@ -56,10 +56,18 @@ final class SiteHandover implements SendableInterface, SendWindowInterface
         return $this->asked()['reason'];
     }
 
-    public function getSendNote(): ?string
+    public function getSendNotes(): array
     {
-        $handed = $this->asked()['handed'];
-        return !$handed ? null : ($handed['failed'] ? 'Прошлая передача не удалась: ' : 'Сайт уже передан: ') . SiteHandovers::told($handed) . '.';
+        $state = $this->asked();
+        $handed = $state['handed'];
+        return array_values(array_filter([!$handed ? '' : ($handed['failed'] ? 'Прошлая передача не удалась: ' : 'Сайт уже передан: ') . SiteHandovers::told($handed) . '.', $state['reason'] === null ? SiteHandoverTerm::note($state['free']) : '']));
+    }
+
+    public function getSendByHand(): ?array
+    {
+        $state = $this->asked();
+        $handed = $state['handed'];
+        return $state['reason'] !== null || ($handed && !$handed['failed'] && !$handed['unknown']) ? null : ['label' => 'Передал сам', 'url' => SiteHandovers::byHandUrl((int)$this->lead->id), 'confirm' => SiteHandoverTerm::ask($state)];
     }
 
     public function getSendCopyUrl(): string
@@ -69,7 +77,7 @@ final class SiteHandover implements SendableInterface, SendWindowInterface
 
     public function createSendLink(SendContext $context): string
     {
-        $problem = $this->getSendProblem() ?? SiteHandovers::hold((int)$this->lead->id);
+        $problem = $this->getSendProblem() ?? SiteHandovers::hold((int)$this->lead->id) ?? SiteHandoverTerm::mismatch($context->text, $this->asked()['free']['until']);
         if ($problem !== null) {
             // The form of a letter and that of a chat show errors in different places.
             throw new SendException([$context->channel === 'email' ? 'to' : 'sendable' => $problem]);
@@ -79,7 +87,7 @@ final class SiteHandover implements SendableInterface, SendWindowInterface
 
     public function afterSend(SendContext $context, CmsCommMessage $message): void
     {
-        SiteHandovers::mark((int)$this->lead->id, (int)$context->user->id, (int)$message->id);
+        SiteHandovers::mark((int)$this->lead->id, (int)$context->user->id, (int)$message->id, $this->asked()['free']['until']);
     }
 
     /** The site is asked once a request. */

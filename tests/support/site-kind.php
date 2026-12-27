@@ -50,6 +50,14 @@ final class TestSiteTarget extends TargetKind
     public static array $silent = [];
     public static int $asked = 0;
 
+    /** Services of the sites: number => cms_deal. */
+    public static array $services = [];
+
+    public function links(int $id): array
+    {
+        return isset(self::$services[$id]) ? [['cms_deal', self::$services[$id]]] : [];
+    }
+
     public function open(int $id, bool $ask = false): array
     {
         $site = $this->site($id);
