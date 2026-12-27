@@ -209,7 +209,7 @@ final class SiteTalkFiles
                 if ($files[$n]['kind'] !== 'image') {
                     $text = SiteContacts::hide(mb_substr((string)$files[$n]['text'], 0, $left), $talk['marks']);
                     $left -= min($left, mb_strlen($text));
-                    $one += $text !== '' ? ['text' => $text] : ['note' => 'текст не прочитан, его посмотрит сотрудник'];
+                    $one += $text !== '' ? ['text' => $text] : ['note' => 'текст не прочитан, посмотрим его сами'];
                     $text !== '' && array_unshift($told['words'], $text);
                 }
                 $told['files'][$i][] = $one;

@@ -19,7 +19,7 @@ use yii\web\NotFoundHttpException;
  * brief, what is needed and readiness are SiteBrief's and SiteKinds', the deal is SiteRequests'. No person's units are spent.
  *
  *   state {key?}                                   is it on; the talk of the key as the page shows it
- *   say   {key, id, text, terms?, consent?, …}     a message; the first one, with a consent, begins the talk
+ *   say   {key, id, text, terms?, helper?, consent?, …}     a message; the first one, with a consent, begins the talk
  *   save  {key, field, value}                      a line corrected by the person, without the model
  *   send  {key, name, phone|email, consent, text?} the deal, once
  *   drop  {key}                                    the words are erased now
@@ -186,6 +186,7 @@ final class SiteTalk
             throw new BadRequestHttpException('Напишите пару слов о сайте.');
         }
         $terms = mb_substr(self::words($data['terms'] ?? '', 600, 'Некорректный запрос.'), 0, 600);
+        $helper = SiteTalkRules::helper($data['helper'] ?? null);
         $row = self::find($key, true);
         if ($row === null) {
             if (!isset($data['consent'])) {
@@ -226,7 +227,7 @@ final class SiteTalk
             $form = self::closed();
             if ($form === null) {
                 try {
-                    self::answer($talk, $terms, $row, SiteTalkFiles::of($row, $key));
+                    self::answer($talk, $terms, $helper, $row, SiteTalkFiles::of($row, $key));
                 } catch (TalkDown $e) {
                     $form = $e->reason;
                 }
@@ -523,10 +524,10 @@ final class SiteTalk
     // ---------- the answer ----------
 
     /** Asks the model, checks, asks once more if it is no good; the talk is changed only by what the program has taken. */
-    private static function answer(array &$talk, string $terms, array $row, array $files): void
+    private static function answer(array &$talk, string $terms, ?array $helper, array $row, array $files): void
     {
         $consent = (string)($talk['consent']['document'] ?? '');
-        $system = SiteTalkRules::system($terms, $consent);
+        $system = SiteTalkRules::system($terms, $consent, $helper);
         $heard = array_values(array_map(static fn(array $m): string => $m['text'], array_filter($talk['messages'], static fn(array $m): bool => $m['role'] === 'user')));
         $tail = null;
         if ($own = SiteTalkOwn::reply($talk, (string)end($heard))) {
@@ -607,10 +608,14 @@ final class SiteTalk
             $options = [];
         }
         $reply = SiteTalkLooks::timed($reply, SiteTalkLooks::begins($talk, $answer['look'] ?? null, (string)end($heard)));
-        $reply = SiteTalkSense::tidy($reply, $talk['messages']);
+        $reply = SiteTalkSense::tidy(SiteTalkRules::greeted($reply, (string)end($heard), $helper), $talk['messages']);
+        // Asked who makes the site: the truth is there whatever the model has written.
+        if (SiteTalkRules::asksMaker((string)end($heard)) && preg_match('/\?/', (string)end($heard)) && preg_match('/сайт|страниц|провер/ui', (string)end($heard)) && !preg_match('/студи\p{L}*/ui', $reply)) {
+            $reply = SiteTalkRules::MAKER . ' ' . $reply;
+        }
         // Asked who he is: the way to the document is there whatever the model has written.
         if (SiteTalkRules::asksWho((string)end($heard)) && !str_contains($reply, $consent)) {
-            $reply = SiteTalkRules::about($consent) . ' ' . $reply;
+            $reply = SiteTalkRules::about($consent, $helper) . ' ' . $reply;
         }
         $waited = SiteTalkOwn::wait($talk, false);
         $more = SiteTalkLooks::begin($talk, $row, $answer['look'] ?? null, (string)end($heard), $reply);
@@ -948,7 +953,7 @@ final class SiteTalk
             $ways[] = ['Расскажите подробнее о вашем деле: чем вы отличаетесь от других?', ['content.facts']];
             $ways[] = ['А каким вы хотите видеть сайт: есть логотип, фирменные цвета, настроение?', ['look.colors']];
         }
-        $ways[] = ['Проверьте, что получилось. Строку можно поправить прямо в списке. Потом нажмите «Создать сайт», и мы его соберём.', []];
+        $ways[] = ['Проверьте, что получилось. Строку можно поправить прямо в списке. Потом нажмите «Создать сайт», и мы его создадим.', []];
         // Not the words he has just read, and nothing he has been asked of a moment ago.
         $before = null;
         foreach ($talk['messages'] as $m) {
