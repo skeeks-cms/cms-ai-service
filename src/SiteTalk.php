@@ -104,6 +104,7 @@ final class SiteTalk
             'look' => self::look($data),
             'picture' => self::picture($data),
             'unfile' => self::unfile($data),
+            'mail' => self::mail($data),
             default => throw new BadRequestHttpException('Нет такого действия.'),
         });
     }
@@ -135,8 +136,7 @@ final class SiteTalk
     public static function person(CmsUser $user): array
     {
         $contacts = SiteRequests::contactsOf((int)$user->id);
-        $hidden = static fn(string $phone): string => '•••-' . substr((string)preg_replace('/\D/', '', $phone), -4, 2) . '-' . substr((string)preg_replace('/\D/', '', $phone), -2);
-        return ['name' => SiteRequests::nameOf($user), 'contacts' => array_merge(array_map($hidden, $contacts['phones']), array_map(static fn(string $mail): string => mb_substr($mail, 0, 1) . '•••' . strstr($mail, '@'), $contacts['emails']))];
+        return ['name' => SiteRequests::nameOf($user), 'contacts' => SiteTalkAfter::hidden($contacts['phones'], $contacts['emails'])];
     }
 
     /** «Отправить» of a person who has signed in: the same deal of the same talk, his own. */
@@ -304,10 +304,10 @@ final class SiteTalk
             for ($try = 1; ; $try++) {
                 try {
                     // In a transaction of its own the ingestion does not write the failed statement, that is the words, to the journal.
-                    Yii::$app->db->transaction(static function () use ($request, $brief, $row, $user, $files, &$lead): void {
+                    Yii::$app->db->transaction(static function () use ($request, $brief, $row, $user, $files, $key, &$lead, &$after): void {
                         $lead = SiteRequests::create($request, $brief, $user);
                         $lead && $files && SiteTalkFiles::attach($lead, $files);
-                        Yii::$app->db->createCommand()->update(self::TABLE, ['state' => 'sent', 'data' => null], ['id' => $row['id']])->execute();
+                        Yii::$app->db->createCommand()->update(self::TABLE, ['state' => 'sent', 'sent_at' => time(), 'data' => ($after = $lead ? SiteTalkAfter::begin($lead, $request) : null) ? self::seal($after, $key) : null], ['id' => $row['id']])->execute();
                     });
                     break;
                 } catch (\yii\db\Exception $e) {
@@ -320,6 +320,9 @@ final class SiteTalk
             self::count(['sent' => 1]);
             $done = true;
             SiteTalkFiles::wipe(['talk_id' => $row['id']]);
+            if ($after && ($after['chats'] = SiteTalkAfter::invite($lead))) {
+                Yii::$app->db->createCommand()->update(self::TABLE, ['data' => self::seal($after, $key)], ['id' => $row['id'], 'state' => 'sent'])->execute();
+            }
             return ['accepted' => true];
         } finally {
             // Not sent, or sent before by another press: these are nobody's.
@@ -369,6 +372,31 @@ final class SiteTalk
         return ['dropped' => true];
     }
 
+    /** After the brief: a mail for the link to the site, once. Taken by who has changed the row, so two presses are one mail. */
+    private static function mail(array $data): array
+    {
+        $key = self::key($data);
+        $row = self::find($key);
+        $after = $row['state'] === 'sent' ? self::after($row, $key) : null;
+        if (!$after) {
+            throw new NotFoundHttpException('Разговор не найден.');
+        }
+        if ($after['mail']) {
+            $value = SiteTalkAfter::checked($data['email'] ?? null);
+            $now = ['mail' => false, 'contacts' => array_merge($after['contacts'], SiteTalkAfter::hidden([], [$value]))] + $after;
+            Yii::$app->db->transaction(static function () use ($row, $key, $now, $after, $value): void {
+                Yii::$app->db->createCommand()->update(self::TABLE, ['data' => self::seal($now, $key)], ['id' => $row['id'], 'data' => $row['data']])->execute() && SiteTalkAfter::mail($after['lead'], $value);
+            });
+        }
+        return ['talk' => self::view($row = self::find($key), [], $key)];
+    }
+
+    private static function after(array $row, string $key): ?array
+    {
+        $after = (string)$row['data'] === '' ? null : self::open($row, $key);
+        return isset($after['lead'], $after['chats']) ? $after : null;
+    }
+
     private static function unfile(array $data): array
     {
         $key = self::key($data);
@@ -387,7 +415,7 @@ final class SiteTalk
 
     private static function find(string $key, bool $maybe = false): ?array
     {
-        $row = (new Query())->from(self::TABLE)->where(['key_hash' => hash('sha256', $key)])->andWhere(['>', 'created_at', time() - self::KEEP])->andWhere(['<>', 'state', 'dropped'])->one();
+        $row = (new Query())->from(self::TABLE)->where(['key_hash' => hash('sha256', $key)])->andWhere(['or', ['>', 'created_at', time() - self::KEEP], ['>', 'sent_at', time() - self::KEEP]])->andWhere(['<>', 'state', 'dropped'])->one();
         return $row ?: ($maybe ? null : throw new NotFoundHttpException('Разговор не найден.'));
     }
 
@@ -489,7 +517,7 @@ final class SiteTalk
     public static function sweep(): int
     {
         SiteTalkFiles::sweep();
-        return self::installed() ? Yii::$app->db->createCommand()->delete(self::TABLE, ['<=', 'created_at', time() - self::KEEP])->execute() : 0;
+        return self::installed() ? Yii::$app->db->createCommand()->delete(self::TABLE, ['and', ['<=', 'created_at', time() - self::KEEP], ['or', ['sent_at' => null], ['<=', 'sent_at', time() - self::KEEP]]])->execute() : 0;
     }
 
     // ---------- the answer ----------
@@ -1034,7 +1062,9 @@ final class SiteTalk
     private static function view(array $row, array $talk, string $key): array
     {
         if ($row['state'] !== 'talk') {
-            return ['state' => $row['state']];
+            // A brief sent before this version has nothing more to tell.
+            $after = self::after($row, $key);
+            return ['state' => $row['state']] + ($after ? SiteTalkAfter::view($after) + ['until' => (int)$row['sent_at'] + self::KEEP] : []);
         }
         $brief = $talk['brief'];
         $files = SiteTalkFiles::of($row, $key);

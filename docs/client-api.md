@@ -103,6 +103,7 @@ php yii cms-ai-client/site                                                   # �
 | `say` | `key`, `id` (номер сообщения, 16–40 знаков; повтор отдаёт сохранённый ответ), `text` до 2000 знаков, `terms` — условия словами сайта; для первого ещё `consent`, `visitor` и `browser` (хеши, 16–64 знака `0-9a-f`), `page`, `utm` | `talk`; `form.reason` без `talk` — разговор не начат |
 | `save` | `key`, `field`, `value` — строка, пустая: этого нет | `talk` |
 | `send` | `key`, `name`, `phone` или `email`, `consent`, `text` — слова из формы, если разговор не закончен | `accepted` |
+| `mail` | `key`, `email` — почта для ссылки на сайт, после `send` и один раз; пишется в сделку, не в учётную запись | `talk` |
 | `drop` | `key` | `dropped` |
 | `look` | `key` | `talk`: спрашивать раз в 2–3 секунды, пока `talk.looking` |
 | `picture` | `key`, `n` образца | `picture` — `data:image/jpeg;base64,…`; нет снимка — 404 |
@@ -111,6 +112,8 @@ php yii cms-ai-client/site                                                   # �
 **Файл** (с «Не выпущено») — тот же адрес, `multipart/form-data`: `data` — JSON с `key`, `file` (имя, как у человека), `visitor`, `browser`, `page`, `utm`, для нового разговора ещё `consent`; `file` — сам файл. Ответ: `n` — номер файла и `talk`, или `form: {reason}`, как у `say`. Отказ словами: 400 — не тот вид или файлов уже десять, 413 — больше 10 МБ, 429 — предел адреса или суток, 503 — нет места. В `say` номера идут списком `files`.
 
 В `state` есть `files: {max, size}` или `null` — файлы не принимаются. В `talk`: `files` — `[{n, name, kind, size, for, title, sent, read}]` (`sent` — ушёл с сообщением, `read` — у документа есть текст), у сообщения `files` — имена, `offer: {can, gap}` — можно ли предлагать «Создать сайт» и чего ещё нет.
+
+**После отправки** (с «Не выпущено») `state` по тому же ключу ещё сутки отдаёт `talk`: `state` = `sent`, `chats` — `[{channel, title, url, on}]` (`url` — одноразовая ссылка на бота, привязывает чат к сделке; `on` — уже открыта), `contacts` — куда ответим, со скрытыми знаками, `mail` — спросить ли почту, `until`. Ссылки делаются один раз при `send`; нет `skeeks/cms-communication`, бота или приёма сообщений — `chats` пуст. `url` — ключ к сделке: показывать только тому, чей разговор, не писать в журнал.
 
 `talk`: `state` (`talk`, `sent`), `messages` [`role`, `text`, `sample`? — номер образца, снимок которого показать], `samples` [`n`, `host`, `state`: `looking`, `done`, `failed`, `closed`; `sign`, `picture` — есть ли снимок], `looking`, `options`, `rows` — строки брифа, как на карточке в чате, `missing`, `ready`, `finish` — пора показать список, `stuck` — больше не спрашиваем, `left` — сколько сообщений осталось, `phone`, `email` — чем заполнить форму, `until`, `form.reason` — показать форму: `off`, `cost`, `engine`, `answer`, `length`; у неначатого ещё `limit`, `day`.
 

@@ -25,6 +25,11 @@ final class UnitCrmBootstrap implements BootstrapInterface
         }
         if (class_exists(CrmCardBlocksWidget::class)) {
             Event::on(CrmCardBlocksWidget::class, CrmCardBlocksWidget::EVENT_BLOCKS, static function ($event) {
+                if ($event->owner instanceof CmsLead && $event->position === CrmCardBlocksWidget::POSITION_ASIDE && ($html = SiteTalkAfter::cardBlock($event->owner)) !== '') {
+                    // A request from skeeks-site.ru: where the person waits for the link to his site.
+                    $event->blocks['skeeks-site-answer'] = $html;
+                    $event->priority['skeeks-site-answer'] = 40;
+                }
                 if ($event->owner instanceof CmsDeal && $event->position === CrmCardBlocksWidget::POSITION_MAIN) {
                     $html = UnitCrmActions::block($event->owner);
                     if ($html !== '') {

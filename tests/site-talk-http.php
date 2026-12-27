@@ -200,7 +200,10 @@ try {
     $ok($project > 0 && \skeeks\cms\ai\service\SiteBrief::scenes($kept) === $scenes && \skeeks\cms\ai\service\SiteBrief::forModel($kept)['scenes'] === $scenes, 'бриф из сделки, положенный в проект, даёт те же сцены', $kept);
     $ok($data['brief']['fields']['contact.hours']['v'] === '8:00–20:00' && $data['brief']['kind'] === 'venue' && $data['talk_consent']['version'] === '25.12.2026' && $data['consent']['version'] === '19.11.2026' && $lead->utm_source === 'test', 'бриф по схеме SiteBrief, оба согласия и метки рекламы', $data);
     $ok(CmsLeadEmail::find()->andWhere(['cms_lead_id' => $lead->id, 'value' => 'lena@example.org'])->exists() && !CmsLeadPhone::find()->andWhere(['cms_lead_id' => $lead->id])->exists(), 'почты вместо телефона достаточно');
-    $ok($db->createCommand('SELECT data FROM ' . SiteTalk::TABLE . ' WHERE state = "sent"')->queryScalar() === null && $call(['op' => 'state', 'key' => $g['key']])['json']['talk'] === ['state' => 'sent'], 'после отправки слова стёрты сразу');
+    $kept = $db->createCommand('SELECT data FROM ' . SiteTalk::TABLE . ' WHERE state = "sent"')->queryScalar();
+    $kept = json_decode((string)Yii::$app->security->decryptByKey((string)base64_decode((string)$kept), $g['key'], 'cms-ai-site-talk'), true);
+    $sent = $call(['op' => 'state', 'key' => $g['key']])['json']['talk'];
+    $ok(!array_diff(array_keys($kept), ['lead', 'contacts', 'mail', 'chats']) && $sent['state'] === 'sent' && !isset($sent['messages'], $sent['rows']) && $sent['contacts'] === ['l•••@example.org'] && $sent['mail'] === false, 'после отправки слова стёрты сразу: осталось, куда ответить', [$kept, $sent]);
     $ok($call(['op' => 'save', 'key' => $g['key'], 'field' => 'about.name', 'value' => 'x'])['status'] === 409, 'отправленное не правится');
     $numbers = $day();
     $ok((int)$numbers['started'] === 1 && (int)$numbers['ready'] === 1 && (int)$numbers['sent'] === 1 && (int)$numbers['messages'] === 4 && (int)$numbers['spent'] === 4 * 558, 'цифры дня: начат один, собран, отправлен; расход по цене без кеша, кеша и выхода', $numbers);
