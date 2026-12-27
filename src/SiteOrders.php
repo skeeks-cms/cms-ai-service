@@ -123,7 +123,7 @@ final class SiteOrders
     }
 
     /** The row of the deal, null — nothing is begun, or what was made is gone (the project in the trash, the site deleted) and it may be begun anew. */
-    private static function row(int $lead): ?array
+    public static function row(int $lead): ?array
     {
         $row = self::installed() ? (new Query())->from(self::TABLE)->where(['cms_lead_id' => $lead])->one() : null;
         if (!$row) {
@@ -212,7 +212,7 @@ final class SiteOrders
         // Before anything is made: without an engine there is nobody to talk to in the chat.
         $engine = ChatApi::engines($user)[0] ?? throw new ForbiddenHttpException('У вас нет доступа ни к одному движку SkeekS AI. Обратитесь к администратору.');
         if (!$row) {
-            $fresh = ['state' => self::GOING, 'code' => null, 'target' => null, 'ai_project_id' => null, 'chat_id' => null, 'created_by' => $user, 'created_at' => time(), 'updated_at' => time()];
+            $fresh = ['state' => self::GOING, 'code' => null, 'target' => null, 'ai_project_id' => null, 'chat_id' => null, 'created_by' => $user, 'created_at' => time(), 'updated_at' => time(), 'handed_at' => null, 'handed_by' => null, 'handed_message_id' => null];
             $db->createCommand()->upsert(self::TABLE, ['cms_lead_id' => $id] + $fresh, $fresh)->execute();
             $row = self::row($id);
         }

@@ -47,6 +47,17 @@ abstract class TargetKind extends BaseObject
     abstract public function describe(int $id, int $user): ?array;
 
     /**
+     * The site as its client will see it, whoever asks: `url` — for people, `reason` — why it cannot be shown to him now, a sentence for the employee; null — it can.
+     * $ask — also open the site and see that it answers (a few seconds), otherwise by the CRM's own data only. SiteHandovers asks before the link is given to the client.
+     *
+     * @return array{url:string,reason:?string}
+     */
+    public function open(int $id, bool $ask = false): array
+    {
+        return ['url' => '', 'reason' => 'Сайты этого вида клиенту отсюда не передают.'];
+    }
+
+    /**
      * The same as describe() for a client's SkeekS AI service (cms_deal, its number): the record when it belongs to that very client —
      * the company or the person of the service. Whether the studio has opened it to the service is not asked here (Clients::openSite), so
      * is no right of an employee. `card` is not shown to clients. Null — no such record, another client's, or the kind is not for clients.

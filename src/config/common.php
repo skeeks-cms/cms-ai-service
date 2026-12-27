@@ -13,6 +13,8 @@ use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\SiteBrief;
+use skeeks\cms\ai\service\SiteHandovers;
+use skeeks\cms\ai\service\SiteHandoverSource;
 use skeeks\cms\ai\service\SiteTalk;
 use skeeks\cms\ai\service\SiteTalkJobHandler;
 use skeeks\cms\ai\service\CrmLinkKind;
@@ -61,6 +63,11 @@ $config = [
         ],
     ],
 ];
+
+// «Передать клиенту»: the ready site of a deal is one more thing the common window «Отправить клиенту» sends. Only beside a version that knows such things.
+if (interface_exists(\skeeks\cms\communication\send\SendWindowInterface::class)) {
+    $config['components']['communication']['sendables'][SiteHandovers::TYPE] = SiteHandoverSource::class;
+}
 
 // The burn of terms that are over and the warnings of unit accounts (UnitMaintenance): only where the project set up
 // units (params cmsAi.units), installation-wide, one at a time, on maintenance.

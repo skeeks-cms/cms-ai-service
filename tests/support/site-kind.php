@@ -46,6 +46,20 @@ final class TestSiteTarget extends TargetKind
             'state' => $site['state'] ?? self::READY, 'status' => $site['status'] ?? 'Работает', 'reason' => $site['reason'] ?? null] + array_intersect_key($site, ['development' => 1]);
     }
 
+    /** Why a site does not answer when it is opened: number => a sentence; `asked` — how many times any was opened. */
+    public static array $silent = [];
+    public static int $asked = 0;
+
+    public function open(int $id, bool $ask = false): array
+    {
+        $site = $this->site($id);
+        if (!$site) {
+            return ['url' => '', 'reason' => 'Сайт удалён.'];
+        }
+        self::$asked += (int)$ask;
+        return ['url' => $site['url'], 'reason' => $site['reason'] ?? ($ask ? self::$silent[$id] ?? null : null)];
+    }
+
     public function exists(int $id): bool
     {
         return $this->site($id) !== null;
