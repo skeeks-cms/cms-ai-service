@@ -76,7 +76,7 @@ try {
     $ok(count($new()) === 1 && count($projects) === 1 && count($chats) === 1 && array_unique(array_column($answers, 0)) === [200], 'пять нажатий сразу: один сайт, один проект, один чат', $answers);
     $site = $new()[0];
     $deal = (new Query())->from('{{%cms_deal}}')->where(['id' => $site['cms_deal_id']])->one();
-    $ok($site['kind'] === 'quick' && (int)$deal['cms_user_id'] === $anna && $deal['end_at'] === null && (float)$deal['amount'] === 0.0, 'сайт сразу записан на клиента; у его услуги нет ни срока, ни цены', $deal);
+    $ok($site['kind'] === 'quick' && (int)$deal['cms_user_id'] === $anna && $deal['end_at'] === null && (float)$deal['amount'] === 19990.0, 'сайт сразу записан на клиента; у его услуги цена года и нет срока', $deal);
     $chat = $http('/ai-panel/api?op=history&chat=' . $chats[0]);
     $ok($chat['json']['brief']['ready'] === true && $chat['json']['project']['id'] === $projects[0] && $chat['json']['project']['target']['record'] === (int)$site['id'] && $chat['json']['run'] === null, 'чат с готовым брифом, поручения нет', $chat['json']['project'] ?? $chat['body']);
     $page = $http('/~sxx/cms/admin-cms-lead/view?pk=' . $lead)['body'];
