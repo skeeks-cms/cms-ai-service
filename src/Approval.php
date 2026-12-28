@@ -68,7 +68,7 @@ final class Approval
     {
         return $state !== null && $state['closed'] === null && ($state['info']['development'] ?? null) === true
             // The client has the link already and the job has not come yet: from this moment it is asked.
-            && !SiteLife::given($state['kind'] . ':' . $state['record_id']);
+            && !Extension::any('handed', $state['kind'] . ':' . $state['record_id']);
     }
 
     /** What a new chat of the signed-in employee opens with in the project; for a client — ASK, as always. */

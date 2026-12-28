@@ -239,7 +239,7 @@ final class EngineCheck
         foreach (['Сегодня' => UnitAccount::format('Y-m-d', $now), 'С начала месяца' => UnitAccount::format('Y-m-01', $now)] as $title => $day) {
             $runs = (new Query())->from(ChatApi::RUN)->select(['usd' => 'SUM([[cost_usd]])', 'unpriced' => 'SUM([[cost_usd]] IS NULL AND [[tokens_input]] + [[tokens_output]] > 0)'])
                 ->where(['engine' => $engine, 'kind' => null])->andWhere(['>=', 'finished_at', (int)UnitAccount::parseDay($day)])->one();
-            $talks = $talk && SiteTalk::installed() ? (int)(new Query())->from(SiteTalk::DAY)->where(['>=', 'day', $day])->sum('spent') / 1000000 : null;
+            $talks = $talk ? Extension::first('spent', $day) : null;
             $result[] = ['title' => $title, 'total' => (float)$runs['usd'] + (float)$talks, 'talks' => $talks, 'unpriced' => (int)$runs['unpriced']];
         }
         return $result;

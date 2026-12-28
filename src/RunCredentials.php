@@ -26,7 +26,7 @@ final class RunCredentials
     /**
      * May the run have a key of the CRM: the one place that tells, asked when the run is made (ChatApi::createRun), at every
      * hand-over (RunJobHandler) and whenever the bridge reads the CRM (accessToken). Never in the mode «Подтверждать за меня»
-     * and never for a client, whoever has written the order. Nor in a project made by the brief of a guest (SiteOrders): his words are in it.
+     * and never for a client, whoever has written the order. Nor in a project an Extension has closed it in: words of a stranger are there.
      *
      * @param array $rows the run and, when it is at hand, its chat: one row of a client's is enough
      */
@@ -42,7 +42,7 @@ final class RunCredentials
         }
         foreach ($rows as $row) {
             $project = $row['ai_project_id'] ?? (isset($row['chat_id']) ? (new Query())->from(ChatApi::CHAT)->where(['id' => (int)$row['chat_id']])->select('ai_project_id')->scalar() : null);
-            if ($project && SiteOrders::ofProject((int)$project)) {
+            if ($project && Extension::any('closesCrm', (int)$project)) {
                 return false;
             }
         }

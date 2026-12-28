@@ -16,7 +16,7 @@ use skeeks\cms\ai\service\EngineCheck;
 use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\EngineLimitsView;
 use skeeks\cms\ai\service\ExecutorClient;
-use skeeks\cms\ai\service\SiteTalk;
+use skeeks\cms\ai\service\Extension;
 use skeeks\cms\ai\service\UnitAccount;
 use yii\db\Query;
 
@@ -31,6 +31,16 @@ $params['units'] = [];
 $package = (static fn(array $params): array => require dirname(__DIR__) . "/src/config/common.php")(["cmsAi" => $params]);
 Yii::$app->notifications->kinds = $package["components"]["notifications"]["kinds"] + (array)Yii::$app->notifications->kinds;
 
+/** Talks somebody else holds on the same connection. */
+final class Spender extends Extension
+{
+    public array $days = [];
+
+    public function spent(string $day): ?float
+    {
+        return (float)array_sum(array_filter($this->days, static fn(string $d): bool => $d >= $day, ARRAY_FILTER_USE_KEY));
+    }
+}
 $transaction = $db->beginTransaction();
 $checks = 0;
 $ok = static function (bool $condition, string $what, $detail = null) use (&$checks): void {
@@ -215,10 +225,8 @@ try {
     $add('claude-deepseek', 0, 1000, 10, 0.25);
     $add('claude-deepseek', 0, 1000, 10, null);
     $add('claude-deepseek', $now - $month + 5, 1000, 10, 7.0);
-    $db->createCommand()->delete(SiteTalk::DAY)->execute();
-    foreach ([UnitAccount::format('Y-m-d', $now) => 500000, UnitAccount::format('Y-m-d', $month - 7200) => 9000000] as $d => $spent) {
-        $db->createCommand()->insert(SiteTalk::DAY, ['day' => $d, 'spent' => $spent])->execute();
-    }
+    // What answers guests on the same account is told by an extension.
+    Yii::$app->params['cmsAiExtensions'] = ['kinds' => ['spender' => ['class' => Spender::class, 'days' => [UnitAccount::format('Y-m-d', $now) => 0.5, UnitAccount::format('Y-m-d', $month - 7200) => 9.0]]]];
     $m = EngineCheck::money('claude-deepseek', true, $now);
     $ok(abs($m[0]['total'] - 0.75) < 1e-9 && $m[0]['talks'] === 0.5 && $m[0]['unpriced'] === 1 && abs($m[1]['total'] - 0.75) < 1e-9, 'spent today and this month: runs and talks with guests, the last month is not in it', $m);
     if ($day !== $month) {

@@ -12,13 +12,12 @@ use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\DoorClosedException;
+use skeeks\cms\ai\service\Extension;
 use skeeks\cms\ai\service\MemoryProposal;
 use skeeks\cms\ai\service\SiteBrief;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\ProjectTargets;
 use skeeks\cms\ai\service\Reverts;
-use skeeks\cms\ai\service\SiteRequests;
-use skeeks\cms\ai\service\SiteTalk;
 use skeeks\cms\ai\service\Workspace;
 use skeeks\cms\oauth2\models\CmsOauthAccessToken;
 use Yii;
@@ -36,7 +35,7 @@ use yii\web\UploadedFile;
  *
  *   GET|POST /ai-client/<operation>?profile=<key>   Authorization: Bearer <the person's key for this resource> (ClientSite)
  *
- * OPERATIONS is the whole list: what is not named here a client cannot call, however many operations the service gets. The profile
+ * OPERATIONS and the operations of extensions (Extension::operations) are the whole list: what is not named a client cannot call, however many operations the service gets. The profile
  * comes with every request and is checked by Clients::open(); from there on the service works in that profile and checks every number
  * itself. There is no browser session and no cookie: a page of another site cannot make a request of the person.
  */
@@ -47,8 +46,6 @@ final class ClientApiController extends Controller
         'profiles' => ['GET', false], 'logout' => ['POST', false],
         // The only one for a person the door is closed to: it makes a deal and reads nothing (ClientRequests).
         'request' => ['POST', false],
-        // The brief of a guest's talk from the person he has signed in as: nor is the door asked (SiteTalk::person, sendAs).
-        'talk-person' => ['GET', false], 'talk-send' => ['POST', false],
         // Chats.
         'sidebar' => ['GET', true], 'search' => ['GET', true], 'new' => ['GET', true], 'chat' => ['GET', true], 'events' => ['GET', true], 'usage' => ['GET', true], 'attachment' => ['GET', true],
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
@@ -62,9 +59,6 @@ final class ClientApiController extends Controller
         'project-create' => ['POST', true], 'project-update' => ['POST', true], 'project-archive' => ['POST', true], 'project-unarchive' => ['POST', true], 'project-delete' => ['POST', true],
         'project-restore' => ['POST', true], 'project-member-add' => ['POST', true], 'project-member-remove' => ['POST', true], 'project-site' => ['POST', true], 'project-settings-save' => ['POST', true],
     ];
-    /** The operations without a person's key: of the site itself, for its guest (SiteRequests, SiteTalk). */
-    private const SITE_REQUEST = 'site-request';
-    private const SITE_TALK = 'site-talk';
     /** A JSON body; files come apart from it. */
     private const BODY = 262144;
     /** A file uploaded into a project or a draft, as in the window of an employee. */
@@ -88,13 +82,14 @@ final class ClientApiController extends Controller
             Yii::$app->user->enableAutoLogin = false;
             // The site's own components have looked for a session before us; nothing of it goes back.
             $response->cookies->removeAll();
-            if ($op === self::SITE_REQUEST || $op === self::SITE_TALK) {
-                return $this->siteRequest($op);
+            $added = Extension::merged('operations')[$op] ?? null;
+            if ($added !== null && $added[1] === Extension::SITE) {
+                return $this->ofSite($added[2]);
             }
             $this->token = ClientSite::token(Yii::$app->request->headers->get('Authorization'));
             Yii::$app->user->setIdentity($this->token->cmsUser);
             $this->token->touchLastUsed();
-            [$method, $profile] = self::OPERATIONS[$op] ?? throw new NotFoundHttpException('Нет такой операции.');
+            [$method, $profile] = self::OPERATIONS[$op] ?? ($added !== null ? [$added[0], $added[1] === Extension::PROFILE] : throw new NotFoundHttpException('Нет такой операции.'));
             if (!ClientSite::allows($this->token, $op)) {
                 throw new NotFoundHttpException('Нет такой операции.');
             }
@@ -108,6 +103,9 @@ final class ClientApiController extends Controller
                 }
                 Clients::open($key);
             }
+            if (!isset(self::OPERATIONS[$op])) {
+                return $added[2]($method === 'GET' ? Yii::$app->request->get() : $this->body());
+            }
             return $method === 'GET' ? $this->read($op) : $this->change($op);
         } catch (HttpException $e) {
             if ($e->statusCode === 401) {
@@ -120,28 +118,26 @@ final class ClientApiController extends Controller
         }
     }
 
-    /** A request or a talk of a guest: there is no person, the site itself is told by its secret. A request makes a deal and reads nothing, a talk is opened by its own key. */
-    private function siteRequest(string $op): array
+    /** An operation of a site of an extension: there is no person, the extension knows the site by its secret before it asks for the body. */
+    private function ofSite(callable $operation): array
     {
         if (!Yii::$app->request->isPost) {
             throw new MethodNotAllowedHttpException('Метод не подходит для этой операции.');
         }
-        SiteRequests::authorize(Yii::$app->request->headers->get('Authorization'));
-        if ($op === self::SITE_TALK) {
+        return $operation(Yii::$app->request->headers->get('Authorization'), fn(): array => $this->body(), function (): ?array {
             // A file comes beside the same JSON, as with a message of a client.
-            if ($file = UploadedFile::getInstanceByName('file')) {
-                if ($file->error !== UPLOAD_ERR_OK) {
-                    throw new HttpException(in_array($file->error, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 413 : 503, 'Файл не загрузился. Повторите или приложите файл поменьше.');
-                }
-                $data = $this->fields();
-                // The key of the talk and the name of the file must not get into a journal with the variables of a request.
-                $_POST = $_FILES = [];
-                return SiteTalk::file($data, is_string($data['file'] ?? null) ? $data['file'] : '', $file->tempName);
+            $file = UploadedFile::getInstanceByName('file');
+            if (!$file) {
+                return null;
             }
-            return SiteTalk::run($this->body());
-        }
-        SiteRequests::create($this->body());
-        return ['accepted' => true];
+            if ($file->error !== UPLOAD_ERR_OK) {
+                throw new HttpException(in_array($file->error, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 413 : 503, 'Файл не загрузился. Повторите или приложите файл поменьше.');
+            }
+            $data = $this->fields();
+            // The words of the request and the name of the file must not get into a journal with its variables.
+            $_POST = $_FILES = [];
+            return [$data, $file];
+        });
     }
 
     /** {error, code}: words for the person and a code for the site; technical words never leave (ClientText). */
@@ -162,8 +158,6 @@ final class ClientApiController extends Controller
             case 'profiles':
                 $user = Yii::$app->user->identity;
                 return ['person' => ['id' => (int)$user->id, 'name' => trim((string)$user->displayName)], 'profiles' => Clients::profiles()];
-            case 'talk-person':
-                return SiteTalk::person(Yii::$app->user->identity);
             case 'sidebar':
                 return ChatList::sidebar($optional('recent') ?? ChatList::RECENT);
             case 'search':
@@ -229,8 +223,6 @@ final class ClientApiController extends Controller
                 $profile = Yii::$app->request->get('profile');
                 ClientRequests::create($data, is_string($profile) ? $profile : null);
                 return ['accepted' => true];
-            case 'talk-send':
-                return SiteTalk::sendAs($data, Yii::$app->user->identity);
             case 'message':
                 $files = array_map(static function (UploadedFile $f): array {
                     if ($f->error !== UPLOAD_ERR_OK) {

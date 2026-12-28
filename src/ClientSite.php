@@ -26,12 +26,6 @@ use yii\web\UnauthorizedHttpException;
 final class ClientSite
 {
     public const CLIENT_ID = 'skeeks-ai-site';
-    /** The page «SkeekS Сайт» (skeeks-site.ru): an installation of its own, so a number and a secret of its own. */
-    public const SITE_CLIENT_ID = 'skeeks-site';
-    /** Our own sites with the chat: the constant clients of this package, number => name. No other client opens the interface. */
-    public const CLIENTS = [self::CLIENT_ID => 'SkeekS AI', self::SITE_CLIENT_ID => 'SkeekS Сайт'];
-    /** All a key given to the page «SkeekS Сайт» opens (ClientApiController). */
-    public const SITE_OPERATIONS = ['talk-person', 'talk-send', 'logout'];
     public const RESOURCE = 'skeeks-ai';
     public const ROUTE = '/ai-client';
     public const SCOPE = 'skeeks-ai.chat';
@@ -46,22 +40,10 @@ final class ClientSite
      * (RunCredentials::allowed); the words about employees are the ones of the chat window (cms-ai-client, client.js);
      * «Выйти» of the site withdraws the keys of the session (logout()).
      *
-     * The page «SkeekS Сайт» has words of its own: a key given to it does only what SITE_OPERATIONS name (allows()), whoever the person is.
-     * Its addresses — cmsAi.client.siteTalk.redirectUris.
+     * $own — words and addresses of an application of an Extension, over these: a key given to it does only what its `operations` name (allows()), whoever the person is.
      */
-    public static function ownApp(array $params, string $id = self::CLIENT_ID): array
+    public static function ownApp(array $params, array $own = []): array
     {
-        $own = $id === self::SITE_CLIENT_ID ? [
-            'title' => 'Войти, чтобы отправить бриф сайта',
-            'access' => [
-                'Сайт {site} узнает ваше имя и увидит часть вашего телефона и почты, чтобы показать, куда мы ответим.',
-                'По вашей кнопке он передаст бриф сайта сотрудникам SkeekS от вашего имени, вместе с телефоном и почтой из учётной записи {server}.',
-                'К другим данным {server} у сайта доступа не будет.',
-            ],
-            'notes' => [],
-            'revoke' => 'Вход нужен только для отправки: сайт закроет его сам, когда бриф уйдёт. Закрыть раньше можно в профиле {server}, раздел «Подключённые приложения».',
-            'redirectUris' => array_values(array_filter(array_map('strval', (array)($params['cmsAi']['client']['siteTalk']['redirectUris'] ?? [])))),
-        ] : [];
         return $own + [
             'title' => 'Войти в SkeekS AI',
             'access' => [
@@ -78,6 +60,12 @@ final class ClientSite
         ];
     }
 
+    /** Sites whose keys open the interface: number => [name, operations — the only ones, null — all]. Ours and those of the extensions; no other client opens it. */
+    public static function apps(): array
+    {
+        return [self::CLIENT_ID => ['name' => 'SkeekS AI', 'operations' => null]] + Extension::merged('apps');
+    }
+
     public static function resourceUri(): string
     {
         return rtrim(Url::to([self::ROUTE], true), '/');
@@ -89,16 +77,17 @@ final class ClientSite
         $token = preg_match('/^Bearer\s+(\S+)$/iD', (string)$authorization, $m) ? CmsOauthAccessToken::findActiveByToken($m[1]) : null;
         // A token without a resource is of the time before resources: it is for REST and MCP only.
         if (!$token || !$token->resource || !$token->isForResource(self::resourceUri()) || !$token->hasScope(self::SCOPE)
-            || !$token->client || !isset(self::CLIENTS[$token->client->client_id]) || !(int)$token->client->is_active || !$token->cmsUser || !$token->cmsUser->is_active) {
+            || !$token->client || !isset(self::apps()[$token->client->client_id]) || !(int)$token->client->is_active || !$token->cmsUser || !$token->cmsUser->is_active) {
             throw new UnauthorizedHttpException('Войдите снова.');
         }
         return $token;
     }
 
-    /** May the key do this: one of the page «SkeekS Сайт» only tells who the person is and sends his brief — no chat, no units, even when the door is open to him. */
+    /** May the key do this: one of an application of an Extension opens only what it is for, even when the door is open to the person. «Выйти» is everybody's. */
     public static function allows(CmsOauthAccessToken $token, string $operation): bool
     {
-        return $token->client->client_id !== self::SITE_CLIENT_ID || in_array($operation, self::SITE_OPERATIONS, true);
+        $only = self::apps()[$token->client->client_id]['operations'] ?? null;
+        return $only === null || $operation === 'logout' || in_array($operation, $only, true);
     }
 
     /** «Выйти»: this session of the person — its keys, the ones to renew it included; his other sessions go on. */
@@ -117,7 +106,7 @@ final class ClientSite
 
     public static function client(string $id = self::CLIENT_ID): ?CmsOauthClient
     {
-        return isset(self::CLIENTS[$id]) ? CmsOauthClient::find()->andWhere(['client_id' => $id])->one() : null;
+        return isset(self::apps()[$id]) ? CmsOauthClient::find()->andWhere(['client_id' => $id])->one() : null;
     }
 
     /**
@@ -128,8 +117,8 @@ final class ClientSite
      */
     public static function save(?array $redirectUris, bool $newSecret, string $id = self::CLIENT_ID): ?string
     {
-        if (!isset(self::CLIENTS[$id])) {
-            throw new InvalidArgumentException('Нет такого сайта: ' . $id . '. Есть: ' . implode(', ', array_keys(self::CLIENTS)) . '.');
+        if (!isset(self::apps()[$id])) {
+            throw new InvalidArgumentException('Нет такого сайта: ' . $id . '. Есть: ' . implode(', ', array_keys(self::apps())) . '.');
         }
         $client = self::client($id);
         if ($redirectUris === null && !$client) {
@@ -142,7 +131,7 @@ final class ClientSite
                 throw new InvalidArgumentException('Адрес возврата должен начинаться с https:// и быть без логина и решётки: ' . $uri);
             }
         }
-        $client ??= new CmsOauthClient(['client_id' => $id, 'name' => self::CLIENTS[$id], 'created_at' => time(), 'is_active' => 1]);
+        $client ??= new CmsOauthClient(['client_id' => $id, 'name' => self::apps()[$id]['name'], 'created_at' => time(), 'is_active' => 1]);
         $secret = $client->isNewRecord || $newSecret ? Yii::$app->security->generateRandomString(48) : null;
         if ($redirectUris !== null) {
             $client->redirect_uris = Json::encode(array_values(array_unique($redirectUris)));

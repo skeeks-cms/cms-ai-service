@@ -24,7 +24,7 @@ class ClientsController extends Controller
     public ?string $redirect = null;
     /** Make another secret; the former one stops at once. */
     public bool $newSecret = false;
-    /** Which of our sites: a number of ClientSite::CLIENTS. */
+    /** Which of our sites: a number of ClientSite::apps(). */
     public string $client = ClientSite::CLIENT_ID;
 
     public function options($actionID)

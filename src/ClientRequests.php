@@ -103,7 +103,7 @@ final class ClientRequests
         return $type === CmsLead::SOURCE_API && preg_match('/^' . preg_quote(self::REF, '/') . '([1-9][0-9]{0,9}):[A-Za-z0-9_-]{16,64}$/D', $ref, $m) ? (int)$m[1] : null;
     }
 
-    /** The consent as it is kept in the deal; the time is ours. Without it there is no request. SiteRequests uses it too, with text() and executor(). */
+    /** The consent as it is kept in the deal; the time is ours. Without it there is no request. Extensions use it too, with text(), contacts() and executor(). */
     public static function consent($consent): array
     {
         $document = is_array($consent) ? self::text($consent['document'] ?? '', 300) : '';

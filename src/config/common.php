@@ -13,12 +13,6 @@ use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
 use skeeks\cms\ai\service\SiteBrief;
-use skeeks\cms\ai\service\SiteHandovers;
-use skeeks\cms\ai\service\SiteHandoverSource;
-use skeeks\cms\ai\service\SiteLife;
-use skeeks\cms\ai\service\SitePaid;
-use skeeks\cms\ai\service\SiteTalk;
-use skeeks\cms\ai\service\SiteTalkJobHandler;
 use skeeks\cms\ai\service\CrmLinkKind;
 use skeeks\cms\ai\service\EngineCheck;
 use skeeks\cms\ai\service\EngineCheckJobHandler;
@@ -36,13 +30,12 @@ use skeeks\cms\ai\service\UnitJobHandler;
 use skeeks\cms\ai\service\UnitMaintenance;
 
 $config = [
-    // Bills of sites made by requests (SitePaid): payments are stored by the web, by jobs and by the console.
-    'bootstrap' => [SitePaid::class],
     // Yii Config gives the params group to config files only: carry cmsAi into Yii::$app->params.
     // cmsAiLinks.kinds — records a project can be linked to (ProjectLinks): the CRM's own here, another package adds its kind
     // in params of its config; `false` in the project's params takes one away.
     // cmsAiTargets.kinds — sites a project can manage (ProjectTargets): none here, the package of the sites adds its kind.
-    'params' => ['cmsAi' => $params['cmsAi'] ?? [], 'cmsAiTargets' => ['kinds' => $params['cmsAiTargets']['kinds'] ?? []], 'cmsAiLinks' => ['kinds' => ($params['cmsAiLinks']['kinds'] ?? []) + CrmLinkKind::config()]],
+    // cmsAiExtensions.kinds — what other packages add to SkeekS AI (Extension).
+    'params' => ['cmsAi' => $params['cmsAi'] ?? [], 'cmsAiExtensions' => ['kinds' => $params['cmsAiExtensions']['kinds'] ?? []], 'cmsAiTargets' => ['kinds' => $params['cmsAiTargets']['kinds'] ?? []], 'cmsAiLinks' => ['kinds' => ($params['cmsAiLinks']['kinds'] ?? []) + CrmLinkKind::config()]],
     'components' => [
         // Rights of SkeekS AI: rbac/init creates them and gives them to administrators.
         'authManager' => [
@@ -67,11 +60,6 @@ $config = [
         ],
     ],
 ];
-
-// «Передать клиенту»: the ready site of a deal is one more thing the common window «Отправить клиенту» sends. Only beside a version that knows such things.
-if (interface_exists(\skeeks\cms\communication\send\SendWindowInterface::class)) {
-    $config['components']['communication']['sendables'][SiteHandovers::TYPE] = SiteHandoverSource::class;
-}
 
 // The burn of terms that are over and the warnings of unit accounts (UnitMaintenance): only where the project set up
 // units (params cmsAi.units), installation-wide, one at a time, on maintenance.
@@ -104,23 +92,8 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
         'scopeLabels' => [ClientSite::SCOPE => ['group' => 'SkeekS AI', 'title' => 'Чат SkeekS AI']],
         // The site is the owner's own: its sign-in gets the short consent screen (ClientSite::ownApp). A sign-in server that
         // does not know `ownApps` yet ignores nothing here by accident: the pair is released together (composer.json).
-        'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params), ClientSite::SITE_CLIENT_ID => ClientSite::ownApp($params, ClientSite::SITE_CLIENT_ID)],
+        'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params)],
     ];
-    // Sites made by requests: the end of a term, and bills that need an employee (SiteLife, SitePaid).
-    $config['components']['notifications']['kinds'][SiteLife::KIND_TERM] = ['name' => 'SkeekS Сайт: скоро отключится, пора удалить', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
-    $config['components']['notifications']['kinds'][SiteLife::KIND_PAID] = ['name' => 'SkeekS Сайт: оплата требует внимания', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
-    // Talks with guests of skeeks-site.ru live for a day (SiteTalk). Off or on, what is over is removed.
-    $config['components']['jobRegistry']['types'][SiteTalk::JOB_TYPE] = [
-        'type' => SiteTalk::JOB_TYPE, 'handler' => SiteTalkJobHandler::class, 'queue' => 'maintenance',
-        'title' => 'SkeekS Сайт: разговоры старше суток, сроки и оплата сайтов', 'maxAttempts' => 1, 'idempotent' => true,
-        'timeout' => 120, 'leaseSeconds' => 150, 'overlapPolicy' => 'skip',
-        'permission' => \skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS,
-        'resourceKey' => static function () { return SiteTalk::JOB_TYPE; },
-        'dedupKey' => static function () { return SiteTalk::JOB_TYPE; },
-    ];
-    if (class_exists(\skeeks\cms\agent\CmsAgentComponent::class)) {
-        $config['components']['cmsAgent']['jobs'][SiteTalk::JOB_TYPE] = ['jobType' => SiteTalk::JOB_TYPE, 'name' => 'SkeekS Сайт: разговоры старше суток, сроки и оплата сайтов', 'interval' => 600];
-    }
     $config['components']['notifications']['kinds'][Gifts::KIND_LIMIT] = ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
 }
 

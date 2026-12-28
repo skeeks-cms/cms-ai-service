@@ -48,7 +48,7 @@ abstract class TargetKind extends BaseObject
 
     /**
      * The site as its client will see it, whoever asks: `url` — for people, `reason` — why it cannot be shown to him now, a sentence for the employee; null — it can.
-     * $ask — also open the site and see that it answers (a few seconds), otherwise by the CRM's own data only. SiteHandovers asks before the link is given to the client.
+     * $ask — also open the site and see that it answers (a few seconds), otherwise by the CRM's own data only. Asked before the link is given to the client.
      *
      * @return array{url:string,reason:?string}
      */
@@ -57,13 +57,13 @@ abstract class TargetKind extends BaseObject
         return ['url' => '', 'reason' => 'Сайты этого вида клиенту отсюда не передают.'];
     }
 
-    /** The client has got the link to the site for the first time (SiteLife): it is nobody's no more, `development` of describe() is over. */
+    /** The client has got the link to the site for the first time: it is nobody's no more, `development` of describe() is over. */
     public function given(int $id): void
     {
     }
 
     /**
-     * What will be gone with the site, for the window of its removal (SiteRemoval): `what` — lines of a list, `reason` — why it cannot be removed now. Null — the employee has no
+     * What will be gone with the site, for the window of its removal: `what` — lines of a list, `reason` — why it cannot be removed now. Null — the employee has no
      * right to remove it, or sites of this kind are not removed from here.
      *
      * @return array{what:string[],reason:?string}|null
@@ -162,7 +162,7 @@ abstract class TargetKind extends BaseObject
         return [];
     }
 
-    // ---------- a new site for a client (SiteOrders); a kind without them is only chosen ----------
+    // ---------- a new site for a client (for an Extension); a kind without them is only chosen ----------
 
     /** May the employee make a site of this kind: `domain` — what follows the code in its address; null — no. */
     public function makes(int $user): ?array

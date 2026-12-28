@@ -57,7 +57,10 @@ $fail = static function (string $what) {
 $aiTables = static fn(yii\db\Connection $db): array => $db->createCommand("SHOW TABLES LIKE 'cms\\_ai\\_%'")->queryColumn();
 $schemaOf = static function (yii\db\Connection $db, string $table): string {
     $sql = (string)$db->createCommand("SHOW CREATE TABLE `$table`")->queryOne()['Create Table'];
-    return preg_replace('/ AUTO_INCREMENT=\d+/', '', $sql);
+    // The order of columns depends on when each was added; a package that extends this one may have columns of its own here (cms-skeeks-site: site_set).
+    $lines = array_filter(array_map(static fn(string $l): string => rtrim(trim($l), ','), explode("\n", preg_replace('/ AUTO_INCREMENT=\d+/', '', $sql))), static fn(string $l): bool => !str_starts_with($l, '`site_set`'));
+    sort($lines);
+    return implode("\n", $lines);
 };
 $migrate = static function (string $action, array $args = [], string $db = 'aiTestDb') use ($path, $history): int {
     ob_start();
@@ -252,6 +255,8 @@ try {
     sort($standTables);
     sort($cleanTables);
     $checks++;
+    // The stand may have a package that extends this one, with its own tables; none of them is made here.
+    $standTables = array_values(array_filter($standTables, static fn(string $table): bool => in_array($table, $cleanTables, true) || !str_contains($table, 'cms_ai_site_')));
     if ($standTables !== $cleanTables) {
         $fail('Tables differ: stand ' . implode(',', $standTables) . ' / clean ' . implode(',', $cleanTables));
     }

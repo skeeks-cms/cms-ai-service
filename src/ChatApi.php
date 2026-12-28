@@ -1104,7 +1104,7 @@ final class ChatApi
     }
 
     /**
-     * @internal of this package: a chat of the signed-in employee begun by the program, without a run (SiteOrders). Inside a transaction of the caller.
+     * @internal of this package: a chat of the signed-in employee begun by the program, without a run (for an Extension). Inside a transaction of the caller.
      *
      * @param array<int,array{0:string,1:string}> $messages [role, text], the first one first
      */
@@ -1138,7 +1138,7 @@ final class ChatApi
         if ($space !== null && $confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site') {
             throw new ConflictHttpException('Это действие выполнить нельзя.');
         }
-        if ($confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site' && SiteOrders::ofProject((int)$chat['ai_project_id'])) {
+        if ($confirmation !== null && ($confirmation['target']['kind'] ?? '') !== 'site' && Extension::any('closesCrm', (int)$chat['ai_project_id'])) {
             throw new ConflictHttpException('В проекте по брифу клиента помощник работает только с сайтом. Для CRM начните чат вне этого проекта.');
         }
         $mode = ['space_deal_id' => $space, 'approval' => $auto ? Approval::AUTO : null];
