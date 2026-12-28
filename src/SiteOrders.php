@@ -244,6 +244,7 @@ final class SiteOrders
                 }
             }
         }
+        SiteLife::register($id);
         // 2. Its project — made together with the site, or now — and the link with the deal.
         if ($row['ai_project_id'] === null) {
             $project = (int)ProjectTargets::create((string)$row['target'])['id'];

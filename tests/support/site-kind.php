@@ -58,6 +58,28 @@ final class TestSiteTarget extends TargetKind
         return isset(self::$services[$id]) ? [['cms_deal', self::$services[$id]]] : [];
     }
 
+    /** Sites the client has got; removals asked for: [site, employee, end]. */
+    public static array $given = [];
+    public static array $removed = [];
+
+    public function given(int $id): void
+    {
+        self::$given[] = $id;
+        unset(self::$sites[$id]['development']);
+    }
+
+    public function removal(int $id, int $user): ?array
+    {
+        $site = $this->site($id);
+        return $site && in_array($user, $site['users'], true) ? ['what' => ['страницы и база', 'адрес сайта: ' . $site['name']], 'reason' => null] : null;
+    }
+
+    public function remove(int $id, int $user, int $end): void
+    {
+        self::$removed[] = [$id, $user, $end];
+        unset(self::$sites[$id]);
+    }
+
     public function open(int $id, bool $ask = false): array
     {
         $site = $this->site($id);

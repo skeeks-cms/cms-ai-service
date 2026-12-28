@@ -57,6 +57,31 @@ abstract class TargetKind extends BaseObject
         return ['url' => '', 'reason' => 'Сайты этого вида клиенту отсюда не передают.'];
     }
 
+    /** The client has got the link to the site for the first time (SiteLife): it is nobody's no more, `development` of describe() is over. */
+    public function given(int $id): void
+    {
+    }
+
+    /**
+     * What will be gone with the site, for the window of its removal (SiteRemoval): `what` — lines of a list, `reason` — why it cannot be removed now. Null — the employee has no
+     * right to remove it, or sites of this kind are not removed from here.
+     *
+     * @return array{what:string[],reason:?string}|null
+     */
+    public function removal(int $id, int $user): ?array
+    {
+        return null;
+    }
+
+    /**
+     * Removes the site for good, itself or by a job. $end — the end of its service the employee has decided by: right before anything is removed the kind looks at the service again and
+     * removes nothing if it is another or has not come. \RuntimeException with words for the employee — refused.
+     */
+    public function remove(int $id, int $user, int $end): void
+    {
+        throw new \RuntimeException('Сайты этого вида отсюда не удаляют.');
+    }
+
     /**
      * The same as describe() for a client's SkeekS AI service (cms_deal, its number): the record when it belongs to that very client —
      * the company or the person of the service. Whether the studio has opened it to the service is not asked here (Clients::openSite), so

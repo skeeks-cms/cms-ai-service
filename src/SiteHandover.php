@@ -27,7 +27,7 @@ final class SiteHandover implements SendableInterface, SendWindowInterface
 
     public function getSendText(): string
     {
-        return SiteHandoverWords::text($this->asked()['free']['until']);
+        return SiteHandoverWords::text($this->asked()['url'], $this->asked()['free']['until']);
     }
 
     public function getSendButton(): string

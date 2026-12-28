@@ -66,7 +66,9 @@ final class Approval
 
     private static function developing(?array $state): bool
     {
-        return $state !== null && $state['closed'] === null && ($state['info']['development'] ?? null) === true;
+        return $state !== null && $state['closed'] === null && ($state['info']['development'] ?? null) === true
+            // The client has the link already and the job has not come yet: from this moment it is asked.
+            && !SiteLife::given($state['kind'] . ':' . $state['record_id']);
     }
 
     /** What a new chat of the signed-in employee opens with in the project; for a client — ASK, as always. */
@@ -84,7 +86,7 @@ final class Approval
         }
         $user = (int)Yii::$app->user->id;
         $chosen = (new Query())->from(self::CHOICE)->where(['ai_project_id' => $project, 'user_id' => $user, 'record' => $state['kind'] . ':' . $state['record_id']])->select('mode')->scalar();
-        return $chosen === self::AUTO || (!$chosen && ($state['info']['development'] ?? null) === true) ? self::AUTO : self::ASK;
+        return $chosen === self::AUTO || (!$chosen && self::developing(['closed' => null] + $state)) ? self::AUTO : self::ASK;
     }
 
     /** The choice of the signed-in employee, for his next chats. What he was offered anyway is no choice: it goes with the site being handed over. */

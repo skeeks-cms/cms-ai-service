@@ -10,7 +10,7 @@ use skeeks\cms\job\runtime\JobContext;
 
 /**
  * cms-ai.site-talk, every ten minutes: talks with guests of skeeks-site.ru older than a day are removed (SiteTalk::sweep), and the free days of the sites begin whose link has
- * reached the messenger or the mail server (SiteHandoverTerm::settle).
+ * reached the messenger or the mail server (SiteHandoverTerm::settle); after that — bills, notices of terms and the sites that were paid for (SiteLife::sweep).
  */
 final class SiteTalkJobHandler extends AbstractJobHandler
 {
@@ -18,6 +18,6 @@ final class SiteTalkJobHandler extends AbstractJobHandler
     {
         $removed = SiteTalk::sweep();
         $reporter->countSuccess($removed);
-        $reporter->setResult(['removed' => $removed, 'terms' => SiteHandoverTerm::settle()]);
+        $reporter->setResult(['removed' => $removed, 'terms' => SiteHandoverTerm::settle()] + SiteLife::sweep());
     }
 }

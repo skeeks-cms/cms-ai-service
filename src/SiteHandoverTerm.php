@@ -38,7 +38,8 @@ final class SiteHandoverTerm
         return (new \DateTimeImmutable('@' . $from))->setTimezone(UnitAccount::dayZone())->modify('+' . SiteHandoverWords::DAYS . ' days')->setTime(23, 59, 59)->getTimestamp();
     }
 
-    private static function service(array $row): ?CmsDeal
+    /** The service of the site of the row (`target`), as it is now. */
+    public static function service(array $row): ?CmsDeal
     {
         [$code, $id] = explode(':', (string)$row['target'] . ':');
         foreach (isset(ProjectTargets::kinds()[$code]) ? ProjectTargets::kinds()[$code]->links((int)$id) : [] as [$type, $deal]) {

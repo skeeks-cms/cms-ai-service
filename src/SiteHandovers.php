@@ -35,11 +35,11 @@ final class SiteHandovers
         return interface_exists(SendWindowInterface::class) && Yii::$app->has('communication') && SiteOrders::installed();
     }
 
-    /** Has the deal a site and may it be given: `url`, `reason` — why not, `handed` — [at, by, state, failed, unknown], `free` — SiteHandoverTerm::of(). $ask — also ask the site itself, a few seconds. */
+    /** Has the deal a site and may it be given: `url`, `reason` — why not, `handed` — [at, by, state, failed, unknown], `free` — SiteHandoverTerm::of(), `off` — the reason is that of the site itself, it does not work now. $ask — also ask the site itself, a few seconds. */
     public static function state(CmsLead $lead, bool $ask = false): array
     {
         $row = SiteOrders::row((int)$lead->id);
-        $state = ['url' => '', 'reason' => null, 'handed' => $row ? self::handed($row) : null, 'free' => $row ? SiteHandoverTerm::of($row) : ['until' => null, 'since' => null, 'why' => null]];
+        $state = ['url' => '', 'reason' => null, 'off' => false, 'handed' => $row ? self::handed($row) : null, 'free' => $row ? SiteHandoverTerm::of($row) : ['until' => null, 'since' => null, 'why' => null]];
         if (!$row || $row['target'] === null || !$row['ai_project_id']) {
             return ['reason' => $row ? 'Сайт ещё создаётся: нажмите «Продолжить создание» в блоке «Бриф сайта».' : 'Сайта ещё нет: его собирают из блока «Бриф сайта».'] + $state;
         }
@@ -49,7 +49,7 @@ final class SiteHandovers
         [$code, $id] = explode(':', (string)$row['target']);
         $kind = ProjectTargets::kinds()[$code] ?? null;
         $site = $kind ? $kind->open((int)$id, $ask) : ['url' => '', 'reason' => 'Сайты этого вида сейчас не подключены.'];
-        return ['url' => (string)$site['url'], 'reason' => $site['reason'] ?? ((string)$site['url'] === '' ? 'У сайта нет адреса.' : null)] + $state;
+        return ['url' => (string)$site['url'], 'reason' => $site['reason'] ?? ((string)$site['url'] === '' ? 'У сайта нет адреса.' : null), 'off' => $site['reason'] !== null] + $state;
     }
 
     private static function handed(array $row): ?array
@@ -110,6 +110,7 @@ final class SiteHandovers
             $until = $told ?? SiteHandoverTerm::of($row)['until'];
             self::mark((int)$lead->id, (int)Yii::$app->user->id, $handed && $handed['unknown'] ? (int)$row['handed_message_id'] : null, $until);
             SiteHandoverTerm::start((int)$lead->id);
+            SiteLife::givenNow($row);
             return null;
         });
     }
@@ -136,12 +137,17 @@ final class SiteHandovers
         }
         $state = self::state($lead);
         $handed = $state['handed'];
+        // What the row of the term says is not said twice.
+        $row = SiteOrders::row((int)$lead->id);
+        $life = $row && $row['target'] !== null ? SiteLife::cardRow($lead, $row) : '';
+        $free = $handed && ($life === '' || $state['free']['since'] === null || $state['free']['until'] !== null || (int)SiteHandoverTerm::service($row)->end_at <= time()) ? SiteHandoverTerm::told($state) : '';
         return UnitCrmActions::row('globe', 'Готовый сайт', $handed ? ($handed['failed'] ? 'Не дошёл до клиента' : ($handed['unknown'] ? 'Неизвестно, дошёл ли до клиента' : 'Передан клиенту')) : ($state['reason'] === null ? 'Можно передать' : 'Пока не передать'),
-                implode(' ', array_filter([$handed ? self::told($handed) . '.' : '', $handed ? SiteHandoverTerm::told($state) : '', (string)$state['reason']])))
+                implode(' ', array_filter([$handed ? self::told($handed) . '.' : '', $free, $handed && $life !== '' && $state['off'] ? '' : (string)$state['reason']])))
             . ($state['reason'] !== null ? '' : Html::a(CrmContactBlockWidget::icon('send', 16) . ' ' . Html::encode($handed ? 'Передать ещё раз' : 'Передать клиенту'), '#',
                 ['class' => 'sx-contact-add', 'data-pjax' => '0', 'aria-haspopup' => 'dialog', 'onclick' => MailUi::sendOnClick(self::TYPE . ':' . (int)$lead->id, $lead)])
                 . (!$handed || (!$handed['failed'] && !$handed['unknown']) ? '' : Html::a(CrmContactBlockWidget::icon('check', 16) . ' ' . ($handed['unknown'] ? 'Сообщение дошло' : 'Передал сам'), self::byHandUrl((int)$lead->id),
-                    ['class' => 'sx-contact-add', 'data-pjax' => '0', 'data-method' => 'post', 'data-confirm' => SiteHandoverTerm::ask($state)])));
+                    ['class' => 'sx-contact-add', 'data-pjax' => '0', 'data-method' => 'post', 'data-confirm' => SiteHandoverTerm::ask($state)])))
+            . $life;
     }
 
     /** For the card of the brief in a chat: null — the project is not of a deal the employee sees. */
