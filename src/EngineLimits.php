@@ -307,6 +307,19 @@ final class EngineLimits
 
     // ---------- a spent limit ----------
 
+    /** The largest share of a period of the connection spent now, per cent; 0 — nothing is known. */
+    public static function spent(string $engine, ?int $now = null): float
+    {
+        $now ??= time();
+        $shares = [0.0];
+        foreach (self::rows($engine) as $row) {
+            if ((int)$row['period'] !== self::REFUSAL && !self::over($row, $now)) {
+                $shares[] = (float)$row['used_percent'];
+            }
+        }
+        return max($shares);
+    }
+
     /** What closes the connection for this model now: [until, model ('' — the whole connection)], null — nothing. */
     public static function ban(string $engine, string $model = '', ?int $now = null): ?array
     {

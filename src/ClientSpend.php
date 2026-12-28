@@ -14,11 +14,9 @@ use yii\db\Query;
  *     'cmsAi' => ['client' => ['spend' => ['perDay' => 15, 'warnPercent' => 70]]]   // dollars by the prices of the catalog; no perDay — no limit
  *
  * Counted are runs of clients closed since the beginning of the day (days of the CRM), the ones the studio pays for too, plus UnitGate::estimate() for each still
- * working: many at once do not slip past. A run without a price goes by its units. Pictures are not in it: they are made by another connection.
+ * working: many at once do not slip past. A run without a price goes by its units. Pictures are not in it: they are made by another connection (ClientPictures).
  *
  * Asked where the other limits of a client are (UsageLimits::refusal): before a new order only. A repeat, a confirmation and a message added on the way go on.
- *
- * Pictures have a number of their own for the day: 'pictures' => ['perDay' => 60] (picturesLeft).
  *
  * Here is also the answer to an account without money: the supplier has said it takes no requests (EngineCheck), so an order could only fail. A check too old says nothing.
  */
@@ -74,21 +72,6 @@ final class ClientSpend
         }
         $today = self::today($now);
         return $today['spent'] + $today['reserved'] >= $limit ? self::TOMORROW : null;
-    }
-
-    /**
-     * Pictures all clients together may still have today, null — not limited. Everybody's pictures are made by the studio's own connection
-     * (skeeks-ai-runner, «Картинки»), whose limit is common with employees; a client pays for one in units (RunUnits, perImage), which does not
-     * protect that limit. Told to the executor when a run begins; the ones still working are not in it.
-     */
-    public static function picturesLeft(?int $now = null): ?int
-    {
-        $limit = ((array)(Clients::params()['pictures'] ?? []))['perDay'] ?? null;
-        if (!is_numeric($limit)) {
-            return null;
-        }
-        $made = (int)(new Query())->from(ChatApi::RUN)->where(['kind' => null])->andWhere(['not', ['space_deal_id' => null]])->andWhere(['>=', 'finished_at', self::since($now ?? time())])->sum('images');
-        return max(0, (int)$limit - $made);
     }
 
     /** No connection of the list can work: each has been told by its supplier to have no money. */

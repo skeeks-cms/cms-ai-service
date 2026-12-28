@@ -201,7 +201,7 @@ final class ChatApi
         $units = UnitGate::enabled();
         $tokens = self::showTokens();
         foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id'], 'kind' => null])->andWhere(['not in', 'status', self::ACTIVE])
-            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis', 'free', 'state'])->all() as $row) {
+            ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis', 'free', 'state', 'images'])->all() as $row) {
             $stat = &$runStats[$row['message_id']];
             // How strong a special work was made (RunWork): the studio's own business.
             if (!Space::isClient() && ($level = (json_decode((string)$row['state'], true) ?: [])['level'] ?? null)) {
@@ -224,6 +224,11 @@ final class ChatApi
                 $stat['units'] = ($stat['units'] ?? 0) + (int)$row['units'];
                 $stat['unitsEstimated'] = ($stat['unitsEstimated'] ?? false) || $row['units_basis'] === 'time';
                 $stat['unitsUnknown'] = ($stat['unitsUnknown'] ?? false) || $row['units'] === null;
+                if ((int)$row['images'] > 0 && $row['units'] !== null) {
+                    // Of these units, the pictures: the dearest part of an answer is named.
+                    $stat['images'] = ($stat['images'] ?? 0) + (int)$row['images'];
+                    $stat['imageUnits'] = $stat['images'] * RunUnits::config()['perImage'];
+                }
             }
             unset($stat);
         }

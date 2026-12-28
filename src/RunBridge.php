@@ -396,8 +396,8 @@ final class RunBridge
                     'context' => ['longFrom' => ModelCatalog::long(ModelCatalog::resolve((string)$run['engine'], (string)($run['model'] ?? '')))['from'] ?? null, 'compact' => !empty($run['compact'])],
                     // Somebody else pays for it (RunWork): what such a run may do.
                     'free' => RunWork::get()->limits($run, $chat),
-                    // Pictures left for clients today (ClientSpend): they are drawn with the studio's own connection. Null — not counted.
-                    'pictures' => Space::of($run) !== null && ($left = ClientSpend::picturesLeft()) !== null ? ['left' => $left] : null,
+                    // Pictures this run of a client may make (ClientPictures): they are drawn with the studio's own connection. Null — not counted.
+                    'pictures' => ClientPictures::forRun($run),
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentSkillFile':
                 // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.

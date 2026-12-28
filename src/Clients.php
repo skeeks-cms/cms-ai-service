@@ -28,7 +28,7 @@ use yii\web\NotFoundHttpException;
  *         'defaultModel' => 'standard',
  *         'engines' => ['claude-deepseek'],     // connections runs of clients may use at all, whatever else is set (worksOn); none named — any
  *         'spend' => ['perDay' => 15, 'warnPercent' => 70], // dollars a day for all clients, ClientSpend
- *         'pictures' => ['perDay' => 60],       // pictures a day for all clients: they are drawn with the studio's connection
+ *         'pictures' => ['perDay' => 60, 'perPerson' => 10, 'engine' => 'codex', 'stopPercent' => 60], // drawn with the studio's connection, ClientPictures
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
  *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits
  *         'parallel' => 1,                      // runs of all clients at the executor at once, the rest of it is the studio's

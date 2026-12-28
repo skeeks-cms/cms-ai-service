@@ -11,9 +11,11 @@ declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ClientModels;
+use skeeks\cms\ai\service\ClientPictures;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSpend;
 use skeeks\cms\ai\service\EngineCheck;
+use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\RunWork;
@@ -189,14 +191,48 @@ try {
     $params['client']['spend'] = ['perDay' => 'много'];
     $ok(ClientSpend::perDay() === 0.0, 'a limit that is not a number lets nothing through');
 
+    // ---------- pictures: drawn with the studio's connection, paid in units ----------
+    $as($anna, $a);
+    $params['client']['spend'] = [];
     $db->createCommand()->update(ChatApi::RUN, ['images' => 0], ['not', ['space_deal_id' => null]])->execute();
+    $balance = static fn(int $units) => $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => $units], ['cms_deal_id' => $a])->execute();
+    $balance(500000);
+    $sent = $send(['message' => 'Нарисуй']);
+    $settled();
+    $paint = $run($sent['id']);
+    $ok(ClientPictures::forRun($paint) === ['left' => 5, 'why' => 'Юнитов на картинку не хватает: на остатке 500 тыс., а нужно 100 тыс. юнитов.'], 'without numbers in the params — as many as the units allow');
+    $balance(99999);
+    $ok(ClientPictures::forRun($paint)['left'] === 0 && str_contains(ClientPictures::forRun($paint)['why'], 'не хватает'), 'a unit short of one picture: none, and it is said why');
+    $balance(5000000);
+    $params['client']['pictures'] = ['perDay' => 10, 'perPerson' => 6];
     $db->createCommand()->update(ChatApi::RUN, ['images' => 4, 'finished_at' => time()], ['id' => $fresh['id']])->execute();
     $db->createCommand()->update(ChatApi::RUN, ['images' => 9], ['id' => $own['id']])->execute();
-    $ok(ClientSpend::picturesLeft() === null, 'pictures are not counted without a number');
-    $params['client']['pictures'] = ['perDay' => 10];
-    $ok(ClientSpend::picturesLeft() === 6 && ClientSpend::picturesLeft(time() + 86400) === 10, 'pictures of clients today, not of employees');
-    $params['client']['pictures'] = ['perDay' => 3];
-    $ok(ClientSpend::picturesLeft() === 0, 'more than the number: none, never below zero');
+    $ok(ClientPictures::forRun($paint)['left'] === 2 && str_contains(ClientPictures::forRun($paint)['why'], ': 6.'), 'a person has his own number; pictures of employees are not in it');
+    $db->createCommand()->update(ChatApi::RUN, ['images' => 5, 'finished_at' => time(), 'created_by' => $new], ['id' => $other['id']])->execute();
+    $ok(ClientPictures::forRun($paint)['left'] === 1 && str_contains(ClientPictures::forRun($paint)['why'], 'на сегодня закончились'), 'the number of all clients is less: it rules');
+    $ok(ClientPictures::forRun($paint, time() + 86400)['left'] === 6, 'tomorrow — anew');
+    $db->createCommand()->update(ChatApi::RUN, ['free' => 'build'], ['id' => $other['id']])->execute();
+    $ok(ClientPictures::forRun($paint)['left'] === 2 && ClientPictures::forRun(['free' => 'build'] + $paint) === null && ClientPictures::forRun($run($own['id'])) === null, 'a site the studio pays for is neither counted nor held, an employee is not held');
+    $params['client']['pictures'] += ['engine' => 'codex', 'stopPercent' => 60];
+    $db->createCommand()->delete(EngineLimits::TABLE)->execute();
+    $ok(ClientPictures::forRun($paint)['left'] === 2, 'no figures of the connection: nothing is guessed');
+    EngineLimits::report('codex', [['window' => 300, 'usedPercent' => 59, 'resetsAt' => time() + 3600, 'at' => time()]], time());
+    $before = ClientPictures::forRun($paint)['left'];
+    EngineLimits::report('codex', [['window' => 10080, 'usedPercent' => 60, 'resetsAt' => time() + 7200, 'at' => time()]], time());
+    $ok($before === 2 && ClientPictures::forRun($paint) === ['left' => 0, 'why' => 'Создание картинок сейчас на паузе. Попробуйте позже.'], 'the studio has spent its share of the week: clients stop, employees go on');
+    $db->createCommand()->delete(EngineLimits::TABLE)->execute();
+    EngineLimits::record('codex', [], ['resetsAt' => time() + 3600], $run($own['id']));
+    $ok(EngineLimits::ban('codex') !== null && ClientPictures::forRun($paint)['left'] === 0, 'the limit is over: no pictures');
+    $after = $send(['message' => 'А теперь письмо']);
+    $ok($run($after['id'])['status'] === 'queued' && $run($after['id'])['engine'] === 'claude-key', '…and the rest of the work goes on, it is on another connection');
+    $settled();
+    $db->createCommand()->delete(EngineLimits::TABLE)->execute();
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'succeeded', 'units' => 214000, 'images' => 2], ['id' => $sent['id']])->execute();
+    $stat = ((array)ChatApi::chat($sent['chatId'])['runStats'])[$paint['message_id']];
+    $ok($stat['units'] === 214000 && $stat['images'] === 2 && $stat['imageUnits'] === 200000 && !isset($stat['tokens']), 'under the answer: the units and, of them, the pictures');
+    $params['client']['pictures'] = [];
+    $db->createCommand()->update(ChatApi::RUN, ['finished_at' => time() - 2 * 86400, 'free' => null, 'created_by' => $anna], ['id' => $other['id']])->execute();
+    $db->createCommand()->update(ChatApi::RUN, ['units' => 0], ['id' => $sent['id']])->execute();
 
     // ---------- the administrators ----------
     $told = [];
