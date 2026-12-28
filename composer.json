@@ -17,10 +17,6 @@
     "require": {
         "php": ">=8.2",
         "ext-curl": "*",
-        "ext-gd": "*",
-        "ext-xmlreader": "*",
-        "ext-zip": "*",
-        "smalot/pdfparser": "^2.11",
         "skeeks/cms": "^6.4.9.75 || dev-master",
         "skeeks/cms-backend": "^2.1 || dev-master",
         "skeeks/cms-mcp": "^1.0.14 || dev-master",
@@ -28,7 +24,7 @@
         "skeeks/cms-oauth2-server": "^1.0.5 || dev-master"
     },
     "conflict": {
-        "skeeks/cms-ai": "<1.7",
+        "skeeks/cms-ai": "<1.11",
         "skeeks/cms-communication": "<1.23",
         "skeeks/cms-hosting": "<2.31"
     },

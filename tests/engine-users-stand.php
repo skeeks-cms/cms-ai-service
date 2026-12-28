@@ -14,7 +14,6 @@ use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ClientModels;
 use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\EngineLimitsView;
-use skeeks\cms\ai\service\SiteBuild;
 use skeeks\cms\ai\service\Space;
 use yii\db\Query;
 
@@ -114,7 +113,6 @@ try {
     $params['engineUsers'] = ['mine' => [$owner, $human]];
     $ok(Space::isClient() && !in_array('mine', AiAccess::engines($human), true) && !str_contains(json_encode(ChatApi::blank(), JSON_UNESCAPED_UNICODE), 'Личн'), 'a client does not get it even when his number is in the list');
     $params['engineUsers'] = ['mine' => [$owner]];
-    $ok(SiteBuild::delay(['engine' => 'mine', 'model' => 'own-model', 'effort' => 'high']) !== null && SiteBuild::delay(['engine' => 'codex', 'model' => 'secret-fast', 'effort' => 'high']) === null, 'the first site is never built on it, whatever the settings say');
 
     // ---------- limits ----------
     $db->createCommand()->delete(EngineLimits::TABLE)->execute();

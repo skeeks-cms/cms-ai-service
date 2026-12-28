@@ -139,7 +139,7 @@ final class TestSiteTarget extends TargetKind
         unset(self::$keys[$ref]);
     }
 
-    // ---------- new sites of clients (SiteOrders); `owner` of a site — ['company' => n] or ['user' => n], `site_code` — its code ----------
+    // ---------- new sites of clients; `owner` of a site — ['company' => n] or ['user' => n], `site_code` — its code ----------
 
     /** Employees who may make sites. @var int[] */
     public static array $makers = [];

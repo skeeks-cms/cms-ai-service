@@ -221,7 +221,7 @@ final class UnitGate
             return null;
         }
         $chat = (new Query())->from(ChatApi::CHAT)->where(['id' => $run['chat_id']])->select(['site_id', 'ai_project_id'])->one() ?: [];
-        return UnitAccount::debit($accountId, $chat + $run + ['comment' => SiteBuild::comment($run)], $units);
+        return UnitAccount::debit($accountId, $chat + $run + ['comment' => RunWork::get()->comment($run)], $units);
     }
 
     /** Engines of the runs of an account still working (the acceptance reserves an estimate for each). */

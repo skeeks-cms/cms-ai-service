@@ -104,8 +104,8 @@ abstract class Extension extends BaseObject
         return null;
     }
 
-    /** For the card of a site that is ready, in the chat of its project; null — nothing. */
-    public function ready(int $project): ?array
+    /** A special work projects may be under: how it is gathered, who pays for it, what it runs on (RunWork). One for an installation: the first given is taken. */
+    public function work(): ?RunWork
     {
         return null;
     }

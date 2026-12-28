@@ -203,7 +203,7 @@ final class ChatApi
         foreach ((new Query())->from(self::RUN)->where(['chat_id' => $chat['id'], 'kind' => null])->andWhere(['not in', 'status', self::ACTIVE])
             ->select(['message_id', 'tokens_input', 'tokens_cached', 'tokens_output', 'cost_usd', 'model', 'created_at', 'finished_at', 'units', 'units_basis', 'free', 'state'])->all() as $row) {
             $stat = &$runStats[$row['message_id']];
-            // How strong a site was made (SiteLevel): the studio's own business.
+            // How strong a special work was made (RunWork): the studio's own business.
             if (!Space::isClient() && ($level = (json_decode((string)$row['state'], true) ?: [])['level'] ?? null)) {
                 $stat['level'] = (string)$level;
             }
@@ -262,12 +262,12 @@ final class ChatApi
                 'kind' => $f['kind'] ?: 'file', 'inline' => Workspace::inline($f['mime'] ?: Workspace::mime($f['name']))] + (self::expired($f) ? ['expired' => true] : []),
                 (new Query())->from(['a' => self::ATTACHMENT])->innerJoin(['m' => self::MESSAGE], 'm.id = a.message_id')
                     ->where(['m.chat_id' => $chat['id']])->select(['a.id', 'a.name', 'a.size', 'a.message_id', 'a.kind', 'a.mime', 'a.store_key', 'a.expires_at'])->orderBy('a.id')->all()),
-            'pending' => self::publicPending($pending = json_decode($chat['pending'] ?? 'null', true), $pending && Approval::enabled() && ($pending['target']['kind'] ?? '') === 'site' && SiteBrief::steps((int)($pending['messageId'] ?? 0), (int)$chat['ai_project_id'])),
+            'pending' => self::publicPending($pending = json_decode($chat['pending'] ?? 'null', true), $pending && Approval::enabled() && ($pending['target']['kind'] ?? '') === 'site' && RunWork::get()->steps((int)($pending['messageId'] ?? 0), (int)$chat['ai_project_id'])),
             'proposal' => Workspace::publicProposal($chat),
             // A record for the project's memory waiting for «Сохранить» (MemoryProposal); nothing of it in a project closed to him.
             'memoryProposal' => $open ? MemoryProposal::view($chat) : null,
-            // The brief of the project's site (SiteBrief), once the assistant has begun it.
-            'brief' => $open ? SiteBrief::view($chat) : null,
+            // What is gathered for a special work of the project (RunWork), once it has been begun.
+            'brief' => $open ? RunWork::get()->view($chat) : null,
             'run' => $run ? self::runSummary($run) : null,
             'events' => $events,
             'steps' => (object)$steps,
@@ -295,15 +295,16 @@ final class ChatApi
      * this chat is refused. His first
      * message in the personal profile makes the service and its free units (Gifts), after everything that can refuse the message itself.
      *
-     * $build — only SiteBrief::build: the order to make the site by its brief, `auto` — its changes are confirmed for the person until this run ends,
-     * `each` — every one is asked for. A build the studio pays for, and one the person has asked for with $strong, runs on the strong model of the settings (SiteBuild::strong);
-     * the chat keeps its own.
+     * $build — only of a RunWork: the order of its button, `auto` — its changes are confirmed for the person until this run ends, `each` — every one is asked for. One
+     * somebody else pays for, and one the person has asked for with $strong, runs on the engine of the work (RunWork::engine), or on the very one given in $strong; the
+     * chat keeps its own. $more — kept in the state of the run.
      *
      * @param array $files [['name' => string, 'bytes' => string]], or `path` — a local file instead of `bytes`
      */
     public static function send(array $data, array $files, ?string $build = null, bool|array $strong = false, array $more = []): array
     {
         $scope = self::scope();
+        $work = RunWork::get();
         $text = trim((string)($data['message'] ?? ''));
         $clientKey = (string)($data['clientKey'] ?? '');
         if (!preg_match('/^[A-Za-z0-9_-]{16,64}$/D', $clientKey)) {
@@ -359,23 +360,23 @@ final class ChatApi
             Space::isClient() && ClientModels::ensure($chosen['code'], $known, $projectId ?: null);
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
-            $covered = UnitGate::enabled() && SiteBuild::covers($projectId, Space::current(), $build !== null);
-            // The model an employee has chosen on the card of the brief (SiteLevel): checked there, refused here only when its limit is spent.
+            $covered = UnitGate::enabled() && $work->covers($projectId, Space::current(), $build !== null);
+            // The model an employee has chosen for the work: checked there, refused here only when its limit is spent.
             $chosen = is_array($strong) ? $strong : null;
-            $on = $chosen ?? ($build !== null && ($covered || $strong) ? SiteBuild::strong() : null);
+            $on = $chosen ?? ($build !== null && ($covered || $strong) ? $work->engine() : null);
             if ($chosen !== null) {
                 EngineLimits::ensure($chosen['engine'], $chosen['model']);
                 UnitGate::enabled() && ($covered ? UnitGate::ensurePriced($chosen['engine'], $chosen['model']) : UnitGate::accept($scope['site_id'], $known, $chosen['engine'], $chosen['model'], false, $projectId));
             } elseif ($on !== null) {
-                // Before the try is counted: the brief waits for the strong model, a weaker one never takes its place in silence.
-                if (($delay = SiteBuild::delay($on)) !== null) {
+                // Before the try is counted: the work waits for its model, a weaker one never takes its place in silence.
+                if (($delay = $work->delay($on)) !== null) {
                     throw new TooManyRequestsHttpException($delay);
                 }
                 $covered || !UnitGate::enabled() || UnitGate::accept($scope['site_id'], $known, $on['engine'], $on['model'], false, $projectId);
             } elseif (in_array($engine, self::engines($scope['owner_id']), true)) {
                 // A spent limit of the connection next: only here — an order that slips past it is closed by its job (RunJobHandler).
                 EngineLimits::ensure($engine, $model);
-                // The first site of a client is paid by the studio (SiteBuild): his balance is not asked.
+                // Somebody else pays (RunWork): his balance is not asked.
                 if (UnitGate::enabled()) {
                     $covered ? UnitGate::ensurePriced($engine, $model) : UnitGate::accept($scope['site_id'], $known, $engine, $model, false, $projectId);
                 }
@@ -391,7 +392,7 @@ final class ChatApi
         }
         $files = $stored;
         $db = Yii::$app->db;
-        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own, $build, $strong, $more) {
+        [$runId, $created] = $db->transaction(function () use ($db, $data, $scope, $text, $files, $requestKey, $model, $effort, $projectId, $own, $build, $strong, $more, $work) {
             $chatId = isset($data['chatId']) ? (int)$data['chatId'] : 0;
             if ($chatId) {
                 // Ownership first: a repeated key of another employee's chat reveals nothing.
@@ -417,8 +418,8 @@ final class ChatApi
                 }
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // Locks: the chat (above), then the account. A chat created before accounting gets its project's account now.
-                $free = $build !== null ? SiteBuild::begin($projectId, $scope['space_deal_id']) : SiteBuild::talk($projectId, $scope['space_deal_id']);
-                $on = is_array($strong) ? $strong : ($build !== null && ($free !== null || $strong) ? SiteBuild::strong() : null);
+                $free = $build !== null ? $work->begin($projectId, $scope['space_deal_id']) : $work->talk($projectId, $scope['space_deal_id']);
+                $on = is_array($strong) ? $strong : ($build !== null && ($free !== null || $strong) ? $work->engine() : null);
                 $account = $free !== null ? null : UnitGate::accept($scope['site_id'], $chat, $on['engine'] ?? (string)$chat['engine'], $on['model'] ?? $model, true, $projectId);
                 $own = UnitGate::remembered($account, $projectId);
                 if ($own !== null && (int)($chat['account_id'] ?? 0) !== $own) {
@@ -447,7 +448,7 @@ final class ChatApi
                 is_string($data['approval'] ?? null) && Approval::remember($projectId, $data['approval']);
                 UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
                 // The new chat gets the account of its project (nobody else can lock a chat not written yet).
-                $free = SiteBuild::talk($projectId, $scope['space_deal_id']);
+                $free = $work->talk($projectId, $scope['space_deal_id']);
                 $account = $free !== null ? null : UnitGate::accept($scope['site_id'], null, $engine, $model, true, $projectId);
                 $db->createCommand()->insert(self::CHAT, $scope + ['ai_project_id' => $projectId] + [
                     'engine' => $engine, 'title' => mb_substr($text, 0, 100), 'updated_at' => time(),
@@ -544,7 +545,7 @@ final class ChatApi
                 throw new ConflictHttpException('В этом чате уже выполняется поручение.');
             }
             // The action keeps waiting for its confirmation.
-            $of = SiteBuild::engineOf((int)($pending['messageId'] ?? 0)) ?? $chat;
+            $of = RunWork::get()->engineOf((int)($pending['messageId'] ?? 0)) ?? $chat;
             EngineLimits::ensure((string)$of['engine'], (string)($of['model'] ?? ''));
             $messageId = (int)($pending['messageId'] ?? 0);
             $message = (new Query())->from(self::MESSAGE)->where(['chat_id' => $chatId, 'role' => 'user'])
@@ -557,7 +558,7 @@ final class ChatApi
                 return [self::createRun($chat, (int)$message, $requestKey, $pending), true];
             }
             // «…и дальше не спрашивать»: the rest of this very build is confirmed for the person, the chat goes on asking after it.
-            if (!Approval::enabled() || ($pending['target']['kind'] ?? '') !== 'site' || !SiteBrief::steps((int)$message, (int)$chat['ai_project_id'])) {
+            if (!Approval::enabled() || ($pending['target']['kind'] ?? '') !== 'site' || !RunWork::get()->steps((int)$message, (int)$chat['ai_project_id'])) {
                 throw new ConflictHttpException('Не спрашивать дальше можно только во время сборки сайта. Подтвердите это действие отдельно.');
             }
             $record = (string)$pending['target']['record'];
@@ -640,7 +641,7 @@ final class ChatApi
             ])->execute();
             $id = (int)$db->lastInsertID;
             $db->createCommand()->update(self::CHAT, ['updated_at' => time()], ['id' => $chatId])->execute();
-            $waits = !$ours && ($run['free'] ?? null) === SiteBuild::BUILD;
+            $waits = !$ours && RunWork::get()->whole($run);
             self::event($run, 'steer', $waits ? 'Отвечу на ваше сообщение после сборки сайта' : 'Учитываю ваше сообщение', $ours ? ['brief' => $id] : null);
             return self::runSummary(self::findRun($runId));
         });
@@ -666,7 +667,7 @@ final class ChatApi
         }
         $last = end($left);
         $chat = (new Query())->from(self::CHAT)->where(['id' => $run['chat_id']])->one();
-        $free = SiteBuild::talk((int)$chat['ai_project_id'], Space::of($chat));
+        $free = RunWork::get()->talk((int)$chat['ai_project_id'], Space::of($chat));
         if (($run['free'] ?? null) !== null && $free === null && ($refusal = UnitGate::refusal((int)$chat['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? ''))['text']) !== null) {
             // Written during a build the studio pays for: the next run is his own, and he has nothing to pay with. An ordinary follow-up is never refused.
             self::assistant((int)$chat['id'], 'Сайт собран, а на ваше сообщение ответить не могу: ' . $refusal, null);
@@ -1068,7 +1069,7 @@ final class ChatApi
         // run's account in this same transaction (UnitGate::debit, `run:<run>` — a run is debited once; locks: the chat
         // held by the caller, then the account).
         $units = RunUnits::settle((int)$run['id'], $text === RunBridge::ANSWER_UNSAVED);
-        UnitGate::debit(SiteBuild::settle(self::findRun((int)$run['id']), $attachments || $proposal !== null, $pending), $units);
+        UnitGate::debit(RunWork::get()->settle(self::findRun((int)$run['id']), $attachments || $proposal !== null, $pending), $units);
         self::event($run, $status === 'succeeded' && $pending ? 'waiting' : $status,
             $pending ? 'Ждёт подтверждения.' : ['succeeded' => 'Готово.', 'failed' => 'Ошибка.', 'canceled' => 'Остановлено.'][$status] ?? $status);
         return $messageId;
@@ -1142,16 +1143,17 @@ final class ChatApi
             throw new ConflictHttpException('В проекте по брифу клиента помощник работает только с сайтом. Для CRM начните чат вне этого проекта.');
         }
         $mode = ['space_deal_id' => $space, 'approval' => $auto ? Approval::AUTO : null];
+        $work = RunWork::get();
         // The time limit of the project's runs (60 minutes by default, up to 120) counts from the delivery to the executor.
-        $limit = max(ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60, SitePasses::seconds($chat, $auto, $free === SiteBuild::BUILD));
+        $limit = max(ProjectRulesStore::runMinutes((int)$chat['ai_project_id']) * 60, $work->seconds($chat, $auto, $free !== null && $work->whole(['free' => $free])));
         // The run spends from the chat's account (a confirmation and a follow-up included: never refused, always debited).
-        $free ??= SiteBuild::inherited($messageId, $confirmation);
-        if ($confirmation !== null && ($former = SiteBuild::engineOf($messageId)) !== null) {
-            // A step of a build goes on where the build was begun.
+        $free ??= $work->inherited($messageId, $confirmation);
+        if ($confirmation !== null && ($former = $work->engineOf($messageId)) !== null) {
+            // A step of a special work goes on where it was begun.
             $on = $former;
         }
         $on ??= ['engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null];
-        $account = !UnitGate::enabled() ? null : ($free !== null ? SiteBuild::account() : UnitGate::accountFor((int)$chat['site_id'], $chat));
+        $account = !UnitGate::enabled() ? null : ($free !== null ? $work->account() : UnitGate::accountFor((int)$chat['site_id'], $chat));
         $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + ($free !== null ? ['free' => $free] : []) + [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
             'confirmation' => $confirmation === null ? null : json_encode($confirmation, JSON_THROW_ON_ERROR),
@@ -1263,8 +1265,8 @@ final class ChatApi
         if ($state === null) {
             return null;
         }
-        if ($state['refusal'] !== null && in_array($state['reason'], ['exhausted', 'reserved'], true) && SiteBuild::covers((int)($chat['ai_project_id'] ?? $project ?? 0), Space::current(), false)) {
-            // His first site: he goes on talking of it whatever his balance is.
+        if ($state['refusal'] !== null && in_array($state['reason'], ['exhausted', 'reserved'], true) && RunWork::get()->covers((int)($chat['ai_project_id'] ?? $project ?? 0), Space::current(), false)) {
+            // Somebody else pays for this talk: he goes on whatever his balance is.
             [$state['refusal'], $state['reason'], $state['free']] = [null, null, true];
         }
         $state['warning'] = $state['refusal'] === null && empty($state['free']) && $state['connected'] ? UnitNotice::warning($state) : null;

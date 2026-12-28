@@ -59,6 +59,8 @@ final class ClientSiteTarget extends skeeks\cms\ai\service\TargetKind
     public function search(string $q, int $limit, int $user, array $except = []): array { return array_diff_key(array_map(static fn($s) => $s['name'], TestSiteTarget::$sites), array_flip($except)); }
 }
 Yii::$app->params['cmsAiTargets'] = ['kinds' => ['quick_site' => ['class' => ClientSiteTarget::class]]];
+// The package alone: what others add to it their own suites check.
+Yii::$app->params['cmsAiExtensions'] = [];
 
 $dir = sys_get_temp_dir() . '/skeeks-ai-client-' . bin2hex(random_bytes(4));
 mkdir($dir, 0700);
@@ -390,8 +392,8 @@ try {
     $post = $sent()[count($sent()) - 1];
     $ok(array_column($post['body']['targets'], 'kind') === ['site'] && $post['body']['targets'][0]['url'] === 'https://romashka.sites.example', 'the run gets the key of the site and nothing else');
     $start = $bridge('agentStart', $withSite['id']);
-    $ok(array_column($start['knowledge']['skills'], 'name') === ['quick_site', 'site_build'] && !preg_match('/\bCRM\b|сотрудник/iu', implode(' ', array_column($start['knowledge']['skills'], 'body'))) && !str_contains(json_encode($start), 'secret-card'), 'the skills of the site in the words for a client');
-    $ok(str_contains((string)$bridge('agentSkillFile', $withSite['id'], ['skill' => 'site_build', 'file' => 'base.css'])['text'], '.pg{') && $bridge('agentSkillFile', $withSite['id'], ['skill' => 'site_build', 'file' => '../SKILL.md']) === ['text' => null]
+    $ok(array_column($start['knowledge']['skills'], 'name') === ['quick_site'] && !preg_match('/\bCRM\b|сотрудник/iu', implode(' ', array_column($start['knowledge']['skills'], 'body'))) && !str_contains(json_encode($start), 'secret-card'), 'the skills of the site in the words for a client');
+    $ok($bridge('agentSkillFile', $withSite['id'], ['skill' => 'site_build', 'file' => 'base.css']) === ['text' => null] && $bridge('agentSkillFile', $withSite['id'], ['skill' => 'site_build', 'file' => '../SKILL.md']) === ['text' => null]
         && $bridge('agentSkillFile', $withSite['id'], ['skill' => 'site-content', 'file' => 'base.css']) === ['text' => null], 'a sample of the skill by its name, nothing else');
     $as(1);
     $db->createCommand()->update('{{%cms_deal}}', ['is_active' => 0], ['id' => $a])->execute();

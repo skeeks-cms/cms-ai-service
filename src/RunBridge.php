@@ -42,8 +42,8 @@ final class RunBridge
     private static function notes(array $run, array &$state): array
     {
         $notes = ChatApi::undelivered($run);
-        if ($notes && ($run['free'] ?? null) === SiteBuild::BUILD) {
-            // Nothing is added to a build the studio pays for but a line of its own brief: what the person has written starts his next run.
+        if ($notes && RunWork::get()->whole($run)) {
+            // Nothing is added to such an order but a line of its own: what the person has written starts his next run.
             $ours = array_map(static fn($data) => (int)(json_decode((string)$data, true)['brief'] ?? 0), (new Query())->from(ChatApi::EVENT)->where(['run_id' => $run['id'], 'type' => 'steer'])->select('data')->column());
             $notes = array_values(array_filter($notes, static fn(array $n) => in_array((int)$n['id'], $ours, true)));
             $state['given'] = array_merge($state['given'] ?? [], array_map('intval', array_column($notes, 'id')));
@@ -361,20 +361,17 @@ final class RunBridge
                     return ['revert' => Reverts::items($run), 'cancel' => $cancel];
                 }
                 $site = RunTargets::issued((int)$run['id']);
-                $set = $site && !empty($data['brief']) && SiteBrief::byBrief($chat) ? SiteSets::forRun($run, (int)$chat['ai_project_id'], !empty($data['skillFiles'])) : SiteSets::BASE;
-                $brief = $site && !empty($data['brief']) ? SiteBrief::forRun($run, $chat, (int)$data['brief'] >= 2, $set, !empty($data['passes'])) : null;
-                // Scripts of pages: an executor that knows how, a kind of the site that judges them, the mode in which pages are written at once.
-                $scripts = $site && !empty($data['scripts']) && $brief && Approval::ofRun($run) && !empty(ProjectTargets::kinds()[$site['kind']]->scripts);
+                // A special work of the project (RunWork): what it is, the skills it is done with, may its pages have a script.
+                ['brief' => $brief, 'mode' => $mode, 'scripts' => $scripts] = RunWork::get()->start($run, $chat, $data, $site);
                 $message = (new Query())->from(ChatApi::MESSAGE)->where(['chat_id' => $chat['id'], 'id' => $run['message_id']])->select('text')->scalar();
                 return [
                     'message' => $message, 'messageId' => (int)$run['message_id'],
                     'confirmed' => json_decode($run['confirmation'] ?? 'null', true), 'state' => (object)$state, 'cancel' => $cancel,
-                    // A build of a site may run on another engine than its chat (SiteBuild::strong).
+                    // An order of a special work may run on another engine than its chat (RunWork::engine).
                     'engine' => (string)$run['engine'], 'model' => $run['model'] ?? null, 'effort' => $run['effort'] ?? null,
                     // A repeated delivery of a run the executor already started (after a crash or a restart).
                     'redelivered' => $run['status'] === 'running' && (int)$run['deliveries'] > 1,
-                    // An executor that knows of the brief says so; for an older one sites are made the former way.
-                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $brief ? 'brief' : 'kit', $set, $scripts, isset($brief['passes']) && !empty($brief['first'])), 'brief' => $brief, 'scripts' => $scripts,
+                    'knowledge' => ProjectRulesStore::forRun((int)$chat['ai_project_id'], $site['kind'] ?? null, $mode), 'brief' => $brief, 'scripts' => $scripts,
                     // What the project is and the record the chat is about, for the engine: data written by employees, never orders
                     // (skeeks-ai-runner).
                     // The project's site: its name when the run works with it, or why it is closed.
@@ -397,14 +394,14 @@ final class RunBridge
                     'audience' => Space::of($run) !== null ? 'client' : 'employee',
                     // The bound of the ordinary price of this model, for the executor to count larger calls apart; «Сжать» — for this run only.
                     'context' => ['longFrom' => ModelCatalog::long(ModelCatalog::resolve((string)$run['engine'], (string)($run['model'] ?? '')))['from'] ?? null, 'compact' => !empty($run['compact'])],
-                    // The studio pays for it (SiteBuild): nothing but the site comes out of such a run.
-                    'free' => SiteBuild::forRun($run, $chat),
+                    // Somebody else pays for it (RunWork): what such a run may do.
+                    'free' => RunWork::get()->limits($run, $chat),
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentSkillFile':
                 // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.
-                return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null, $run['site_set'] ?? null)];
+                return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], $kind = RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null, RunWork::get()->skillsOf($run, $kind))];
             case 'agentBrief':
-                return SiteBrief::report($chat, $data, SiteSets::known($run['site_set'] ?? null));
+                return RunWork::get()->report($run, $chat, $data);
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':
@@ -414,7 +411,7 @@ final class RunBridge
             case 'agentBacked':
                 return Reverts::end($run, $data);
             case 'agentHeartbeat':
-                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + SiteBrief::enough($run, $chat);
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + RunWork::get()->signals($run, $chat);
             case 'agentRelease':
                 // The executor stops gracefully: the next observation hands the run to a new delivery with this checkpoint.
                 $checkpoint = $data['checkpoint'] ?? null;
@@ -434,10 +431,10 @@ final class RunBridge
                 if ($text === '' || !preg_match('/^[a-z_]{1,24}$/D', $type)) {
                     throw new BadRequestHttpException();
                 }
-                $spent = SiteLevel::spent($run, $data['usage'] ?? null);
+                $spent = RunWork::get()->spent($run, $data['usage'] ?? null);
                 ChatApi::event($run, $type, $text . ($spent === null ? '' : '. Потрачено: ' . $spent));
                 // Only an executor that declares it reads the notes gets them; otherwise they start a follow-up run.
-                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + SiteBrief::enough($run, $chat);
+                return ['cancel' => $cancel, 'notes' => empty($data['acceptsNotes']) ? [] : self::notes($run, $state)] + RunWork::get()->signals($run, $chat);
             case 'workspaceIndex':
                 // The draft's state goes to the chat, a change of the project to the pointer; the last report stays on the run.
                 $index = self::workspaceIndex($data);
@@ -496,12 +493,12 @@ final class RunBridge
                 EngineLimits::accept($run, $data);
                 if ($status === 'failed' && is_array($data['limitReached'] ?? null)) {
                     // What was done before the refusal is in the draft, and its usage is counted as ever.
-                    if (($run['free'] ?? null) === SiteBuild::BUILD) {
+                    if (RunWork::get()->whole($run)) {
                         $state['limited'] = true;
                         $db->createCommand()->update(ChatApi::RUN, ['state' => json_encode($state, JSON_THROW_ON_ERROR)], ['id' => $run['id']])->execute();
                     }
                     $until = is_numeric($data['limitReached']['resetsAt'] ?? null) ? (int)$data['limitReached']['resetsAt'] : null;
-                    $text = ($run['free'] ?? null) === SiteBuild::BUILD ? SiteBuild::later($until !== null && $until > time() ? $until : null) : EngineLimits::refused($run, $data) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
+                    $text = RunWork::get()->whole($run) ? RunWork::get()->later($until !== null && $until > time() ? $until : null) : EngineLimits::refused($run, $data) . (empty($state['workspace']['files']) ? '' : ' Сделанное до этого сохранено в черновике чата.');
                 }
                 // The answer is saved apart (a savepoint): when the CRM cannot save it, the refusal itself is kept and
                 // the executor hands the same answer over again instead of the run being done again.

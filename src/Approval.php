@@ -192,7 +192,7 @@ final class Approval
         Yii::$app->db->createCommand()->update(ChatApi::CHAT, ['approval' => null, 'approval_record' => null, 'approval_run' => null], ['and', ['ai_project_id' => $project], ['not', ['approval' => null]]])->execute();
     }
 
-    /** @internal the mode for one run of a chat that asks (SiteBrief::build); of() ends it with the run, over() takes the mark away. */
+    /** @internal the mode for one run of a chat that asks (an order of a RunWork); of() ends it with the run, over() takes the mark away. */
     public static function once(int $chatId, string $record, int $run): void
     {
         self::write($chatId, $record, $run);

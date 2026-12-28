@@ -17,9 +17,5 @@ return [
         'cms-ai-client' => [
             'class' => \skeeks\cms\ai\service\console\ClientsController::class,
         ],
-        // The set of skills a project's site is made with (docs/site-sets.md): show <project>, choose <project> <set>.
-        'cms-ai-site-set' => [
-            'class' => \skeeks\cms\ai\service\console\SiteSetsController::class,
-        ],
     ],
 ];

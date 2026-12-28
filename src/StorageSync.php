@@ -62,7 +62,7 @@ final class StorageSync
             $say('info', 'Снимки экрана с истёкшим сроком хранения: ' . $summary['expired'], ['count' => $summary['expired']]);
         }
         $summary['expiredStates'] = RunActions::expire();
-        $summary['briefs'] = SiteBrief::sweep();
+        $summary = RunWork::get()->sweep() + $summary;
         // Site keys of runs that are over and whose job was lost (RunTargets).
         if ($summary['siteKeys'] = RunTargets::sweep()) {
             $say('warning', 'Ключи сайтов не были отозваны вовремя — отзыв поставлен снова', ['runs' => $summary['siteKeys']]);
@@ -272,7 +272,7 @@ final class StorageSync
             $db->createCommand()->delete(Workspace::TRASH, ['ai_project_id' => $id])->execute();
             $db->createCommand()->delete(Workspace::TABLE, ['ai_project_id' => $id])->execute();
             $db->createCommand()->delete('{{%cms_ai_project_rules_edition}}', ['ai_project_id' => $id])->execute();
-            $db->createCommand()->delete(SiteBrief::TABLE, ['ai_project_id' => $id])->execute();
+            RunWork::get()->forget($id);
             // Members and links go with the project (foreign keys).
             $db->createCommand()->delete(Projects::TABLE, ['id' => $id])->execute();
         });

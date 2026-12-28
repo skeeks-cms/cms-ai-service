@@ -105,19 +105,20 @@ final class RunJobHandler extends AbstractJobHandler
             // The connection has run out of its limit while the order waited: the executor could only refuse it. Nothing is spent.
             $spent = $first && !Reverts::is($run) ? EngineLimits::refusal($run) : null;
             if ($spent !== null) {
-                self::close($run, 'failed', ($run['free'] ?? null) === SiteBuild::BUILD ? SiteBuild::later(EngineLimits::ban((string)$run['engine'], (string)$run['model'])['until'] ?? null) : $spent);
+                self::close($run, 'failed', RunWork::get()->whole($run) ? RunWork::get()->later(EngineLimits::ban((string)$run['engine'], (string)$run['model'])['until'] ?? null) : $spent);
                 return;
             }
             if ($first && Space::of($run) !== null && !self::clientPlace($runId)) {
                 $this->waitForPlace($context, $reporter, $run, $t);
                 return;
             }
-            if ($first && !SitePasses::place($run)) {
-                if ($now - (int)$run['created_at'] > SitePasses::QUEUE) {
-                    self::close($run, 'failed', 'До сборки вашего сайта очередь не дошла. Бриф сохранён, юниты не потрачены: нажмите «Собрать сайт» позже.');
+            if ($first && ($wait = RunWork::get()->waits($run)) !== null) {
+                [$line, $longest, $refusal] = $wait;
+                if ($now - (int)$run['created_at'] > $longest) {
+                    self::close($run, 'failed', $refusal);
                     return;
                 }
-                $this->observe($context, $reporter, $t, 'Ждёт очереди: собирается другой сайт');
+                $this->observe($context, $reporter, $t, $line);
             }
             $targets = $this->targets($context, $reporter, $run, $chat, $token);
             if ($targets === null) {

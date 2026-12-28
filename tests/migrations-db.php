@@ -255,8 +255,8 @@ try {
     sort($standTables);
     sort($cleanTables);
     $checks++;
-    // The stand may have a package that extends this one, with its own tables; none of them is made here.
-    $standTables = array_values(array_filter($standTables, static fn(string $table): bool => in_array($table, $cleanTables, true) || !str_contains($table, 'cms_ai_site_')));
+    // The stand may have other packages with tables of their own (cms-skeeks-site, cms-ai-client); none of them is made here.
+    $standTables = array_values(array_filter($standTables, static fn(string $table): bool => in_array($table, $cleanTables, true) || !preg_match('/cms_ai_(site_|client_session)/', $table)));
     if ($standTables !== $cleanTables) {
         $fail('Tables differ: stand ' . implode(',', $standTables) . ' / clean ' . implode(',', $cleanTables));
     }
@@ -279,21 +279,19 @@ try {
     if ($check() !== [true, true] || $migrate('down', [$since('m261231_150000')]) !== 0 || $check() !== [false, false] || $migrate('up') !== 0 || $check() !== [true, true]) {
         $fail("The down of the checks of connections:\n" . $GLOBALS['migrateOutput']);
     }
-    // What came after the brief goes first.
-    if ($migrate('down', [$since('m261229_100001')]) !== 0) {
-        $fail("The down to the brief:\n" . $GLOBALS['migrateOutput']);
-    }
-    // The brief of a site (m261229_100000): two tables and a mark of a chat; the mode given for one run goes with its mark, or older code
-    // would take it for the choice of the person.
+    // Marks of a special work (m270107_100000): without the tables of the package of that work they go with this migration; the mode given for one run goes with its mark, or
+    // older code would take it for the choice of the person.
     $test->createCommand('SET FOREIGN_KEY_CHECKS=0')->execute();
     foreach ([[901, null], [902, 5]] as [$id, $run]) {
         $test->createCommand()->insert('{{%cms_ai_chat}}', ['id' => $id, 'owner_id' => 1, 'site_id' => 1, 'ai_project_id' => 1, 'engine' => 'codex', 'title' => 'x', 'updated_at' => 1, 'approval' => 'auto', 'approval_record' => 'quick_site:1', 'approval_run' => $run])->execute();
     }
     $checks++;
     $modes = static fn(): array => (new yii\db\Query())->from('{{%cms_ai_chat}}')->where(['id' => [901, 902]])->select('approval')->orderBy('id')->column($test);
-    if ($migrate('down', [1]) !== 0 || $test->getTableSchema('{{%cms_ai_site_brief}}', true) !== null || $test->getTableSchema('{{%cms_ai_site_look}}', true) !== null
-        || $test->getTableSchema('{{%cms_ai_chat}}', true)->getColumn('approval_run') !== null || $modes() !== ['auto', null]) {
-        $fail("The down of the brief:\n" . $GLOBALS['migrateOutput']);
+    if ($migrate('down', [$since('m270107_100000')]) !== 0 || $test->getTableSchema('{{%cms_ai_chat}}', true)->getColumn('approval_run') !== null || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('free') !== null || $modes() !== ['auto', null]) {
+        $fail("The down of the marks of a special work:\n" . $GLOBALS['migrateOutput']);
+    }
+    if ($migrate('down', [$since('m261228_100001') - 1]) !== 0) {
+        $fail("The down to the proposal for the memory:\n" . $GLOBALS['migrateOutput']);
     }
     $test->createCommand()->delete('{{%cms_ai_chat}}', ['id' => [901, 902]])->execute();
     $test->createCommand('SET FOREIGN_KEY_CHECKS=1')->execute();

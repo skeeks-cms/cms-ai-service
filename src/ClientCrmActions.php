@@ -112,7 +112,7 @@ final class ClientCrmActions
             $html .= UnitCrmActions::row('globe', 'Сайт клиента', $site['name'] ?? $site['record'], $site['name'] === null ? 'Недоступен клиенту: сайт удалён или принадлежит другому клиенту' : 'Помощник клиента работает с этим сайтом',
                 CrmContactBlockWidget::iconButton('close', 'Закрыть сайт для услуги', ['onclick' => self::window($deal, self::CLOSE_SITE, ['site' => $site['record']])]));
         }
-        foreach (SiteBuild::stuck($id) as $build) {
+        foreach (RunWork::get()->stuck($id) as $build) {
             $html .= UnitCrmActions::row('globe', 'Первый сайт не собран', $build['name'], 'Бесплатные попытки закончились: ' . (int)$build['attempts'],
                 CrmContactBlockWidget::iconButton('plus', 'Разрешить ещё одну', ['onclick' => self::window($deal, self::ALLOW_BUILD, ['site' => $build['id']])]));
         }

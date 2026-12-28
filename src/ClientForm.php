@@ -57,7 +57,7 @@ final class ClientForm extends Model
             match ($this->scenario) {
                 self::OPEN_SITE => Clients::openSite($deal, (string)$this->site),
                 self::CLOSE_SITE => Clients::closeSite($deal, (string)$this->site),
-                self::ALLOW_BUILD => SiteBuild::allow($deal, (int)$this->site),
+                self::ALLOW_BUILD => RunWork::get()->allow($deal, (int)$this->site),
             };
         } catch (HttpException $e) {
             $this->addError('site', $e->getMessage());

@@ -79,6 +79,8 @@ try {
     $clear();
     $as(1);
     // ---------- a good answer ----------
+    // Somebody holds talks on the connection that is told to do so, though nothing is spent yet.
+    Yii::$app->params['cmsAiExtensions'] = ['kinds' => ['spender' => ['class' => Spender::class]]];
     $say(['codex' => ['status' => 'ok', 'windows' => [$w(300, 7, $now + 3600), $w(10080, 41, $now + 90000)]], 'claude-kimi' => ['status' => 'unsupported'],
         'claude-deepseek' => ['status' => 'ok', 'balance' => $money('12.34'), 'talk' => true], 'antigravity' => ['status' => 'ok', 'windows' => [$w(300, 37.6, $now + 3000), $w(10080, 0, null)]], 'stranger' => ['status' => 'ok', 'balance' => $money('1')]]);
     $states = EngineCheck::run();
