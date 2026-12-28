@@ -103,11 +103,12 @@ final class SiteTalkAfter
                 $items[] = ['icon' => $icon, 'label' => $title, 'value' => implode(', ', $list), 'note' => null];
             }
         }
-        if (!$items) {
+        $site = SiteHandovers::cardRows($lead);
+        if (!$items && $site === '') {
             return '';
         }
         CrmContactsAsset::register(Yii::$app->view);
         return BackendSurfaceWidget::widget(['title' => 'Где ждёт ответа', 'titleTag' => 'h2', 'raised' => true, 'responsive' => true,
-            'content' => Html::tag('div', implode('', array_map(static fn(array $i): string => UnitCrmActions::row($i['icon'], $i['label'], $i['value'], $i['note']), $items)), ['class' => 'sx-contact-list'])]);
+            'content' => Html::tag('div', implode('', array_map(static fn(array $i): string => UnitCrmActions::row($i['icon'], $i['label'], $i['value'], $i['note']), $items)) . $site, ['class' => 'sx-contact-list'])]);
     }
 }

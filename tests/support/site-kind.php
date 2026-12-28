@@ -46,6 +46,50 @@ final class TestSiteTarget extends TargetKind
             'state' => $site['state'] ?? self::READY, 'status' => $site['status'] ?? 'Работает', 'reason' => $site['reason'] ?? null] + array_intersect_key($site, ['development' => 1]);
     }
 
+    /** Why a site does not answer when it is opened: number => a sentence; `asked` — how many times any was opened. */
+    public static array $silent = [];
+    public static int $asked = 0;
+
+    /** Services of the sites: number => cms_deal. */
+    public static array $services = [];
+
+    public function links(int $id): array
+    {
+        return isset(self::$services[$id]) ? [['cms_deal', self::$services[$id]]] : [];
+    }
+
+    /** Sites the client has got; removals asked for: [site, employee, end]. */
+    public static array $given = [];
+    public static array $removed = [];
+
+    public function given(int $id): void
+    {
+        self::$given[] = $id;
+        unset(self::$sites[$id]['development']);
+    }
+
+    public function removal(int $id, int $user): ?array
+    {
+        $site = $this->site($id);
+        return $site && in_array($user, $site['users'], true) ? ['what' => ['страницы и база', 'адрес сайта: ' . $site['name']], 'reason' => null] : null;
+    }
+
+    public function remove(int $id, int $user, int $end): void
+    {
+        self::$removed[] = [$id, $user, $end];
+        unset(self::$sites[$id]);
+    }
+
+    public function open(int $id, bool $ask = false): array
+    {
+        $site = $this->site($id);
+        if (!$site) {
+            return ['url' => '', 'reason' => 'Сайт удалён.'];
+        }
+        self::$asked += (int)$ask;
+        return ['url' => $site['url'], 'reason' => $site['reason'] ?? ($ask ? self::$silent[$id] ?? null : null)];
+    }
+
     public function exists(int $id): bool
     {
         return $this->site($id) !== null;
@@ -127,7 +171,7 @@ final class TestSiteTarget extends TargetKind
     public function made(string $code, array $owner): ?int
     {
         foreach (self::$sites as $id => $site) {
-            if (($site['site_code'] ?? null) === $code && $site['owner'] === $owner) {
+            if (($site['site_code'] ?? null) === $code && array_diff_key($site['owner'], ['price' => 1]) === $owner) {
                 return $id;
             }
         }
@@ -136,7 +180,7 @@ final class TestSiteTarget extends TargetKind
 
     public function forOwner(array $owner, int $user): array
     {
-        return array_column(array_map(static fn(int $id, array $s): array => [$id, $s['name']], array_keys($own = array_filter(self::$sites, static fn(array $s): bool => ($s['owner'] ?? null) === $owner && in_array($user, $s['users'], true))), $own), 1, 0);
+        return array_column(array_map(static fn(int $id, array $s): array => [$id, $s['name']], array_keys($own = array_filter(self::$sites, static fn(array $s): bool => array_diff_key($s['owner'] ?? [], ['price' => 1]) === $owner && in_array($user, $s['users'], true))), $own), 1, 0);
     }
 
     private function ask(array $data): array

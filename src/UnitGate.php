@@ -41,7 +41,7 @@ final class UnitGate
 
     public const REASONS = ['not_connected', 'suspended', 'expired', 'unpriced', 'exhausted', 'reserved'];
 
-    private const MONTHS = [1 => 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+    public const MONTHS = [1 => 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
     private const DEAL = '{{%cms_deal}}';
 
     public static function enabled(): bool

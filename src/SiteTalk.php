@@ -197,6 +197,9 @@ final class SiteTalk
                 return ['form' => ['reason' => $reason], 'talk' => null];
             }
             $row = self::find($key);
+            if (SiteOrders::differs($terms)) {
+                Yii::warning('SkeekS Сайт: страница обещает другую цену года, чем стоит в CRM (' . SiteOrders::price() . '): ' . $terms, self::class);
+            }
         }
         if ($row['state'] !== 'talk') {
             return ['talk' => self::view($row, self::open($row, $key), $key)];

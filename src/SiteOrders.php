@@ -29,6 +29,11 @@ use yii\web\NotFoundHttpException;
 final class SiteOrders
 {
     public const TABLE = '{{%cms_ai_site_order}}';
+    /**
+     * A year of a site made by a request, roubles (the owner, 28.12.2026): the price its service is made with. Another one — params `cmsAi.client.siteOrder.price`; this is the only
+     * place of the CRM. The page of the site has the same number of its own (Offer::YEAR of skeeks-site-portal): they are changed together, and differs() tells when they were not.
+     */
+    public const PRICE = 19990;
     private const SWITCH = 2;
     private const GOING = 'going';
     private const DONE = 'done';
@@ -46,6 +51,20 @@ final class SiteOrders
     public static function switched(): array
     {
         return (self::installed() ? (new Query())->from(SiteTalk::SWITCH)->where(['id' => self::SWITCH])->one() : null) ?: ['is_on' => 0, 'updated_by' => null, 'updated_at' => null];
+    }
+
+    /** The price a new service is made with; a service that is there keeps its own, whatever is set here. */
+    public static function price(): float
+    {
+        $set = Clients::params()['siteOrder']['price'] ?? null;
+        return is_numeric($set) && $set > 0 ? round((float)$set, 2) : (float)self::PRICE;
+    }
+
+    /** Does the page of the site promise another price than the CRM asks: $terms — its words, sent with every talk. Terms without a price differ from nothing. */
+    public static function differs(string $terms): bool
+    {
+        preg_match_all('/\d+(?=\s*(?:₽|руб))/u', (string)preg_replace('/(?<=\d)[\s\x{A0}\x{202F}](?=\d{3})/u', '', $terms), $m);
+        return $m[0] !== [] && !in_array((int)round(self::price()), array_map('intval', $m[0]), true);
     }
 
     public static function turn(bool $on, int $user): void
@@ -123,7 +142,7 @@ final class SiteOrders
     }
 
     /** The row of the deal, null — nothing is begun, or what was made is gone (the project in the trash, the site deleted) and it may be begun anew. */
-    private static function row(int $lead): ?array
+    public static function row(int $lead): ?array
     {
         $row = self::installed() ? (new Query())->from(self::TABLE)->where(['cms_lead_id' => $lead])->one() : null;
         if (!$row) {
@@ -212,7 +231,7 @@ final class SiteOrders
         // Before anything is made: without an engine there is nobody to talk to in the chat.
         $engine = ChatApi::engines($user)[0] ?? throw new ForbiddenHttpException('У вас нет доступа ни к одному движку SkeekS AI. Обратитесь к администратору.');
         if (!$row) {
-            $fresh = ['state' => self::GOING, 'code' => null, 'target' => null, 'ai_project_id' => null, 'chat_id' => null, 'created_by' => $user, 'created_at' => time(), 'updated_at' => time()];
+            $fresh = ['state' => self::GOING, 'code' => null, 'target' => null, 'ai_project_id' => null, 'chat_id' => null, 'created_by' => $user, 'created_at' => time(), 'updated_at' => time(), 'handed_at' => null, 'handed_by' => null, 'handed_message_id' => null, 'free_until' => null, 'free_since' => null];
             $db->createCommand()->upsert(self::TABLE, ['cms_lead_id' => $id] + $fresh, $fresh)->execute();
             $row = self::row($id);
         }
@@ -236,7 +255,7 @@ final class SiteOrders
                     // The address is written first: a site made just before a failure is found by it.
                     $made = (string)$row['code'] === $address && $address !== '' ? $kind->made($address, $owner['ref']) : null;
                     $save(['code' => $address]);
-                    $save(['target' => $code . ':' . ($made ?? $kind->make($address, $owner['ref'], $user))]);
+                    $save(['target' => $code . ':' . ($made ?? $kind->make($address, $owner['ref'] + ['price' => self::price()], $user))]);
                 } catch (\RuntimeException $e) {
                     // Refused, so nothing is made: a site with this address, if there is one, is not ours.
                     $save(['code' => null]);
@@ -244,6 +263,7 @@ final class SiteOrders
                 }
             }
         }
+        SiteLife::register($id);
         // 2. Its project — made together with the site, or now — and the link with the deal.
         if ($row['ai_project_id'] === null) {
             $project = (int)ProjectTargets::create((string)$row['target'])['id'];

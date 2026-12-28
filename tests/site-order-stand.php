@@ -92,7 +92,7 @@ try {
     $site = array_key_last(TestSiteTarget::$sites);
     $project = Projects::get($made['project']);
     $links = array_map(static fn(array $l): string => $l['kind'] . ':' . $l['record'], ProjectLinks::rows($made['project']));
-    $ok(TestSiteTarget::$sites[$site]['owner'] === ['user' => $anna] && $project['target']['record'] === $site && in_array('cms_lead:' . $lead, $links, true), 'сайт записан на клиента, проект связан с сайтом и сделкой', $links);
+    $ok(TestSiteTarget::$sites[$site]['owner'] === ['user' => $anna, 'price' => 19990.0] && $project['target']['record'] === $site && in_array('cms_lead:' . $lead, $links, true), 'сайт записан на клиента, проект связан с сайтом и сделкой', $links);
     $chat = ChatApi::chat($made['chat']);
     $ok($chat['brief']['ready'] === true && $chat['brief']['revision'] === 1 && $chat['project']['id'] === $made['project'] && count($chat['history']) === 1 && $chat['history'][0]['role'] === 'assistant' && str_contains($chat['history'][0]['text'], 'Нужное собрано') && $chat['run'] === null, 'чат открыт с готовым брифом и словом программы, поручения нет', $chat['history']);
     $ok((int)(new Query())->from(ChatApi::RUN)->count() === $runs, 'модель не вызвана, юниты не потрачены');

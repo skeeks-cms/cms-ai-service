@@ -831,6 +831,8 @@ final class SiteBrief
             + (SiteLevel::offered($chat) && ($row['data']['state'] !== 'made' || !empty($row['data']['paused'])) ? ['level' => SiteLevel::view($chat, $row['data'])] : [])
             // Ready and still being polished: he may say that it is enough, once.
             + ($row['data']['state'] === 'made' && SiteLevel::offered($chat) && ($going = ChatApi::activeRun((int)$chat['id'])) && !Reverts::is($going) && SitePasses::builds($going) && (int)($row['data']['enough'] ?? 0) !== (int)$going['id'] ? ['polishing' => true] : [])
+            // Ready: the site may be given to the client from here (SiteHandovers).
+            + ($row['data']['state'] === 'made' && ($handover = SiteHandovers::ofProject((int)$chat['ai_project_id'])) ? ['handover' => $handover] : [])
             // The words of the card about the time: only the first site takes that long (SitePasses).
             + (SitePasses::config() !== null && empty($row['data']['built']) ? ['minutes' => SiteLevel::offered($chat) ? SiteLevel::usual($row['data']) : '30–50'] : []);
     }

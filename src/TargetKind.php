@@ -47,6 +47,42 @@ abstract class TargetKind extends BaseObject
     abstract public function describe(int $id, int $user): ?array;
 
     /**
+     * The site as its client will see it, whoever asks: `url` — for people, `reason` — why it cannot be shown to him now, a sentence for the employee; null — it can.
+     * $ask — also open the site and see that it answers (a few seconds), otherwise by the CRM's own data only. SiteHandovers asks before the link is given to the client.
+     *
+     * @return array{url:string,reason:?string}
+     */
+    public function open(int $id, bool $ask = false): array
+    {
+        return ['url' => '', 'reason' => 'Сайты этого вида клиенту отсюда не передают.'];
+    }
+
+    /** The client has got the link to the site for the first time (SiteLife): it is nobody's no more, `development` of describe() is over. */
+    public function given(int $id): void
+    {
+    }
+
+    /**
+     * What will be gone with the site, for the window of its removal (SiteRemoval): `what` — lines of a list, `reason` — why it cannot be removed now. Null — the employee has no
+     * right to remove it, or sites of this kind are not removed from here.
+     *
+     * @return array{what:string[],reason:?string}|null
+     */
+    public function removal(int $id, int $user): ?array
+    {
+        return null;
+    }
+
+    /**
+     * Removes the site for good, itself or by a job. $end — the end of its service the employee has decided by: right before anything is removed the kind looks at the service again and
+     * removes nothing if it is another or has not come. \RuntimeException with words for the employee — refused.
+     */
+    public function remove(int $id, int $user, int $end): void
+    {
+        throw new \RuntimeException('Сайты этого вида отсюда не удаляют.');
+    }
+
+    /**
      * The same as describe() for a client's SkeekS AI service (cms_deal, its number): the record when it belongs to that very client —
      * the company or the person of the service. Whether the studio has opened it to the service is not asked here (Clients::openSite), so
      * is no right of an employee. `card` is not shown to clients. Null — no such record, another client's, or the kind is not for clients.
@@ -142,9 +178,9 @@ abstract class TargetKind extends BaseObject
 
     /**
      * A new site of the client, its number; it may be still being made. Whose it is, is written down at once. \RuntimeException with words for the employee —
-     * refused, nothing is made.
+     * refused, nothing is made. `price` — of a period of the service that is made together with the site; without it the service has none.
      *
-     * @param array{company?:int,user?:int} $owner
+     * @param array{company?:int,user?:int,price?:float} $owner
      */
     public function make(string $code, array $owner, int $user): int
     {
