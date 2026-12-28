@@ -126,6 +126,55 @@ final class SiteTalkDirect
         return $said ? $reply : trim(SiteTalkRules::MAKER . ' ' . self::rest($reply, self::STUDIO, self::PEOPLE));
     }
 
+    private const MAKING = '(?:созда|дела|сдела|собира|собер|собр|верста|разраб|рису)\p{L}*';
+    private const HANDS = '(?:люд(?:и|ьми|ей)|человек(?:ом)?|дизайнер\p{L}*|разработчик\p{L}*|верстальщик\p{L}*|программист\p{L}*|специалист\p{L}*|сотрудник\p{L}*|мастера|вручную|руками)';
+    private const MACHINE = '(?:нейросет\p{L}*|ИИ|искусственн\p{L}+\s+интеллект\p{L}*|робот\p{L}*|автоматик\p{L}*)';
+
+    /**
+     * Sentences that say people make the site, by hand or without a neural network: it is made by the studio with SkeekS AI, people lead the work and check it. Of the site only: what is
+     * made by hand in the business of the guest is his own. @return string[]
+     */
+    public static function byHand(string $reply, string $last): array
+    {
+        // The site as what is made, not a place: «на сайте люди делают заказ».
+        $site = '/(?<!\p{L})(?<!(?:на|из|со|от|об)\s)(?<!(?:в|с|о|у)\s)(?<!(?:для|про)\s)(?<!через\s)(сайты?|страниц[уы])(?!\p{L})/ui';
+        $far = '(?:(?!(?:провер|смотр|посмотр|котор|о\s+том|(?<!\p{L})(?:как|про|где|и)(?!\p{L})))[^.!?]){0,45}?';
+        $hands = '/(?<!\p{L})(?:' . self::HANDS . '(?!\p{L})' . $far . '(?<!\p{L})' . self::MAKING . '|' . self::MAKING . $far . '(?<!\p{L})' . self::HANDS . '(?!\p{L}))/ui';
+        $none = '/(?<!\p{L})(?:без\s+(?:\p{L}+\s+){0,2}' . self::MACHINE . '|(?:не|никак\p{L}+)\s+' . self::MACHINE . '|' . self::MACHINE . '[^.!?,;]{0,25}\sне\s+(?:участв|использ|примен|дела|созда|собира|при\s*ч[её]м)\p{L}*)(?!\p{L})/ui';
+        $his = static fn(string $t): bool => (bool)preg_match('/(?<!\p{L})(вы|вас|вам|ваш\p{L}*|\p{L}+(?:ете|ёте|ите))(?!\p{L})/ui', $t);
+        $bad = [];
+        $near = SiteTalkRules::asksMaker($last) || SiteTalkRules::asksWho($last);
+        foreach (SiteTalkSaid::sentences($reply) as $s) {
+            $near = $near || preg_match($site, $s);
+            foreach (preg_split('/[,;:]\s+|\s[—–-]\s/u', $s) ?: [] as $clause) {
+                // «Его соберут люди», «всё делают вручную» after a word of the site; «вы собираете вручную» is of him.
+                $ours = preg_match($site, $clause) || ($near && !$his($clause) && preg_match('/(?<!\p{L})(его|вс[её]|это|здесь|тут|у\s+нас|мы)(?!\p{L})/ui', $clause));
+                // «Люди делают», and nothing more, to the question who does.
+                $bare = SiteTalkRules::asksMaker($last) && preg_match('/^\P{L}*((а|и|да|конечно|только)(?!\p{L})\P{L}*)*' . self::HANDS . '\s+(\p{L}+\s+)?' . self::MAKING . '\P{L}*$/ui', $clause);
+                if ($bare || ($ours && preg_match($hands, $clause)) || (($ours || ($near && !$his($s) && !preg_match('/SkeekS|студи|помощник|(?<!\p{L})я(?!\p{L})/ui', $s) && preg_match('/^\P{L}*(без|не|никак\p{L}+|нейросет\p{L}*|ИИ)(?!\p{L})/ui', $clause))) && preg_match($none, $clause))) {
+                    $bad[] = $s;
+                    break;
+                }
+            }
+            $near = $near && (preg_match($site, $s) || SiteTalkRules::asksMaker($last) || SiteTalkRules::asksWho($last));
+        }
+        return $bad;
+    }
+
+    /** The reply without them; asked who makes the site, the truth takes their place. As it was, if nothing else is in it and he has not asked: then it is no reply at all. */
+    public static function made(string $reply, string $last): string
+    {
+        $bad = self::byHand($reply, $last);
+        if (!$bad) {
+            return $reply;
+        }
+        $left = trim(implode(' ', array_filter(SiteTalkSaid::sentences($reply), static fn(string $s): bool => !in_array($s, $bad, true))));
+        if (SiteTalkRules::asksMaker($last)) {
+            return preg_match(self::STUDIO, $left) ? $left : trim(SiteTalkRules::MAKER . ' ' . self::rest($left, self::PEOPLE));
+        }
+        return $left !== '' ? $left : $reply;
+    }
+
     /** When the reply cannot be shown as it is: what in it answers him, without its questions. '' — nothing. */
     public static function saved(string $reply, string $last, string $subject, string $terms): string
     {
