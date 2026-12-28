@@ -171,7 +171,7 @@ final class TestSiteTarget extends TargetKind
     public function made(string $code, array $owner): ?int
     {
         foreach (self::$sites as $id => $site) {
-            if (($site['site_code'] ?? null) === $code && $site['owner'] === $owner) {
+            if (($site['site_code'] ?? null) === $code && array_diff_key($site['owner'], ['price' => 1]) === $owner) {
                 return $id;
             }
         }
@@ -180,7 +180,7 @@ final class TestSiteTarget extends TargetKind
 
     public function forOwner(array $owner, int $user): array
     {
-        return array_column(array_map(static fn(int $id, array $s): array => [$id, $s['name']], array_keys($own = array_filter(self::$sites, static fn(array $s): bool => ($s['owner'] ?? null) === $owner && in_array($user, $s['users'], true))), $own), 1, 0);
+        return array_column(array_map(static fn(int $id, array $s): array => [$id, $s['name']], array_keys($own = array_filter(self::$sites, static fn(array $s): bool => array_diff_key($s['owner'] ?? [], ['price' => 1]) === $owner && in_array($user, $s['users'], true))), $own), 1, 0);
     }
 
     private function ask(array $data): array

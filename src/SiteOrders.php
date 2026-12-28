@@ -29,6 +29,11 @@ use yii\web\NotFoundHttpException;
 final class SiteOrders
 {
     public const TABLE = '{{%cms_ai_site_order}}';
+    /**
+     * A year of a site made by a request, roubles (the owner, 28.12.2026): the price its service is made with. Another one — params `cmsAi.client.siteOrder.price`; this is the only
+     * place of the CRM. The page of the site has the same number of its own (Offer::YEAR of skeeks-site-portal): they are changed together, and differs() tells when they were not.
+     */
+    public const PRICE = 19990;
     private const SWITCH = 2;
     private const GOING = 'going';
     private const DONE = 'done';
@@ -46,6 +51,20 @@ final class SiteOrders
     public static function switched(): array
     {
         return (self::installed() ? (new Query())->from(SiteTalk::SWITCH)->where(['id' => self::SWITCH])->one() : null) ?: ['is_on' => 0, 'updated_by' => null, 'updated_at' => null];
+    }
+
+    /** The price a new service is made with; a service that is there keeps its own, whatever is set here. */
+    public static function price(): float
+    {
+        $set = Clients::params()['siteOrder']['price'] ?? null;
+        return is_numeric($set) && $set > 0 ? round((float)$set, 2) : (float)self::PRICE;
+    }
+
+    /** Does the page of the site promise another price than the CRM asks: $terms — its words, sent with every talk. Terms without a price differ from nothing. */
+    public static function differs(string $terms): bool
+    {
+        preg_match_all('/\d+(?=\s*(?:₽|руб))/u', (string)preg_replace('/(?<=\d)[\s\x{A0}\x{202F}](?=\d{3})/u', '', $terms), $m);
+        return $m[0] !== [] && !in_array((int)round(self::price()), array_map('intval', $m[0]), true);
     }
 
     public static function turn(bool $on, int $user): void
@@ -236,7 +255,7 @@ final class SiteOrders
                     // The address is written first: a site made just before a failure is found by it.
                     $made = (string)$row['code'] === $address && $address !== '' ? $kind->made($address, $owner['ref']) : null;
                     $save(['code' => $address]);
-                    $save(['target' => $code . ':' . ($made ?? $kind->make($address, $owner['ref'], $user))]);
+                    $save(['target' => $code . ':' . ($made ?? $kind->make($address, $owner['ref'] + ['price' => self::price()], $user))]);
                 } catch (\RuntimeException $e) {
                     // Refused, so nothing is made: a site with this address, if there is one, is not ours.
                     $save(['code' => null]);

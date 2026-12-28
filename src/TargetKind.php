@@ -178,9 +178,9 @@ abstract class TargetKind extends BaseObject
 
     /**
      * A new site of the client, its number; it may be still being made. Whose it is, is written down at once. \RuntimeException with words for the employee —
-     * refused, nothing is made.
+     * refused, nothing is made. `price` — of a period of the service that is made together with the site; without it the service has none.
      *
-     * @param array{company?:int,user?:int} $owner
+     * @param array{company?:int,user?:int,price?:float} $owner
      */
     public function make(string $code, array $owner, int $user): int
     {

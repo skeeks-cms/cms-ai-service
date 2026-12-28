@@ -54,7 +54,7 @@ try {
     $brief = SiteBrief::merge(SiteBrief::blank(), ['kind' => 'venue', 'set' => array_map(static fn(string $f, $v): array => ['field' => $f, 'value' => $v, 'from' => 'said'], array_keys($set = ['about.what' => 'Кофейня', 'about.name' => 'Зерно']), $set)])[0];
     $type = (int)(new Query())->from('{{%cms_deal_type}}')->select('id')->scalar();
     $service = static function (array $more = []) use ($db, $type, $company): int {
-        $db->createCommand()->insert('{{%cms_deal}}', $more + ['cms_deal_type_id' => $type, 'cms_company_id' => $company, 'name' => 'Быстрый сайт', 'description' => '', 'amount' => 0, 'currency_code' => 'RUB', 'is_periodic' => 1, 'period' => 'year', 'is_active' => 1, 'start_at' => time(), 'created_at' => time()])->execute();
+        $db->createCommand()->insert('{{%cms_deal}}', $more + ['cms_deal_type_id' => $type, 'cms_company_id' => $company, 'name' => 'Быстрый сайт', 'description' => '', 'amount' => 9900, 'currency_code' => 'RUB', 'is_periodic' => 1, 'period' => 'year', 'is_active' => 1, 'start_at' => time(), 'created_at' => time()])->execute();
         return (int)$db->lastInsertID;
     };
     $n = 0;
@@ -123,6 +123,14 @@ try {
     $until = SiteHandoverTerm::end(time());
     $url = SiteHandovers::state($lead($l))['url'];
     $ok(SiteHandoverWords::text($url, $until) === "Здравствуйте! Ваш сайт готов, посмотрите: $url. Первые 7 дней он работает бесплатно, до " . SiteHandoverWords::day($until) . '. Если захочется что-то поправить, просто напишите в ответ.', 'текст клиенту — утверждённый, дословно', SiteHandoverWords::text($url, $until));
+
+    // ---------- the price ----------
+    $ok(SiteOrders::price() === 19990.0 && (TestSiteTarget::$sites[(int)explode(':', SiteOrders::row($l)['target'])[1]]['owner']['price'] ?? null) === 19990.0, 'услуга сайта по заявке заводится с ценой года');
+    Yii::$app->params['cmsAi']['client']['siteOrder'] = ['price' => 21990];
+    $terms = static fn(string $price): string => "Первые 7 дней готовый сайт работает бесплатно, дальше $price в год, свой домен внутри.";
+    $ok(SiteOrders::price() === 21990.0 && SiteOrders::differs($terms("19\u{00A0}990\u{00A0}₽")) && !SiteOrders::differs($terms("21\u{00A0}990\u{00A0}₽")) && !SiteOrders::differs('Цена на странице.'), 'другая цена — в одном параметре; страница обещает прежнюю — заметно');
+    unset(Yii::$app->params['cmsAi']['client']['siteOrder']);
+    $ok(!SiteOrders::differs($terms("19\u{00A0}990\u{00A0}₽")), 'слова страницы сейчас совпадают с CRM');
 
     // ---------- «в разработке» ----------
     $target = SiteOrders::row($l)['target'];
@@ -262,6 +270,17 @@ try {
     $was = $ends($s);
     $pay($bill($s, 8910, ['discount_amount' => 990]), 8910);
     $ok($date($ends($s)) === $plus($was, '+1 year'), 'со скидкой — тоже год');
+    [$l, $s] = $make($service(['amount' => 0]));
+    $was = $ends($s);
+    $pay($b = $bill($s, 19990), 19990);
+    $sweep();
+    $ok($ends($s) === $was && count($t = $told($s, 'short:' . $b)) === 1 && str_contains($t[0]['name'], 'в услуге не указана цена') && str_contains($t[0]['comment'], 'продлите услугу сами'), 'цены в услуге нет: не продлеваем, сотрудник знает почему', $t);
+    [$l, $s] = $make($service(['amount' => SiteOrders::price()]));
+    $was = $ends($s);
+    $db->createCommand()->update('{{%cms_deal}}', ['amount' => 15000], ['id' => $s])->execute();
+    $sweep();
+    $pay($bill($s, 15000), 15000);
+    $ok($date($ends($s)) === $plus($was, '+1 year') && (float)(new Query())->from('{{%cms_deal}}')->select('amount')->where(['id' => $s])->scalar() === 15000.0, 'сотрудник дал скидку: счёт сверяется с его ценой, цену никто не вернул');
     $other = $service(['amount' => 100]);
     [$l, $s] = $make($service(['amount' => 9900]));
     $was = $ends($s);

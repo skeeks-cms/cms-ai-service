@@ -62,8 +62,8 @@ final class SitePaid implements BootstrapInterface
     }
 
     /**
-     * How many periods the bill is for, or why it is not for the term at all. The price of the service is not set — one; it is a multiple of the price (CmsDeal::createBill) — so many;
-     * less than the price — something else was sold.
+     * How many periods the bill is for, or why it is not for the term at all. A multiple of the price (CmsDeal::createBill) — so many; less than the price — something else was sold;
+     * a service without a price has nothing to compare with, so an employee decides. The price is that of now: he may have changed it.
      */
     private static function periods(CmsDeal $service, ShopBill $bill): int|string
     {
@@ -72,7 +72,7 @@ final class SitePaid implements BootstrapInterface
         }
         $price = round((float)$service->amount, 2);
         if ($price <= 0) {
-            return 1;
+            return 'в услуге не указана цена';
         }
         if ((string)$bill->currency_code !== (string)$service->currency_code) {
             return 'счёт в другой валюте, чем цена услуги';
@@ -173,7 +173,7 @@ final class SitePaid implements BootstrapInterface
             }
             $count = self::periods($deal, $bill);
             if (is_string($count)) {
-                self::no($known, $id, 'short', "Счёт №$id оплачен, но срок сайта " . SiteLife::host(SiteLife::site($known)['url']) . ' не продлён: ' . $count . '.', 'Если это оплата за сайт, продлите услугу сами.');
+                self::no($known, $id, 'short', "Счёт №$id оплачен, но срок сайта " . SiteLife::host(SiteLife::site($known)['url']) . ' не продлён: ' . $count . '.', 'Если это оплата за сайт, продлите услугу сами: дата завершения — в её настройках.');
                 return false;
             }
             $was = $deal->end_at ? (int)$deal->end_at : null;
