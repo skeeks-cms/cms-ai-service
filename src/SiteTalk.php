@@ -656,13 +656,13 @@ final class SiteTalk
         if (!is_string($answer['reply'] ?? null)) {
             return $answer;
         }
-        $answer['reply'] = SiteTalkOwn::calm(SiteTalkDirect::clean($answer['reply'], $known, $consent), $talk, $last);
+        $answer['reply'] = SiteTalkOwn::calm(SiteTalkDirect::made(SiteTalkDirect::clean($answer['reply'], $known, $consent), $last), $talk, $last);
         // He has finished and everything is there: what the model asks beside the good words is left out, no second call for it.
         if (($talk['brief']['decide'] || ($answer['decide'] ?? null) === true) && !SiteTalkRules::missing($talk['brief']) && mb_strlen($closed = SiteTalkDirect::closed($answer['reply'])) >= 20) {
             $answer['reply'] = $closed;
         }
         foreach (['options', 'ideas'] as $list) {
-            is_array($answer[$list] ?? null) && $answer[$list] = array_values(array_filter($answer[$list], static fn($one): bool => !is_string($one) || SiteTalkDirect::clean($one, $known, '') === $one));
+            is_array($answer[$list] ?? null) && $answer[$list] = array_values(array_filter($answer[$list], static fn($one): bool => !is_string($one) || (SiteTalkDirect::clean($one, $known, '') === $one && !SiteTalkDirect::byHand($one, ''))));
         }
         return $answer;
     }
