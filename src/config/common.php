@@ -12,6 +12,7 @@ use skeeks\cms\ai\service\AiAccess;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
+use skeeks\cms\ai\service\ClientSpend;
 use skeeks\cms\ai\service\CrmLinkKind;
 use skeeks\cms\ai\service\EngineCheck;
 use skeeks\cms\ai\service\EngineCheckJobHandler;
@@ -93,6 +94,7 @@ if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
         // does not know `ownApps` yet ignores nothing here by accident: the pair is released together (composer.json).
         'ownApps' => [ClientSite::CLIENT_ID => ClientSite::ownApp($params)],
     ];
+    $config['components']['notifications']['kinds'][ClientSpend::KIND] = ['name' => 'SkeekS AI: дневной расход клиентов подходит к пределу', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
     $config['components']['notifications']['kinds'][Gifts::KIND_LIMIT] = ['name' => 'SkeekS AI: бесплатные юниты на сегодня закончились', 'category' => 'finance', 'importance' => 1, 'audience' => 'worker'];
 }
 

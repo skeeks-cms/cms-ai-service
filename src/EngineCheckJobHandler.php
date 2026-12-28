@@ -15,6 +15,7 @@ final class EngineCheckJobHandler extends AbstractJobHandler
     {
         $reporter->setStage('limits', 'Проверка лимитов подключений');
         $states = EngineCheck::run();
+        ClientSpend::tell();
         $reporter->countSuccess(count($states));
         $reporter->setResult(['connections' => $states]);
     }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace skeeks\cms\ai\service;
 
+use Yii;
+use yii\db\Query;
 use yii\web\BadRequestHttpException;
 use yii\web\ConflictHttpException;
 
@@ -21,25 +23,65 @@ use yii\web\ConflictHttpException;
  * Such a model stays in the list with the reason and is refused by the service (ensure()). A new chat takes a fitting one by itself. A
  * chat that already works with it is never moved to another in silence: the window offers the fitting one and says so, an order without a
  * model or with the former one is refused. An employee in the CRM is only told (hints()).
+ *
+ * A model that does not see pictures names another one of its engine for them:
+ *
+ *     'standard' => ['title' => 'SkeekS AI', 'engine' => 'claude-deepseek', 'model' => 'deepseek-v4-pro', 'pictures' => 'deepseek-flash'],
+ *
+ * A chat with a picture of the person, sent now or before, works on that one from there on: he asks about it in later messages too, and a
+ * model that gets «unsupported image» instead makes the answer up. The name he sees is the same, the units go by the price of the model that works.
  */
 final class ClientModels
 {
-    /** @return array<string,array{title:string,engine:string,model:string,effort:string,site:bool}> */
+    /** A chat begun on a connection that is not offered any more (Clients::worksOn too): it can be read, nothing new runs in it. */
+    public const GONE = 'Этот чат начат на прежней модели, она больше не работает. Читать его можно, а новое поручение отправьте в новом чате.';
+
+    /** @return array<string,array{title:string,engine:string,model:string,effort:string,site:bool,pictures:string}> */
     public static function all(): array
     {
         $result = [];
         $engines = AiAccess::commonEngineKeys();
         foreach ((array)(Clients::params()['models'] ?? []) as $code => $row) {
             $row = (array)$row + ['title' => '', 'engine' => '', 'model' => '', 'effort' => ''];
-            if (!is_string($code) || !preg_match('/^[a-z][a-z0-9_-]{0,31}$/D', $code) || trim((string)$row['title']) === '' || !in_array($row['engine'], $engines, true)
+            if (!is_string($code) || !preg_match('/^[a-z][a-z0-9_-]{0,31}$/D', $code) || trim((string)$row['title']) === '' || !in_array($row['engine'], $engines, true) || !Clients::worksOn($row['engine'])
                 || ($row['model'] !== '' && !ModelCatalog::allowed($row['engine'], $row['model']))
                 || ($row['effort'] !== '' && !in_array($row['effort'], ModelCatalog::efforts($row['engine'], $row['model']), true))) {
                 continue;
             }
             $result[$code] = ['title' => trim((string)$row['title']), 'engine' => (string)$row['engine'], 'model' => (string)$row['model'], 'effort' => (string)$row['effort'],
-                'site' => ($row['site'] ?? true) !== false];
+                'site' => ($row['site'] ?? true) !== false, 'pictures' => self::seeing($code, $row)];
         }
         return $result;
+    }
+
+    /** The model for chats with pictures; one this installation does not have is a mistake of the settings, told in the log. */
+    private static function seeing(string $code, array $row): string
+    {
+        $model = is_string($row['pictures'] ?? null) ? $row['pictures'] : '';
+        if ($model !== '' && !ModelCatalog::allowed($row['engine'], $model)) {
+            Yii::error('SkeekS AI: cmsAi.client.models.' . $code . '.pictures is not a model of ' . $row['engine'] . '.', self::class);
+            return '';
+        }
+        return $model;
+    }
+
+    /** $chosen (resolve()) for an order with these files in this chat (null — a new one): the seeing model when a picture is among the person's files. */
+    public static function forFiles(array $chosen, ?array $chat, array $files): array
+    {
+        if ($chosen['pictures'] === '' || $chosen['pictures'] === $chosen['model']) {
+            return $chosen;
+        }
+        $names = array_map(static fn(array $f): string => (string)($f['name'] ?? ''), $files);
+        if ($chat !== null) {
+            $names = array_merge($names, (new Query())->from(['a' => ChatApi::ATTACHMENT])->innerJoin(['m' => ChatApi::MESSAGE], 'm.id = a.message_id')
+                ->where(['m.chat_id' => $chat['id'], 'm.role' => 'user'])->select('a.name')->column());
+        }
+        foreach ($names as $name) {
+            if (Workspace::inline(Workspace::mime($name))) {
+                return ['model' => $chosen['pictures'], 'effort' => ''] + $chosen;
+            }
+        }
+        return $chosen;
     }
 
     /** @return string[] */
@@ -136,7 +178,7 @@ final class ClientModels
         $code = $code !== '' ? $code : (string)($chat === null ? self::offered(null, self::siteOpen(null, $project)) : self::codeOf($chat));
         $model = self::all()[$code] ?? null;
         if ($code === '') {
-            throw new ConflictHttpException($chat === null ? 'SkeekS AI сейчас недоступен. Попробуйте позже.' : 'Модель этого чата больше не предлагается. Начните новый чат.');
+            throw new ConflictHttpException($chat === null ? 'SkeekS AI сейчас недоступен. Попробуйте позже.' : self::GONE);
         }
         if ($model === null) {
             throw new BadRequestHttpException('Выберите модель из списка.');
@@ -170,6 +212,9 @@ final class ClientModels
         $own = self::codeOf($chat);
         $offered = self::offered($chat, $site);
         $result = array_intersect_key($state, array_flip(self::STATE)) + ['models' => self::choice($chat, $site, $offered), 'model' => $offered ?? $own, 'modelNotice' => null];
+        if ($chat !== null && $own === null) {
+            $result['modelNotice'] = self::GONE;
+        }
         if ($chat !== null && $own !== null && $own !== $offered) {
             // The chat has worked with another one: it is said, not changed in silence.
             $result['modelNotice'] = 'Для работы с сайтом «' . self::all()[$own]['title'] . '» не подходит.'

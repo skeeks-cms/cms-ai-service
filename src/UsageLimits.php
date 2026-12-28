@@ -83,6 +83,10 @@ final class UsageLimits
         if (!Space::isClient() && !self::config()) {
             return null;
         }
+        // The day of all clients together, in money, and an account without it (ClientSpend).
+        if (Space::isClient() && ($stop = ClientSpend::refusal($now)) !== null) {
+            return $stop;
+        }
         foreach (self::state($siteId, $userId, $now) as $item) {
             if ($item['spent']) {
                 return self::message($item);

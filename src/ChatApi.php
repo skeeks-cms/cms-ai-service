@@ -333,8 +333,13 @@ final class ChatApi
         // accepted message is never refused. Both are checked again in the transaction (the balance under its lock).
         if (Space::isClient()) {
             $chosen = ClientModels::resolve($model, empty($data['chatId']) ? null : self::find((int)$data['chatId']), isset($data['project']) ? (int)$data['project'] : null);
+            $chosen = ClientModels::forFiles($chosen, empty($data['chatId']) ? null : self::find((int)$data['chatId']), $files);
             [$data['engine'], $model, $effort] = [$chosen['engine'], $chosen['model'], $chosen['effort']];
             if (Space::current() === Space::PERSONAL) {
+                // Before the service and its gift appear: a day that is over must not take them for nothing.
+                if (($refusal = ClientSpend::refusal()) !== null) {
+                    throw new TooManyRequestsHttpException($refusal);
+                }
                 Gifts::start();
                 $scope = self::scope();
             }
@@ -667,6 +672,11 @@ final class ChatApi
         }
         $last = end($left);
         $chat = (new Query())->from(self::CHAT)->where(['id' => $run['chat_id']])->one();
+        if (Space::of($chat) !== null && !Clients::worksOn((string)$chat['engine'])) {
+            // Said, not thrown: this is the transaction that saves the answer of the finished run.
+            self::assistant((int)$chat['id'], 'На ваше последнее сообщение ответить не могу. ' . ClientModels::GONE, null);
+            return;
+        }
         $free = RunWork::get()->talk((int)$chat['ai_project_id'], Space::of($chat));
         if (($run['free'] ?? null) !== null && $free === null && ($refusal = UnitGate::refusal((int)$chat['site_id'], $chat, (string)$chat['engine'], (string)($chat['model'] ?? ''))['text']) !== null) {
             // Written during a build the studio pays for: the next run is his own, and he has nothing to pay with. An ordinary follow-up is never refused.
@@ -992,7 +1002,7 @@ final class ChatApi
     private static function ensureEngine(array $chat, int $userId): void
     {
         if (!in_array((string)$chat['engine'], self::engines($userId), true)) {
-            throw new ForbiddenHttpException('Движок этого чата недоступен для вашей учётной записи.');
+            throw Space::isClient() ? new ConflictHttpException(ClientModels::GONE) : new ForbiddenHttpException('Движок этого чата недоступен для вашей учётной записи.');
         }
     }
 
@@ -1153,6 +1163,11 @@ final class ChatApi
             $on = $former;
         }
         $on ??= ['engine' => $chat['engine'], 'model' => $chat['model'] ?? null, 'effort' => $chat['effort'] ?? null];
+        if ($space !== null && !Clients::worksOn((string)$on['engine'])) {
+            // The last word, whatever has led here: the chat, a confirmed step or the engine of a special work.
+            Yii::error('SkeekS AI: a run of a client was going to ' . $on['engine'] . ', which is not in cmsAi.client.engines.', self::class);
+            throw new ConflictHttpException(ClientModels::GONE);
+        }
         $account = !UnitGate::enabled() ? null : ($free !== null ? $work->account() : UnitGate::accountFor((int)$chat['site_id'], $chat));
         $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + ($free !== null ? ['free' => $free] : []) + [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,

@@ -26,6 +26,9 @@ use yii\web\NotFoundHttpException;
  *         'everyone' => false,                  // true — anybody
  *         'models' => ['fast' => ['title' => 'Быстрая', 'engine' => 'codex', 'model' => '…', 'effort' => 'low'], …], // ClientModels
  *         'defaultModel' => 'standard',
+ *         'engines' => ['claude-deepseek'],     // connections runs of clients may use at all, whatever else is set (worksOn); none named — any
+ *         'spend' => ['perDay' => 15, 'warnPercent' => 70], // dollars a day for all clients, ClientSpend
+ *         'pictures' => ['perDay' => 60],       // pictures a day for all clients: they are drawn with the studio's connection
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
  *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits
  *         'parallel' => 1,                      // runs of all clients at the executor at once, the rest of it is the studio's
@@ -81,6 +84,17 @@ final class Clients
         $query = self::account($user);
         self::listed($user) || $query->andWhere(['exists', self::services($user)]);
         return $query->exists();
+    }
+
+    /**
+     * May a run of a client work on this connection. A subscription is the studio's own: its rules do not let it serve other people. So the list
+     * stands above the models, the engine of a chat begun before and the engine of a special work: asked when a model is offered (ClientModels),
+     * when a run is written (ChatApi::createRun) and before every hand-over of it (RunJobHandler).
+     */
+    public static function worksOn(string $engine): bool
+    {
+        $list = self::params()['engines'] ?? null;
+        return $list === null || (is_array($list) && in_array($engine, $list, true));
     }
 
     /** Named in the project's params. */

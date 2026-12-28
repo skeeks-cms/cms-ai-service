@@ -102,6 +102,11 @@ final class RunJobHandler extends AbstractJobHandler
         if ($run['lease'] === null) {
             // Not delivered yet, or released by an executor that stops gracefully.
             $first = (int)$run['deliveries'] === 0;
+            if (Space::of($run) !== null && !Reverts::is($run) && !Clients::worksOn((string)$run['engine'])) {
+                // Accepted before the list of cmsAi.client.engines was changed: it does not go out, also when an executor has given it back.
+                self::close($run, 'failed', 'Поручение не выполнено: помощник обновился, пока оно ждало очереди. Отправьте его ещё раз в новом чате.');
+                return;
+            }
             // The connection has run out of its limit while the order waited: the executor could only refuse it. Nothing is spent.
             $spent = $first && !Reverts::is($run) ? EngineLimits::refusal($run) : null;
             if ($spent !== null) {
