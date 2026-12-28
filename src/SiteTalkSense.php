@@ -62,7 +62,7 @@ final class SiteTalkSense
             $m['role'] === 'assistant' && $before = $m;
         }
         // He has said «хватит», and without a contact there is nobody to answer: it is asked again.
-        if ($before !== null && (($contact && !$talk['brief']['decide'] && self::asksContact($before['text'], $before['ask'] ?? [])) || self::same($reply, $before['text']))) {
+        if ($before !== null && (($contact && !$talk['brief']['decide'] && self::asksContact($reply, []) && self::asksContact($before['text'], [])) || self::same($reply, $before['text']))) {
             $soft[] = 'Этот вопрос ты только что задал. Ответь на то, что сказал человек, и спроси о другом или не спрашивай.';
         }
         return $soft;
