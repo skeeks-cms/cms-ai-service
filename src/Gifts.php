@@ -74,7 +74,7 @@ final class Gifts
         }
         $phones = self::phones($user);
         if (!$phones) {
-            return 'Подтвердите телефон в профиле SkeekS: после этого вы получите бесплатные юниты и сможете начать.';
+            return 'Подтвердите телефон: после этого вы получите бесплатные юниты и сможете начать.';
         }
         if ((new Query())->from(self::TABLE)->where(['or', ['user_id' => $user], ['phone_hash' => $phones]])->exists()) {
             return self::SPENT;

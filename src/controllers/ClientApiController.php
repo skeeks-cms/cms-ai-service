@@ -10,13 +10,16 @@ use skeeks\cms\ai\service\ChatList;
 use skeeks\cms\ai\service\ClientRequests;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
+use skeeks\cms\ai\service\ClientTerms;
 use skeeks\cms\ai\service\ClientText;
 use skeeks\cms\ai\service\DoorClosedException;
 use skeeks\cms\ai\service\Extension;
+use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\MemoryProposal;
 use skeeks\cms\ai\service\Projects;
 use skeeks\cms\ai\service\ProjectTargets;
 use skeeks\cms\ai\service\Reverts;
+use skeeks\cms\ai\service\TermsRequiredException;
 use skeeks\cms\ai\service\Workspace;
 use skeeks\cms\oauth2\models\CmsOauthAccessToken;
 use Yii;
@@ -45,6 +48,8 @@ final class ClientApiController extends Controller
         'profiles' => ['GET', false], 'logout' => ['POST', false],
         // The only one for a person the door is closed to: it makes a deal and reads nothing (ClientRequests).
         'request' => ['POST', false],
+        // «Условия и согласие»: before anything is sent (ClientTerms).
+        'terms' => ['POST', false],
         // Chats.
         'sidebar' => ['GET', true], 'search' => ['GET', true], 'new' => ['GET', true], 'chat' => ['GET', true], 'events' => ['GET', true], 'usage' => ['GET', true], 'attachment' => ['GET', true],
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
@@ -102,6 +107,10 @@ final class ClientApiController extends Controller
                 }
                 Clients::open($key);
             }
+            // Only the chat's own site: an application of an extension asks for its own consent.
+            if ($method !== 'GET' && !in_array($op, ClientTerms::FREE, true) && $this->token->client->client_id === ClientSite::CLIENT_ID) {
+                ClientTerms::ensure((int)Yii::$app->user->id);
+            }
             if (!isset(self::OPERATIONS[$op])) {
                 return $added[2]($method === 'GET' ? Yii::$app->request->get() : $this->body());
             }
@@ -110,7 +119,7 @@ final class ClientApiController extends Controller
             if ($e->statusCode === 401) {
                 $response->headers->set('WWW-Authenticate', 'Bearer');
             }
-            return $this->refusal($e->statusCode, $e instanceof DoorClosedException ? 'door_closed' : null, $e->getMessage());
+            return $this->refusal($e->statusCode, $e instanceof DoorClosedException ? 'door_closed' : ($e instanceof TermsRequiredException ? 'terms_required' : null), $e->getMessage());
         } catch (\Throwable $e) {
             Yii::error($e, self::class);
             return $this->refusal(500, null, '');
@@ -156,7 +165,10 @@ final class ClientApiController extends Controller
         switch ($op) {
             case 'profiles':
                 $user = Yii::$app->user->identity;
-                return ['person' => ['id' => (int)$user->id, 'name' => trim((string)$user->displayName)], 'profiles' => Clients::profiles()];
+                $profiles = Clients::profiles();
+                return ['person' => ['id' => (int)$user->id, 'name' => trim((string)$user->displayName)], 'profiles' => $profiles, 'terms' => ClientTerms::needed((int)$user->id),
+                    // The personal profile waits for nothing but a telephone: the site leads to /ai-phone.
+                    'needsPhone' => (bool)array_filter($profiles, static fn(array $p): bool => $p['key'] === Clients::PERSONAL_KEY && !$p['active']) && !Gifts::phoneConfirmed((int)$user->id)];
             case 'sidebar':
                 return ChatList::sidebar($optional('recent') ?? ChatList::RECENT);
             case 'search':
@@ -222,6 +234,13 @@ final class ClientApiController extends Controller
                 $profile = Yii::$app->request->get('profile');
                 ClientRequests::create($data, is_string($profile) ? $profile : null);
                 return ['accepted' => true];
+            case 'terms':
+                // Nobody agrees to a service that is closed to him.
+                if (!Clients::admits((int)Yii::$app->user->id)) {
+                    throw new DoorClosedException('Доступ к SkeekS AI скоро откроется.');
+                }
+                ClientTerms::accept((int)Yii::$app->user->id, $data);
+                return $done;
             case 'message':
                 $files = array_map(static function (UploadedFile $f): array {
                     if ($f->error !== UPLOAD_ERR_OK) {

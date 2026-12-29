@@ -250,7 +250,7 @@ try {
     $ok($before == [(new Query())->from(ChatApi::CHAT)->where(['id' => $chat])->one(), (new Query())->from(Projects::TABLE)->where(['id' => $p])->one()], 'and nothing of hers has changed');
     $named = array_keys((new ReflectionClassConstant(ClientApiController::class, 'OPERATIONS'))->getValue());
     $tried = array_unique(array_map(static fn(string $n): string => explode(' ', $n)[0], array_keys($calls)));
-    $ok(array_values(array_diff($named, $tried, ['profiles', 'logout', 'request', 'talk-person', 'talk-send', 'sidebar', 'search', 'projects', 'project-create', 'project-sites', 'file-upload', 'trash-restore'])) === [], 'every operation that takes a number is in this list');
+    $ok(array_values(array_diff($named, $tried, ['profiles', 'logout', 'request', 'terms', 'talk-person', 'talk-send', 'sidebar', 'search', 'projects', 'project-create', 'project-sites', 'file-upload', 'trash-restore'])) === [], 'every operation that takes a number is in this list');
     $ok($api($veraKey, 'file-upload', $pb + ['project' => $p, 'path' => 'a.txt'], 'x', ['Content-Type: application/octet-stream'])['status'] === 404 && $api($veraKey, 'search', $pb + ['q' => 'окна'])['json']['chats'] === [] && $api($veraKey, 'sidebar', $pb)['json']['projects'] === [], 'an upload, the search and the lists');
     foreach (['records', 'payers', 'link', 'settings', 'account', 'send', 'index'] as $op) {
         $ok($api($annaKey, $op, $pa)['status'] === 404, "an operation that is not in the list: $op");

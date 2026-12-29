@@ -29,6 +29,10 @@ if (!empty($params['cmsAi']['units'])) {
 if (($params['cmsAi']['client']['enabled'] ?? false) === true) {
     $config['controllerMap']['ai-client'] = \skeeks\cms\ai\service\controllers\ClientApiController::class;
     $config['components']['urlManager']['rules']['ai-client/<op:[a-z-]+>'] = 'ai-client/index';
+    // «Подтвердить телефон»: a page of the CRM for a person of the chat who has signed in without a telephone.
+    $config['controllerMap']['ai-phone'] = \skeeks\cms\ai\service\controllers\ClientPhoneController::class;
+    $config['components']['urlManager']['rules']['ai-phone'] = 'ai-phone/index';
+    $config['components']['urlManager']['rules']['ai-phone/<action:send|check>'] = 'ai-phone/<action>';
 }
 
 return $config;

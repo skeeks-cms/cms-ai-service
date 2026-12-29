@@ -39,6 +39,7 @@ php yii cms-ai-client/site                                                   # �
 | 400 | `bad_request` | показать текст |
 | 401 | `unauthorized` | обновить ключ, не вышло — вход |
 | 403 | `door_closed` | экран «Доступ скоро откроется»; работают только `request` и `logout` |
+| 409 | `terms_required` | показать условия и согласие (`terms` из `profiles`), затем `POST terms` |
 | 403 | `forbidden` | нет права на это действие |
 | 404 | `not_found` | нет или чужое — не различаются; если профиль пропал, заново спросить `profiles` |
 | 405 | `method` | ошибка сайта: не тот метод |
@@ -51,7 +52,7 @@ php yii cms-ai-client/site                                                   # �
 
 ## Профили
 
-`GET profiles` → `person` {id, name}, `profiles` [{key, kind: `company`|`personal`, name, service, active, reason, balance, termEnd, termEndText, default, gift?}].
+`GET profiles` → `person` {id, name}, `profiles` [{key, kind: `company`|`personal`, name, service, active, reason, balance, termEnd, termEndText, default, gift?}], `terms` — что принять до первого сообщения, или `null`, `needsPhone` — личному профилю не хватает только телефона.
 
 - `active: false` — новые поручения не принимаются, причина в `reason`; чаты можно читать.
 - У личного профиля без услуги `key` = `personal`; `gift` {units, days} — что появится с первым сообщением, `null` — подарка не будет, причина в `reason`. После первого сообщения `message` возвращает `profile` — дальше использовать его; `personal` тоже продолжает работать.
@@ -77,6 +78,15 @@ php yii cms-ai-client/site                                                   # �
 | `profile` (в адресе) | необязательно: для какой услуги нужен тариф |
 
 Ответ всегда `{"accepted": true}`, в том числе на повтор: номер и состояние сделки не сообщаются. Время согласия ставит CRM. Имя и подтверждённые контакты CRM берёт из учётной записи, поэтому спрашивать их не нужно. Пределы: 3 заявки в сутки на человека и общий суточный.
+
+## Условия и согласие
+
+`terms` в ответе `profiles`: {`version`, `about` — строки над отметками, `items` [{`document`: `terms`|`consent`, `words`, `url`}]}. Отметки не ставить заранее. `POST terms` — {`version`, `terms`: `true`, `consent`: `true`}; без обеих — 400, другая версия — `terms_required`.
+Пока не принято, чаты и файлы читаются, а операции, которые что-то отправляют или добавляют, отвечают 409 `terms_required`. Без настройки `cmsAi.client.terms` ничего не спрашивается.
+
+## Подтверждение телефона
+
+`needsPhone` — человек вошёл без телефона, бесплатных юнитов у него пока нет. Страница CRM: `<CRM>/ai-phone?person=<номер из profiles>&window=<32 знака 0-9a-f>`, `window` — только для небольшого окна. После неё человек приходит на `<сайт>/ai/phone?how=phone|closed&window=…`; сайт — первый адрес `cmsAi.client.site.redirectUris`. Ответу в адресе не верить: заново спросить `profiles`.
 
 ## Операции расширений
 
