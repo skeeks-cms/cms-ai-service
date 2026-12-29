@@ -106,7 +106,8 @@ final class ServerCheck
         self::send('full:' . intdiv(time(), 3600), 'SkeekS AI: новую услугу негде разместить. Ни один сервер, принимающий новые услуги, не отвечает или не имеет места. Клиент видит «Начнём чуть позже».');
     }
 
-    private static function send(string $key, string $text): void
+    /** @internal of this package: to the administrators, once for a key. */
+    public static function send(string $key, string $text): void
     {
         if (!Yii::$app->has('notifications')) {
             return;

@@ -16,7 +16,7 @@ final class ServersView
 {
     public static function render(?int $now = null): string
     {
-        if (!Projects::isAdmin() || !AiAccess::configured() || !Servers::many()) {
+        if (!Projects::isAdmin() || !AiAccess::configured() || (!Servers::many() && !Gateway::configured())) {
             return '';
         }
         $now ??= time();
@@ -48,6 +48,14 @@ final class ServersView
             $cards .= Html::tag('section', Html::tag('div', Html::tag('h3', Html::encode($server['name'])) . Html::tag('span', $word, ['class' => 'sx-status sx-status--' . $tone]), ['class' => 'sx-ai-limits__head'])
                 . Html::tag('dl', $list) . Html::tag('small', $state === null || !$state['checked_at'] ? 'Ещё не проверялся.' : 'Проверен ' . Html::encode(UnitAccount::format('d.m.Y H:i', $state['checked_at'])) . '.', ['class' => 'sx-text--muted']),
                 ['class' => 'sx-ai-limits__engine', 'data-server' => $code]);
+        }
+        foreach (Gateway::configured() ? array_keys(Gateway::urls()) : [] as $name) {
+            $state = $states['gw:' . $name] ?? null;
+            $facts = $state['facts'] ?? [];
+            [$word, $tone] = $state === null || !$state['checked_at'] ? ['Не проверен', 'warning'] : ($state['failed_since'] > 0 ? ['Не отвечает', 'danger'] : ['Работает', 'success']);
+            $cards .= Html::tag('section', Html::tag('div', Html::tag('h3', 'Шлюз моделей ' . Html::encode($name)) . Html::tag('span', $word, ['class' => 'sx-status sx-status--' . $tone]), ['class' => 'sx-ai-limits__head'])
+                . Html::tag('dl', Html::tag('div', Html::tag('dt', 'Расход сегодня') . Html::tag('dd', !isset($facts['today']) ? 'нет данных' : Html::encode(EngineCheck::amount('USD', $facts['today'] / 1000000) . ' из ' . EngineCheck::amount('USD', $facts['limit'] / 1000000))))
+                    . Html::tag('div', Html::tag('dt', 'Версия') . Html::tag('dd', Html::encode(($facts['version'] ?? '') ?: 'нет данных')))), ['class' => 'sx-ai-limits__engine', 'data-server' => 'gw:' . $name]);
         }
         return BackendSurfaceWidget::widget(['title' => 'Серверы', 'hint' => 'Услуга клиента живёт на одном сервере. Проверяются раз в 5 минут.', 'responsive' => true,
             'content' => Html::tag('div', $cards, ['class' => 'sx-ai-limits']), 'options' => ['class' => 'sx-ai-limits-block']]);

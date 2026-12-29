@@ -119,8 +119,8 @@ if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
             'jobType' => EngineCheck::JOB_TYPE, 'name' => 'Проверка лимитов подключений SkeekS AI', 'interval' => EngineCheck::INTERVAL,
         ];
     }
-    // Several executors (Servers): how they are, every five minutes; administrators hear of a trouble once.
-    if (is_array($params['cmsAi']['servers'] ?? null) && array_diff_key($params['cmsAi']['servers'], ['main' => 1]) !== []) {
+    // Several executors (Servers) and the gateway of models (Gateway): how they are, every five minutes; administrators hear of a trouble once.
+    if ((is_array($params['cmsAi']['servers'] ?? null) && array_diff_key($params['cmsAi']['servers'], ['main' => 1]) !== []) || !empty($params['cmsAi']['gateway']['urls'])) {
         $config['components']['notifications']['kinds'][ServerCheck::KIND] = ['name' => 'SkeekS AI: неполадка на сервере', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
         $config['components']['jobRegistry']['types'][ServerCheck::JOB_TYPE] = [
             'type' => ServerCheck::JOB_TYPE, 'handler' => ServerCheckJobHandler::class, 'queue' => 'maintenance',
