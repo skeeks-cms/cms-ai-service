@@ -189,6 +189,26 @@ try {
     $ok($may($long[2]) === [false], 'two places: one build, the other place is for questions');
     $end(...$long, ...[$short]);
 
+    // ---------- the numbers of the owner (29.12.2026): Старт 1, Pro 1, Max 3, Ultra 7 ----------
+    $usual = $params['units']['tariffs'];
+    $params['units']['tariffs'] = [['code' => 'start', 'days' => 7, 'units' => 1, 'parallel' => 1], ['code' => 'pro', 'days' => 30, 'units' => 1, 'parallel' => 1], ['code' => 'max', 'days' => 30, 'units' => 1, 'parallel' => 3], ['code' => 'ultra', 'days' => 30, 'units' => 1, 'parallel' => 7]];
+    foreach (['pro' => [1, 2], 'max' => [3, 4], 'ultra' => [7, 8]] as $tariff => [$number, $places]) {
+        $grant($a, $tariff);
+        $params['client']['parallel'] = $places;
+        $as($anna, $a);
+        $going = [];
+        for ($i = 0; $i < $number; $i++) {
+            $going[] = $id = $send()['id'];
+            $may($id) === [true] && $go($id);
+        }
+        $refused = $code(fn() => $send());
+        $as($vera, $b);
+        $guest = $send()['id'];
+        $ok($refused === 429 && count(array_filter($going, static fn(int $id): bool => (int)$run($id)['deliveries'] > 0)) === $number && $may($guest) === [true], "$tariff: $number at once with $places places, one more is refused, the last place is another client's");
+        $end($guest, ...$going);
+    }
+    $params['units']['tariffs'] = $usual;
+
     // ---------- one site ----------
     $params['client']['parallel'] = 4;
     $as($anna, $a);
