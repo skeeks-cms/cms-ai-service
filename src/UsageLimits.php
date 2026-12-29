@@ -87,6 +87,9 @@ final class UsageLimits
         if (Space::isClient() && ($stop = ClientSpend::refusal($now)) !== null) {
             return $stop;
         }
+        if (Space::isClient() && ($stop = ClientStorage::refusal(Space::current())) !== null) {
+            return $stop;
+        }
         foreach (self::state($siteId, $userId, $now) as $item) {
             if ($item['spent']) {
                 return self::message($item);

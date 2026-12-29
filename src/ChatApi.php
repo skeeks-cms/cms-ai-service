@@ -368,6 +368,7 @@ final class ChatApi
                 $own = self::ownRecord((string)$data['record'], $projectId);
             }
             Space::isClient() && ClientModels::ensure($chosen['code'], $known, $projectId ?: null);
+            Space::isClient() && ClientStorage::ensure(Space::current());
             UsageLimits::ensure($scope['site_id'], $scope['owner_id']);
             $engine = (string)($known['engine'] ?? $data['engine'] ?? '');
             $covered = UnitGate::enabled() && $work->covers($projectId, Space::current(), $build !== null);
@@ -764,6 +765,7 @@ final class ChatApi
         // Limits of the employee and of the project with their use (UsageLimits); an administrator also sees every
         // employee's use against the employee limits.
         $result['limits'] = UsageLimits::state($scope['site_id'], $scope['owner_id']);
+        $result['storage'] = Space::isClient() ? ClientStorage::state(Space::current()) : null;
         // The unit account of the project (UnitGate::summary): balance, granted and spent in the current term, its end;
         // null with accounting off or without a service.
         $account = UnitGate::enabled() ? UnitGate::accountFor($scope['site_id'], null, $project) : null;

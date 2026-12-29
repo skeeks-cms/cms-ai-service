@@ -20,6 +20,7 @@ use skeeks\cms\models\CmsDeal;
  * @property string|null $tariff
  * @property int|null    $parallel
  * @property int|null    $pictures
+ * @property int|null    $storage
  *
  * @property CmsDeal|null $deal
  */

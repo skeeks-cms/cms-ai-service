@@ -46,6 +46,7 @@ final class UnitForm extends Model
     public $site_id;
     public $parallel;
     public $pictures;
+    public $storage;
 
     /** @var CmsDeal */
     public $deal;
@@ -79,7 +80,7 @@ final class UnitForm extends Model
             self::REFUND => ['amount', 'comment'],
             self::BIND => ['site_id'],
             self::UNBIND => [],
-            self::PARALLEL => ['parallel', 'pictures'],
+            self::PARALLEL => ['parallel', 'pictures', 'storage'],
         ];
     }
 
@@ -87,7 +88,7 @@ final class UnitForm extends Model
     {
         return [
             'tariff' => 'Тариф', 'units' => 'Юнитов', 'end_date' => 'Услуга действует до', 'remainder' => 'Остаток текущего срока',
-            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'parallel' => 'Поручений одновременно', 'pictures' => 'Картинок в сутки',
+            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'parallel' => 'Поручений одновременно', 'pictures' => 'Картинок в сутки', 'storage' => 'Место, МБ',
         ];
     }
 
@@ -131,6 +132,7 @@ final class UnitForm extends Model
             ['amount', 'integer', 'min' => 1, 'on' => self::REFUND, 'tooSmall' => 'Не меньше одного юнита.', 'enableClientValidation' => false],
             ['parallel', 'integer', 'min' => 1, 'max' => 50, 'on' => self::PARALLEL, 'message' => 'Целое число поручений.', 'tooSmall' => 'Не меньше одного.', 'tooBig' => 'Не больше пятидесяти.'],
             ['pictures', 'integer', 'min' => 1, 'max' => 5000, 'on' => self::PARALLEL, 'message' => 'Целое число картинок.', 'tooSmall' => 'Не меньше одной.', 'tooBig' => 'Не больше пяти тысяч.'],
+            ['storage', 'integer', 'min' => 100, 'max' => 1048576, 'on' => self::PARALLEL, 'message' => 'Целое число мегабайт.', 'tooSmall' => 'Не меньше 100 МБ.', 'tooBig' => 'Не больше 1 048 576 МБ (1 ТБ).'],
             ['site_id', 'required', 'on' => self::BIND, 'message' => 'Выберите проект.'],
             ['site_id', 'in', 'range' => fn() => array_map('strval', array_keys(UnitCrm::siteNames())), 'on' => self::BIND, 'message' => 'Такого проекта нет.'],
         ];
@@ -267,7 +269,7 @@ final class UnitForm extends Model
                     // Under the lock orders of the service are taken with: none is accepted between the old numbers and the new ones.
                     $account = UnitAccount::lock($id);
                     $own = $said = [];
-                    foreach (['parallel' => 'поручений одновременно', 'pictures' => 'картинок в сутки'] as $key => $what) {
+                    foreach (['parallel' => 'поручений одновременно', 'pictures' => 'картинок в сутки', 'storage' => 'место, МБ'] as $key => $what) {
                         $value = (string)$this->$key === '' ? null : (int)$this->$key;
                         if ($value !== (isset($account[$key]) ? (int)$account[$key] : null)) {
                             $own[$key] = $value;

@@ -146,7 +146,7 @@ final class UnitCrmActions
                 } elseif ($scenario === UnitForm::UNBIND) {
                     $form->site_id = (int)$request->get('site');
                 } elseif ($scenario === UnitForm::PARALLEL) {
-                    $form->setAttributes(array_intersect_key((array)$form->account(), ['parallel' => 1, 'pictures' => 1]));
+                    $form->setAttributes(array_intersect_key((array)$form->account(), ['parallel' => 1, 'pictures' => 1, 'storage' => 1]));
                 }
                 $event->sender->formModels = ['units' => $form];
             },
@@ -236,7 +236,9 @@ final class UnitCrmActions
                 return ['units.parallel' => ['class' => TextField::class, 'hint' => 'Сколько поручений услуги выполняются сразу. Пусто — по тарифу: '
                     . ClientQueue::allowed(['parallel' => null] + (array)$account) . '. Поручения сверх числа не принимаются, начатые не прерываются.'],
                     'units.pictures' => ['class' => TextField::class, 'hint' => 'Сколько картинок услуга создаёт за сутки, все сотрудники вместе. Пусто — по тарифу: '
-                        . (ClientPictures::allowed(['pictures' => null] + (array)$account) ?? 'без предела') . '.']];
+                        . (ClientPictures::allowed(['pictures' => null] + (array)$account) ?? 'без предела') . '.'],
+                    'units.storage' => ['class' => TextField::class, 'hint' => 'Сколько места занимают все проекты услуги вместе: файлы с историей, черновики чатов, вложения. 1 ГБ — это 1024 МБ. Пусто — по тарифу: '
+                        . (ClientStorage::allowed(['storage' => null] + (array)$account) ?? 'без предела') . '. Если занято больше, ничего не удаляется, но добавить файлы нельзя.']];
             case UnitForm::UNBIND:
                 $name = UnitCrm::siteNames()[(int)$form->site_id] ?? ('№' . (int)$form->site_id);
                 return [$note(Html::tag('p', 'Проект «' . Html::encode($name) . '» перестанет тратить юниты этой услуги. Чаты, начатые раньше, '
@@ -353,6 +355,11 @@ JS;
             CrmContactBlockWidget::iconButton('edit', 'Изменить', ['onclick' => self::open($deal, UnitForm::PARALLEL)]));
         $drawn = ClientPictures::made(null, $now, (int)$deal->id);
         $rows .= self::row('image', 'Картинок сегодня', $drawn . (($most = ClientPictures::allowed($account, $now)) !== null ? ' из ' . $most : ''), !empty($account['pictures']) ? 'Свой предел этой услуги' : null);
+        if (ClientStorage::allowed($account, $now) !== null) {
+            $place = ClientStorage::state((int)$deal->id, 5);
+            $rows .= self::row('hdd', 'Место', $place === null ? 'до ' . ClientStorage::size(ClientStorage::allowed($account, $now) * 1048576)
+                : ClientStorage::size($place['used']) . ' из ' . ClientStorage::size($place['limit']), !empty($account['storage']) ? 'Свой предел этой услуги' : null);
+        }
         foreach (self::warnings($state, $now) as $warning) {
             $rows .= self::row('bell', 'Предупреждение', $warning, null);
         }

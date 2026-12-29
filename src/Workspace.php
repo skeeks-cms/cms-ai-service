@@ -203,7 +203,8 @@ final class Workspace
         }
         $data = self::answer($status, $data, 'Чтение проекта');
         self::reconcile($project, is_array($data['files'] ?? null) ? $data['files'] : [], $data['main'] ?? null);
-        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($project), 'usage' => self::usage($project)] + $rights;
+        return ['scope' => 'project', 'main' => $data['main'] ?? null, 'files' => self::pointer($project), 'usage' => self::usage($project),
+            'space' => ClientStorage::state(Space::current())] + $rights;
     }
 
     /**
@@ -292,6 +293,7 @@ final class Workspace
         if ($expect !== null) {
             $headers['X-Skeeks-AI-Expect'] = $expect === '' ? 'none' : $expect;
         }
+        ClientStorage::name($project);
         $to = self::base($project, $chatId) . '/files?path=' . rawurlencode($path);
         [$status, $data] = $file !== null ? ExecutorClient::putFile($to, $file, $headers) : ExecutorClient::put($to, $bytes, $headers);
         if ($status === 409 && array_key_exists('sha', (array)$data)) {
@@ -361,6 +363,7 @@ final class Workspace
         if ($resolutions) {
             $body['resolutions'] = self::resolutions($resolutions, ['mine', 'project']);
         }
+        ClientStorage::name((int)$chat['ai_project_id']);
         [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/transfer', $body);
         $data = self::answer($status, $data, 'Перенос в проект');
         $result = self::merged($chat, $data);
@@ -403,12 +406,14 @@ final class Workspace
     /** Keeps bytes in the executor's store for the project: ['key' => …, 'sha256' => …, 'size' => …]. */
     public static function store(int $project, string $bytes): array
     {
+        ClientStorage::name($project);
         return self::kept($project, strlen($bytes), ExecutorClient::put('/store/' . $project, $bytes));
     }
 
     /** The same of a local file. */
     public static function storeFile(int $project, string $file): array
     {
+        ClientStorage::name($project);
         return self::kept($project, (int)filesize($file), ExecutorClient::putFile('/store/' . $project, $file));
     }
 
@@ -855,6 +860,7 @@ final class Workspace
     public static function restoreEntry(array $row, ?int $user): array
     {
         $project = (int)$row['ai_project_id'];
+        ClientStorage::name($project);
         [$status, $data] = ExecutorClient::json('POST', '/trash/' . $row['trash_id'] . '/restore');
         if ($status === 404) {
             Yii::$app->db->createCommand()->update(self::TRASH, ['state' => 'purged', 'updated_at' => time()], ['id' => $row['id']])->execute();

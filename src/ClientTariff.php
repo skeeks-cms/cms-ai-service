@@ -7,7 +7,7 @@ namespace skeeks\cms\ai\service;
 use yii\db\Query;
 
 /**
- * Numbers of a client's service by its tariff (owner, 29.12.2026): `parallel` — runs at once (ClientQueue), `pictures` — pictures a day (ClientPictures). The service's own
+ * Numbers of a client's service by its tariff (owner, 29.12.2026): `parallel` — runs at once (ClientQueue), `pictures` — pictures a day (ClientPictures), `storage` — megabytes on the executor's disk (ClientStorage). The service's own
  * (columns of cms_ai_account, the card of the service) stands above the tariff's (the same keys of cmsAi.units.tariffs), that — above the usual one, which is for a
  * service without a tariff, one that is over or switched off, and a person without a service. All people of a company share them, as they share its units.
  */

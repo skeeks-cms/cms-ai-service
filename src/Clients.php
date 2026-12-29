@@ -29,6 +29,7 @@ use yii\web\NotFoundHttpException;
  *         'engines' => ['claude-deepseek'],     // connections runs of clients may use at all, whatever else is set (worksOn); none named — any
  *         'spend' => ['perDay' => 15, 'warnPercent' => 70], // dollars a day for all clients, ClientSpend
  *         'pictures' => ['perDay' => 1000, 'perService' => 5, 'engine' => 'codex', 'stopPercent' => 60], // perService — without a tariff; drawn with the studio's connection, ClientPictures
+ *         'storage' => 500,                     // megabytes for all projects of a service without a tariff, none — no bound (ClientStorage)
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
  *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits; `parallel` — without a tariff, ClientQueue
  *         'parallel' => 1,                      // runs of all clients at the executor at once, fewer than its own `runs.maxConcurrent`: the rest is the studio's; the order — ClientQueue

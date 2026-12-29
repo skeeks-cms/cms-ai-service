@@ -155,7 +155,7 @@ final class UnitCrm
     }
 
     /**
-     * Tariffs of the grant form from params cmsAi.units.tariffs: code => [code, name, price, days, units, and, when given, parallel and pictures (ClientTariff)]. A list or a
+     * Tariffs of the grant form from params cmsAi.units.tariffs: code => [code, name, price, days, units, and, when given, parallel, pictures and storage in megabytes (ClientTariff)]. A list or a
      * map by code; a row without a code, a positive number of days or units is skipped.
      */
     public static function tariffs(): array
@@ -173,7 +173,7 @@ final class UnitCrm
             }
             $result[$code] = ['code' => $code, 'name' => trim((string)($row['name'] ?? '')) ?: $code,
                 'price' => isset($row['price']) ? (float)$row['price'] : null, 'days' => $days, 'units' => $units]
-                + array_filter(['parallel' => (int)($row['parallel'] ?? 0), 'pictures' => (int)($row['pictures'] ?? 0)], static fn(int $n): bool => $n > 0);
+                + array_filter(['parallel' => (int)($row['parallel'] ?? 0), 'pictures' => (int)($row['pictures'] ?? 0), 'storage' => (int)($row['storage'] ?? 0)], static fn(int $n): bool => $n > 0);
         }
         return $result;
     }

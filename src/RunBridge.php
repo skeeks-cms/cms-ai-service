@@ -400,6 +400,8 @@ final class RunBridge
                     'free' => RunWork::get()->limits($run, $chat),
                     // Pictures this run of a client may make (ClientPictures): they are drawn with the studio's own connection. Null — not counted.
                     'pictures' => ClientPictures::forRun($run),
+                    // The place of the client's service, for the executor to count and to stop at (ClientStorage). Null — the studio's own run.
+                    'space' => ClientStorage::space(Space::of($run)),
                 ] + self::chatContext($chat, !RunCredentials::allowed($run, $chat));
             case 'agentSkillFile':
                 // A sample of a skill of this run (Skills); no such file — null, the assistant works without it.
