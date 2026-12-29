@@ -415,7 +415,8 @@ try {
     $as(1);
     Clients::closeSite($a, 'quick_site:1');
     $ok(ProjectTargets::row($pa) === null && RunTargets::issued($withSite['id']) === null && Clients::sites($a) === [], 'the studio takes the site back: the key of the run going now is withdrawn');
-    $bridge('agentFinish', $withSite['id'], ['text' => 'Готово']);
+    $bridge('agentFinish', $withSite['id'], ['text' => $long = str_repeat('Пункт договора. ', 1000) . 'Подписи сторон.']);
+    $ok($last($ca) === $long, 'a long answer (16 000 characters) is kept to its last word');
 
     // ---------- who pays ----------
     $as($anna, $a);

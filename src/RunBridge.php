@@ -25,6 +25,8 @@ final class RunBridge
     private const REVERT_OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentRelease', 'agentFinish', 'agentBack', 'agentBacked'];
     /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
     private const INDEX_FILES = 500;
+    /** Characters of an answer kept, as many as the executor sends (src/executor/answer.mjs); the bytes fit the `text` column. */
+    public const ANSWER = 20000;
     /** Size of a saved checkpoint of a released run (JSON). */
     private const CHECKPOINT_BYTES = 200000;
     /**
@@ -478,7 +480,7 @@ final class RunBridge
                 $lost = count($files);
                 $pending = self::pending($run, $data['pending'] ?? null);
                 $status = !empty($data['canceled']) ? 'canceled' : (!empty($data['failed']) || !empty($data['expired']) ? 'failed' : 'succeeded');
-                $text = mb_substr((string)($data['text'] ?? ''), 0, 6000) ?: 'Готово.';
+                $text = mb_strcut(mb_substr((string)($data['text'] ?? ''), 0, self::ANSWER), 0, 60000) ?: 'Готово.';
                 if ($pending === null && !empty($data['pending'])) {
                     $text .= "\n\nДействие на сайте не предложено: за время работы сайт сняли с проекта.";
                 }

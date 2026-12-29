@@ -97,10 +97,10 @@ try {
     // ---------- a model that is not for a site ----------
     $rule('fast', 'site');
     $blank = ChatApi::blank($with);
-    $ok(!$models($blank)['fast']['available'] && $models($blank)['fast']['reason'] === 'Для работы с сайтом нужна «Стандартная».' && $models($blank)['fast']['note'] === 'не для сайта' && $blank['model'] === 'standard' && $models($blank)['strong']['available'], 'a new chat of a project with a site: it is in the list with the reason, another is chosen');
+    $ok(!$models($blank)['fast']['available'] && $models($blank)['fast']['reason'] === 'Для работы с сайтом выберите «Стандартная».' && $models($blank)['fast']['note'] === 'не для сайта' && $blank['model'] === 'standard' && $models($blank)['strong']['available'], 'a new chat of a project with a site: it is in the list with the reason, another is chosen');
     $ok($models(ChatApi::blank($without))['fast']['available'] && $models(ChatApi::blank())['fast']['available'], 'without a site, in a project or out of it, it is as the others');
     $before = $runs();
-    $ok($code(fn() => $send(['project' => $with, 'model' => 'fast'])) === 409 && $text === 'Для работы с сайтом нужна «Стандартная».' && $runs() === $before, 'a direct order with it is refused, nothing is written');
+    $ok($code(fn() => $send(['project' => $with, 'model' => 'fast'])) === 409 && $text === 'Для работы с сайтом выберите «Стандартная».' && $runs() === $before, 'a direct order with it is refused, nothing is written');
     $params['client']['defaultModel'] = 'fast';
     $ok(ChatApi::blank($with)['model'] === 'standard' && ChatApi::blank($without)['model'] === 'fast', 'also when it is the default one: a fitting one for the site');
     $made = $send(['project' => $with])['chatId'];
@@ -131,7 +131,7 @@ try {
     $ok(ChatApi::chat($moved['chatId'])['model'] === 'fast' && ChatApi::chat($moved['chatId'])['modelNotice'] === null, 'the site is taken away: the chat is on its own model again');
     $rule('standard', 'site');
     $only = ChatApi::blank($with);
-    $ok($only['model'] === 'strong' && $models($only)['fast']['reason'] === 'Для работы с сайтом нужна «Сильная».', 'two rules: the one that is left');
+    $ok($only['model'] === 'strong' && $models($only)['fast']['reason'] === 'Для работы с сайтом выберите «Сильная».', 'two rules: the one that is left');
     $rule('strong', 'site');
     $none = ChatApi::blank($with);
     $ok($none['model'] === 'standard' && $models($none)['standard']['reason'] === 'Для работы с сайтом эта модель не подходит.' && $code(fn() => $send(['project' => $with])) === 409, 'no model for a site at all: refused with words');
@@ -211,7 +211,7 @@ try {
     $params['units']['enabled'] = false;
     $ok(ChatApi::chat($own['chatId'])['resume'] === null, 'without the accounting of units there is nothing to count in');
     $params['units']['enabled'] = true;
-    $ok(!ClientText::technical('Для работы с сайтом нужна «Стандартная».'), 'the reason reaches the client as it is');
+    $ok(!ClientText::technical('Для работы с сайтом выберите «Стандартная».'), 'the reason reaches the client as it is');
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n" . mb_substr($e->getTraceAsString(), 0, 900) . "\n");
     $exit = 1;

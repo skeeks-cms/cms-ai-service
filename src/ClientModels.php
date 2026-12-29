@@ -131,7 +131,7 @@ final class ClientModels
     /** Why a model is closed: in full, and in two words for the list. */
     private static function reason(?string $offered): array
     {
-        return ['reason' => $offered === null ? 'Для работы с сайтом эта модель не подходит.' : 'Для работы с сайтом нужна «' . self::all()[$offered]['title'] . '».', 'note' => 'не для сайта'];
+        return ['reason' => $offered === null ? 'Для работы с сайтом эта модель не подходит.' : 'Для работы с сайтом выберите «' . self::all()[$offered]['title'] . '».', 'note' => 'не для сайта'];
     }
 
     /** Refuses an order with a model that is not for this chat (null — a new one in $project). A repeat of an accepted order is not asked about. */
