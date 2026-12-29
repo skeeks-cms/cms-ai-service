@@ -20,15 +20,15 @@ use yii\web\BadRequestHttpException;
  *         'words' => [], 'about' => [],  // other words of the checkboxes and lines above them, with a new version
  *     ]]]
  *
- * The words are the server's, not the browser's: what is kept is what was shown. They name every supplier the words of a client go to — one for
- * the text and another for pictures (ClientPictures): a new supplier means new words and a new version. The time is ours.
+ * The words are the server's, not the browser's: what is kept is what was shown. They name the countries the words of a client go to, not the
+ * suppliers (owner, 29.12.2026) — one for the text and another for pictures (ClientPictures): a new country means new words and a new version. The time is ours.
  */
 final class ClientTerms
 {
     public const TABLE = '{{%cms_ai_client_terms}}';
     public const WORDS = [
         'terms' => 'Принимаю условия сервиса',
-        'consent' => 'Даю согласие на обработку персональных данных, в том числе на их передачу поставщикам ИИ-моделей за границу: DeepSeek (Китай), а при создании картинок — OpenAI (США)',
+        'consent' => 'Даю согласие на обработку персональных данных, в том числе на их передачу поставщикам ИИ-моделей за границу: в Китай, а при создании картинок — в США',
     ];
     public const ABOUT = [
         'Вам отвечает искусственный интеллект, а не человек. Он может ошибаться: проверяйте цифры, документы и советы, прежде чем на них полагаться.',

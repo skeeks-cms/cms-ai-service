@@ -61,7 +61,7 @@ try {
     $a = $key($guest);
     [$status, $d] = $ask($a, 'profiles');
     $ok($status === 200 && $d['terms']['version'] === 'test-1' && array_column($d['terms']['items'], 'document') === ['terms', 'consent'] && $d['terms']['about'] && $d['needsPhone'] === false, 'a new person is told what to agree to');
-    $ok(str_contains($d['terms']['items'][1]['words'], 'DeepSeek') && str_contains($d['terms']['items'][1]['words'], 'OpenAI'), 'both suppliers are named beside the checkbox');
+    $ok(str_contains($d['terms']['items'][1]['words'], 'Китай') && str_contains($d['terms']['items'][1]['words'], 'США') && !preg_match('/deepseek|openai/i', json_encode($d['terms'])), 'both countries are named beside the checkbox, the suppliers are not');
     $operations = (new ReflectionClassConstant(ClientApiController::class, 'OPERATIONS'))->getValue();
     $wrong = [];
     foreach ($operations as $op => [$method, $profile]) {
