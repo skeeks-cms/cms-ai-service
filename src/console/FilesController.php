@@ -62,7 +62,7 @@ final class FilesController extends Controller
         if ($this->hasLegacyFiles()) {
             foreach ($this->legacyFiles(true) as $row) {
                 $target = (string)($row['target'] ?: $row['path']);
-                [$status, , $body] = ExecutorClient::fetch('/workspaces/' . (int)$row['site_id'] . '/files?path=' . rawurlencode($target));
+                [$status, , $body] = ExecutorClient::fetch('/workspaces/' . (int)$row['site_id'] . '/files?path=' . rawurlencode($target), null, Servers::MAIN);
                 $ok = $status === 200 && hash('sha256', (string)$body) === $row['revision'];
                 $files++;
                 if (!$ok) {
@@ -150,7 +150,7 @@ final class FilesController extends Controller
             }
             foreach ($files as $f) {
                 $target = $aside[$f['path']] ?? $f['path'];
-                [$check, , $body] = ExecutorClient::fetch('/workspaces/' . $site . '/files?path=' . rawurlencode($target));
+                [$check, , $body] = ExecutorClient::fetch('/workspaces/' . $site . '/files?path=' . rawurlencode($target), null, Servers::MAIN);
                 if ($check !== 200 || hash('sha256', (string)$body) !== $f['row']['revision']) {
                     $this->stderr("  {$f['path']}: после переноса исполнитель отдаёт другое содержимое ($check)\n");
                     $failed++;

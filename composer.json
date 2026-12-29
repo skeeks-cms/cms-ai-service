@@ -24,7 +24,7 @@
         "skeeks/cms-oauth2-server": "^1.0.5 || dev-master"
     },
     "conflict": {
-        "skeeks/cms-ai": "<1.11",
+        "skeeks/cms-ai": "<1.12",
         "skeeks/cms-communication": "<1.23",
         "skeeks/cms-hosting": "<2.31"
     },

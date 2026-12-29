@@ -14,7 +14,7 @@ use yii\db\Query;
  * going now end as they are, the ones still waiting go by the new number.
  *
  * Places at the executor (cmsAi.client.parallel, fewer than `runs.maxConcurrent` of the machine: the rest is the studio's) are given one by one,
- * under one lock (RunJobHandler):
+ * under one lock (RunJobHandler). Every server has places and a line of its own (Servers); the numbers of a tariff belong to the service, which lives on one:
  *
  *   - while there are several places, one service never has all of them;
  *   - long work — a build of a site — has half of the places at most, and never the last one of several: short questions pass by it;
@@ -32,10 +32,10 @@ final class ClientQueue
     private const USUAL = 120;
     private const RECENT = 40;
 
-    /** Places for all clients together. */
-    public static function places(): int
+    /** Places for all clients together at a server. */
+    public static function places(string $server = Servers::MAIN): int
     {
-        return max(1, (int)(Clients::params()['parallel'] ?? RunJobHandler::CLIENT_RUNS));
+        return Servers::places($server);
     }
 
     /** Runs a service may have at once, 0 — no bound; $account — its row of cms_ai_account, null — it has none yet. */
@@ -71,7 +71,7 @@ final class ClientQueue
         $reason = $line['why'][$run] ?? 'line';
         $seconds = self::usual();
         // Every place gives a turn once in a usual run; the ones going now are halfway on the average.
-        $turns = $reason === 'line' ? intdiv($ahead, self::places()) + 0.5 : 0.5;
+        $turns = $reason === 'line' ? intdiv($ahead, self::places($line['server'])) + 0.5 : 0.5;
         return ['ahead' => $ahead, 'minutes' => max(1, (int)ceil($turns * $seconds / 60)), 'reason' => $reason];
     }
 
@@ -82,9 +82,11 @@ final class ClientQueue
     private static function next(?int $now, int $asking): array
     {
         $now ??= time();
+        // The line is that of the server the asking run was made on.
+        $server = Servers::ofRun((new Query())->from(ChatApi::RUN)->where(['id' => $asking])->one() ?: []);
         $rows = (new Query())->from(['r' => ChatApi::RUN])->innerJoin(['c' => ChatApi::CHAT], 'c.id = r.chat_id')
             ->leftJoin(['t' => ProjectTargets::TABLE], 't.ai_project_id = c.ai_project_id')
-            ->where(['r.status' => ChatApi::ACTIVE])->andWhere(['not', ['r.space_deal_id' => null]])
+            ->where(['r.status' => ChatApi::ACTIVE])->andWhere(['not', ['r.space_deal_id' => null]])->andWhere(Servers::condition($server, 'r'))
             ->select(['r.id', 'r.space_deal_id', 'r.deliveries', 'r.state', 'r.created_at', 'r.updated_at', 'r.kind', 'r.free', 'site' => 't.id', 'project' => 'c.ai_project_id'])
             ->orderBy(['r.id' => SORT_ASC])->all();
         $going = $waiting = $busy = [];
@@ -104,7 +106,7 @@ final class ClientQueue
                 }
             }
         }
-        $places = self::places();
+        $places = self::places($server);
         $most = max(1, $places - 1);
         $longMost = max(1, intdiv($places, 2));
         $allowed = $why = $order = $go = [];
@@ -143,7 +145,7 @@ final class ClientQueue
             $long += (int)$row['long'];
             $row['site'] !== null && $busy[$row['project']] = true;
         }
-        return ['go' => $go, 'order' => $order, 'waiting' => $waiting, 'why' => $why];
+        return ['go' => $go, 'order' => $order, 'waiting' => $waiting, 'why' => $why, 'server' => $server];
     }
 
     /** A build of a site: by its button or an order that has turned into one. */

@@ -393,10 +393,13 @@ final class ChatApi
                 }
             }
         }
+        // A client's service gets its server before anything of it is written there; the engine is looked at when the run is made.
+        !$repeat && $projectId && Servers::ensure($projectId);
         // The bytes go to the executor first (content-addressed: a repeated message stores nothing new).
         $stored = [];
         if (!$repeat && !$projectId) {
             $projectId = Projects::personal($scope['site_id'], $scope['owner_id'], $scope['space_deal_id']);
+            Servers::ensure($projectId);
         }
         foreach ($repeat ? [] : $files as $file) {
             $stored[] = ['name' => (string)$file['name']] + (isset($file['path']) ? Workspace::storeFile($projectId, $file['path']) : Workspace::store($projectId, (string)$file['bytes']));
@@ -1186,6 +1189,9 @@ final class ChatApi
             Yii::error('SkeekS AI: a run of a client was going to ' . $on['engine'] . ', which is not in cmsAi.client.engines.', self::class);
             throw new ConflictHttpException(ClientModels::GONE);
         }
+        // The run stays with the server it was made on; one that has no such connection could only refuse it.
+        $server = Servers::ofProject((int)$chat['ai_project_id']);
+        Servers::ensure((int)$chat['ai_project_id'], (string)$on['engine']);
         $account = !UnitGate::enabled() ? null : ($free !== null ? $work->account() : UnitGate::accountFor((int)$chat['site_id'], $chat));
         $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + ($free !== null ? ['free' => $free] : []) + [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,
@@ -1193,7 +1199,7 @@ final class ChatApi
             'engine' => $on['engine'], 'model' => ($on['model'] ?? '') !== '' ? $on['model'] : null, 'effort' => ($on['effort'] ?? '') !== '' ? $on['effort'] : null, 'status' => 'queued', 'state' => '{}',
             'time_limit' => $limit, 'credential' => RunCredentials::allowed($mode + ['ai_project_id' => $chat['ai_project_id']]) ? RunCredentials::encrypt(RunCredentials::issue($userId, $limit + 3600)) : null,
             'created_by' => $userId, 'created_at' => time(), 'updated_at' => time(),
-        ] + $mode)->execute();
+        ] + $mode + ($server !== Servers::MAIN ? ['server' => $server] : []))->execute();
         $runId = (int)$db->lastInsertID;
         if ($free === null && empty($chat['account_id']) && ($own = UnitGate::remembered($account, (int)$chat['ai_project_id'])) !== null) {
             $db->createCommand()->update(self::CHAT, ['account_id' => $own], ['id' => $chat['id']])->execute();

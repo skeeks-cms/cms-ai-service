@@ -19,6 +19,8 @@ use skeeks\cms\ai\service\EngineCheckJobHandler;
 use skeeks\cms\ai\service\EngineLimits;
 use skeeks\cms\ai\service\Gifts;
 use skeeks\cms\ai\service\RunJobHandler;
+use skeeks\cms\ai\service\ServerCheck;
+use skeeks\cms\ai\service\ServerCheckJobHandler;
 use skeeks\cms\ai\service\StorageJobHandler;
 use skeeks\cms\ai\service\RunTargets;
 use skeeks\cms\ai\service\StorageSync;
@@ -116,6 +118,23 @@ if (trim((string)($params['cmsAi']['executorUrl'] ?? '')) !== '') {
         $config['components']['cmsAgent']['jobs'][EngineCheck::JOB_TYPE] = [
             'jobType' => EngineCheck::JOB_TYPE, 'name' => 'Проверка лимитов подключений SkeekS AI', 'interval' => EngineCheck::INTERVAL,
         ];
+    }
+    // Several executors (Servers): how they are, every five minutes; administrators hear of a trouble once.
+    if (is_array($params['cmsAi']['servers'] ?? null) && array_diff_key($params['cmsAi']['servers'], ['main' => 1]) !== []) {
+        $config['components']['notifications']['kinds'][ServerCheck::KIND] = ['name' => 'SkeekS AI: неполадка на сервере', 'category' => 'system', 'importance' => 1, 'audience' => 'worker'];
+        $config['components']['jobRegistry']['types'][ServerCheck::JOB_TYPE] = [
+            'type' => ServerCheck::JOB_TYPE, 'handler' => ServerCheckJobHandler::class, 'queue' => 'maintenance',
+            'title' => 'Проверка серверов SkeekS AI', 'maxAttempts' => 1, 'idempotent' => true,
+            'timeout' => 120, 'leaseSeconds' => 150, 'overlapPolicy' => 'skip',
+            'permission' => \skeeks\cms\rbac\CmsManager::PERMISSION_ROLE_ADMIN_ACCESS,
+            'resourceKey' => static function () { return ServerCheck::JOB_TYPE; },
+            'dedupKey' => static function () { return ServerCheck::JOB_TYPE; },
+        ];
+        if (class_exists(\skeeks\cms\agent\CmsAgentComponent::class)) {
+            $config['components']['cmsAgent']['jobs'][ServerCheck::JOB_TYPE] = [
+                'jobType' => ServerCheck::JOB_TYPE, 'name' => 'Проверка серверов SkeekS AI', 'interval' => ServerCheck::INTERVAL,
+            ];
+        }
     }
     // One run: the job delivers it to the executor and observes it by requeueing itself (RunJobHandler);
     // every observation is short, the run itself lasts up to its time limit (60 minutes, up to 120 by project).

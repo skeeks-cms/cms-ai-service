@@ -50,10 +50,15 @@ final class EngineCheck
         if (!self::installed() || !AiAccess::configured()) {
             return [];
         }
-        [$status, $answer] = ExecutorClient::json('POST', '/limits', ['version' => 1, 'fresh' => $fresh], [], self::WAIT);
+        [$status, $all] = self::ask($fresh, Servers::MAIN);
         $now ??= time();
-        $known = $status === 200 && ($answer['version'] ?? null) === 1 && is_array($answer['connections'] ?? null);
-        $all = $known ? $answer['connections'] : [];
+        $known = $all !== null;
+        // A connection of the same name is one account on every server. Another server is asked only for what the first one does not have.
+        foreach (Servers::many() && $known ? array_diff(array_keys(Servers::all()), [Servers::MAIN]) : [] as $server) {
+            if (array_filter(AiAccess::engineKeys(), static fn(string $engine): bool => !isset($all[$engine]) && Servers::has($server, $engine))) {
+                $all += self::ask($fresh, $server)[1] ?? [];
+            }
+        }
         $result = [];
         foreach (AiAccess::engineKeys() as $engine) {
             $item = $known ? ($all[$engine] ?? ['status' => 'failed', 'reason' => 'absent', 'at' => $now]) : ['status' => 'failed', 'reason' => $status === 404 ? 'old' : 'offline', 'at' => $now];
@@ -65,6 +70,13 @@ final class EngineCheck
             }
         }
         return $result;
+    }
+
+    /** @return array{0:int,1:?array} the status and the connections by engines, null — no answer that can be read */
+    private static function ask(bool $fresh, string $server): array
+    {
+        [$status, $answer] = ExecutorClient::json('POST', '/limits', ['version' => 1, 'fresh' => $fresh], [], self::WAIT, $server);
+        return [$status, $status === 200 && ($answer['version'] ?? null) === 1 && is_array($answer['connections'] ?? null) ? $answer['connections'] : null];
     }
 
     /** One connection of the answer; an older one never replaces a newer one. */

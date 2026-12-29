@@ -247,7 +247,7 @@ final class ClientCleanup
             }
             $sites = $db->createCommand()->delete(Clients::SITE, ['cms_deal_id' => $deal])->execute();
             $db->createCommand()->update(UnitAccount::ACCOUNT, ['storage_used' => null, 'storage_at' => null], ['cms_deal_id' => $deal])->execute();
-            self::mark($deal, $end, ['state' => 'files', 'summary' => json_encode(['at' => $now, 'chats' => count($chats), 'projects' => $projects, 'sites' => $sites])], $now);
+            self::mark($deal, $end, ['state' => 'files', 'summary' => json_encode(['at' => $now, 'chats' => count($chats), 'projects' => $projects, 'sites' => $sites, 'server' => Servers::ofDeal($deal)])], $now);
             Yii::$app->get('dealAccess')->writeDealLog(CmsDeal::findOne($deal), 'SkeekS AI: срок услуги закончился ' . UnitAccount::format('d.m.Y', $end) . ', чаты (' . count($chats) . ') и проекты (' . count($projects)
                 . ') удалены. Расход юнитов и сайты сохранены.');
             return true;
@@ -260,8 +260,10 @@ final class ClientCleanup
         $summary = json_decode((string)$row['summary'], true) ?: [];
         $left = [];
         $moved = 0;
-        foreach ((array)($summary['left'] ?? $summary['projects'] ?? []) as $project) {
-            [$status, $data] = ExecutorClient::json('POST', '/workspaces/' . (int)$project . '/trash', ['reason' => self::REASON]);
+        $server = (string)($summary['server'] ?? Servers::MAIN);
+        // A service that never got a server has no folders anywhere.
+        foreach ($server === Servers::NOWHERE ? [] : (array)($summary['left'] ?? $summary['projects'] ?? []) as $project) {
+            [$status, $data] = ExecutorClient::json('POST', '/workspaces/' . (int)$project . '/trash', ['reason' => self::REASON], [], 120, $server);
             if ($status === 200) {
                 $moved++;
             } else {

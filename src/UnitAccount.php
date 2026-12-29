@@ -59,9 +59,11 @@ final class UnitAccount
             if ($id) {
                 return (int)$id;
             }
+            $more = ($key !== null ? ['open_key' => $key] : []) + Servers::forNew();
             $db->createCommand('INSERT IGNORE INTO ' . self::ACCOUNT . ' (cms_deal_id, balance, granted, created_at, updated_at'
-                . ($key !== null ? ', open_key' : '') . ') VALUES (:d, 0, 0, :t, :t' . ($key !== null ? ', :k' : '') . ')',
-                [':d' => $dealId, ':t' => time()] + ($key !== null ? [':k' => $key] : []))->execute();
+                . implode('', array_map(static fn(string $column): string => ', ' . $column, array_keys($more))) . ') VALUES (:d, 0, 0, :t, :t'
+                . implode('', array_map(static fn(string $column): string => ', :' . $column, array_keys($more))) . ')',
+                [':d' => $dealId, ':t' => time()] + array_combine(array_map(static fn(string $column): string => ':' . $column, array_keys($more)), $more))->execute();
             $id = (int)(new Query())->from(self::ACCOUNT)->where(['cms_deal_id' => $dealId])->select('id')->scalar();
             if (!$id) {
                 // The insert was ignored: the key already opened the account of another service.

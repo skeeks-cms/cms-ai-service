@@ -27,4 +27,5 @@
 .sx-ai-limits dl > div { display: flex; justify-content: space-between; gap: 12px; }
 .sx-ai-limits dt { font-weight: 400; color: var(--sx-color-text-muted); }
 .sx-ai-limits dd { margin: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sx-ai-limits [data-server] dd { white-space: normal; }
 .sx-ai-limits dd small { display: block; white-space: normal; }

@@ -242,6 +242,19 @@ final class Projects
     /** Writes a project unless its source_key exists already (then nothing is written): true — this call has made it. */
     private static function insert(array $fields): bool
     {
+        if (!empty($fields['space_deal_id']) && Servers::many()) {
+            // The server of a service is changed only while it has no project (Servers::set): one of the two comes first.
+            return Yii::$app->db->transaction(static function () use ($fields): bool {
+                $account = (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $fields['space_deal_id']])->select('id')->scalar();
+                $account && UnitAccount::lock((int)$account);
+                return self::write($fields);
+            });
+        }
+        return self::write($fields);
+    }
+
+    private static function write(array $fields): bool
+    {
         $row = $fields + ['instructions' => '', 'skills' => '', 'revision' => 0, 'state' => self::ACTIVE, 'created_at' => time()];
         $columns = array_keys($row);
         $params = [];

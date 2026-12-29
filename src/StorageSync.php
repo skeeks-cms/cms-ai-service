@@ -33,7 +33,7 @@ use yii\db\Query;
  * Projects are the ones with a working folder record, a chat (so attachments alone count) or a trash entry, hidden ones
  * (chats without a project) included; a project in the trash is skipped: its files lie in the executor's trash.
  * Nothing here waits for or stops a run: the executor serves these requests under its own locks; a draft that is
- * busy is simply not archived. The executor unreachable — the pass stops without cleaning anything.
+ * busy is simply not archived. The executor unreachable — nothing more of that server is touched in this pass; projects of the other servers go on (Servers).
  */
 final class StorageSync
 {
@@ -77,8 +77,13 @@ final class StorageSync
             $summary['purged'] = (int)(new Query())->from(Workspace::TRASH)->where(['state' => 'purged'])->count() - $purgedBefore;
         }
         $summary['chatsMoved'] = ChatMove::finishAll($say);
+        $silent = [];
         foreach (self::projects() as $id) {
             $alive && $alive();
+            $server = Servers::ofProject($id);
+            if (isset($silent[$server]) || $server === Servers::NOWHERE) {
+                continue;
+            }
             $row = (new Query())->from(Workspace::TABLE)->where(['ai_project_id' => $id])->one() ?: null;
             $project = Projects::row($id);
             if (!$project) {
@@ -90,7 +95,8 @@ final class StorageSync
             $siteState = self::siteState((int)$project['site_id']);
             if ($siteState !== 'active') {
                 if (($row['state'] ?? null) !== $siteState && !self::trashForSite($id, $siteState, $say, $summary)) {
-                    break;
+                    $silent[$server] = true;
+                    continue;
                 }
                 if ($siteState === 'site_deleted') {
                     self::forgetDeletedSite($id, $say, $summary);
@@ -105,11 +111,12 @@ final class StorageSync
                 continue;
             }
 
-            [$status, $usage] = ExecutorClient::json('GET', '/workspaces/' . $id . '/usage?fresh=1');
+            [$status, $usage] = ExecutorClient::json('GET', '/workspaces/' . $id . '/usage?fresh=1', null, [], 120, $server);
             if ($status === 0 || $status === 503) {
                 $say('warning', 'Исполнитель SkeekS AI недоступен — сверка остановлена, хранилище не убиралось', ['project' => $id, 'status' => $status]);
                 $summary['unavailable'] = true;
-                break;
+                $silent[$server] = true;
+                continue;
             }
             $usage = $status === 200 && is_array($usage) && isset($usage['used'], $usage['quota']) ? $usage : null;
             // A project with only attachments (no run reached the executor) gets no folder: only its store is cleaned.
@@ -118,7 +125,7 @@ final class StorageSync
             if ($folder) {
                 // The project's row before the list: a change written meanwhile makes the list stale (Workspace::reconcile).
                 $before = (new Query())->from(Workspace::TABLE)->where(['ai_project_id' => $id])->select(['main'])->one() ?: ['main' => null];
-                [$status, $index] = ExecutorClient::json('GET', '/workspaces/' . $id . '/index');
+                [$status, $index] = ExecutorClient::json('GET', '/workspaces/' . $id . '/index', null, [], 120, $server);
                 if ($status !== 200 || !is_array($index)) {
                     $say('warning', 'Список файлов проекта не получен', ['project' => $id, 'status' => $status, 'error' => mb_substr((string)($index['error'] ?? ''), 0, 200)]);
                     $summary['skipped']++;
@@ -135,7 +142,7 @@ final class StorageSync
                 }
             }
 
-            [$status, $swept] = ExecutorClient::json('POST', '/store/' . $id . '/sweep', ['keep' => self::liveObjects($id)]);
+            [$status, $swept] = ExecutorClient::json('POST', '/store/' . $id . '/sweep', ['keep' => self::liveObjects($id)], [], 120, $server);
             if ($status === 200 && is_array($swept)) {
                 $summary['removed'] += (int)($swept['removed'] ?? 0);
                 $summary['freedBytes'] += (int)($swept['freedBytes'] ?? 0);
@@ -148,7 +155,7 @@ final class StorageSync
             }
 
             if ($folder) {
-                [$status, $fresh] = ExecutorClient::json('GET', '/workspaces/' . $id . '/usage?fresh=1');
+                [$status, $fresh] = ExecutorClient::json('GET', '/workspaces/' . $id . '/usage?fresh=1', null, [], 120, $server);
                 $usage = $status === 200 && is_array($fresh) && isset($fresh['used'], $fresh['quota']) ? $fresh : $usage;
             }
             if ($usage !== null) {

@@ -80,6 +80,20 @@ class ClientsController extends Controller
         return ExitCode::OK;
     }
 
+    /** Executors of the installation: asks each now and shows what it says. */
+    public function actionServers(): int
+    {
+        $words = ['ok' => 'готов', 'busy' => 'отвечает, занят или не принимает поручений', 'silent' => 'не отвечает', 'key' => 'не принимает наш ключ', 'off' => 'нет адреса или ключа в настройках'];
+        $result = \skeeks\cms\ai\service\ServerCheck::run();
+        $counts = \skeeks\cms\ai\service\Servers::services();
+        foreach ($result as $code => $state) {
+            $facts = \skeeks\cms\ai\service\Servers::states()[$code]['facts'];
+            $this->stdout($code . ' «' . \skeeks\cms\ai\service\Servers::name($code) . '»: ' . ($words[$state] ?? $state) . ', версия ' . (($facts['version'] ?? '') ?: '?') . ', диск ' . ($facts['disk'] ?? '?') . ' % из ' . ($facts['diskLimit'] ?? '?')
+                . ' %, картинки ' . (!empty($facts['images']) ? 'есть' : 'нет') . ', услуг ' . ($counts[$code] ?? 0) . "\n");
+        }
+        return array_diff($result, ['ok', 'busy']) ? ExitCode::UNAVAILABLE : ExitCode::OK;
+    }
+
     public function actionStatus(): int
     {
         $client = Clients::params();

@@ -111,7 +111,7 @@ final class ChatMove
             $draft = null;
             if ($shas || Workspace::delivered($id)) {
                 [$status, $data] = ExecutorClient::json('POST', '/workspaces/' . $from . '/chats/' . $id . '/move',
-                    ['project' => $to, 'user' => (int)$chat['owner_id'], 'attachments' => $shas]);
+                    ['project' => $to, 'user' => (int)$chat['owner_id'], 'attachments' => $shas], [], 120, Servers::ofProject($from));
                 if ($status !== 200) {
                     if ($status === 0 || in_array($status, [500, 502, 504], true)) {
                         throw new HttpException(503, self::LATER);
@@ -155,13 +155,19 @@ final class ChatMove
     public static function finishAll(callable $say): int
     {
         $done = 0;
+        $silent = [];
         foreach ((new Query())->from(ChatApi::CHAT)->where(['not', ['move_project_id' => null]])->orderBy(['id' => SORT_ASC])->all() as $chat) {
+            $server = Servers::ofProject((int)$chat['ai_project_id']);
+            if (isset($silent[$server])) {
+                continue;
+            }
             try {
                 $done += (int)(self::settle($chat)['ai_project_id'] ?? 0) === (int)$chat['move_project_id'] ? 1 : 0;
             } catch (HttpException $e) {
                 $say('warning', 'Чат не перенесён в другой проект', ['chat' => (int)$chat['id'], 'error' => $e->getMessage()]);
                 if ($e->getMessage() === self::LATER) {
-                    break;
+                    // The rest of this server waits with it, another one is asked.
+                    $silent[$server] = true;
                 }
             }
         }

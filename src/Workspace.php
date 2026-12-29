@@ -179,7 +179,7 @@ final class Workspace
             if (!self::delivered((int)$chat['id'])) {
                 return ['scope' => 'draft', 'draft' => false, 'files' => []];
             }
-            [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/index');
+            [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/index', null, [], 120, Servers::ofProject((int)$chat['ai_project_id']));
             if (self::noDraft($status, $data)) {
                 return ['scope' => 'draft', 'draft' => false, 'files' => []];
             }
@@ -197,7 +197,7 @@ final class Workspace
         if ($info['state'] === Projects::DELETED) {
             return ['scope' => 'project', 'files' => [], 'usage' => null] + $rights;
         }
-        [$status, $data] = ExecutorClient::json('GET', self::base($project, null) . '/index');
+        [$status, $data] = ExecutorClient::json('GET', self::base($project, null) . '/index', null, [], 120, Servers::ofProject($project));
         if ($status === 0 || ($status === 503 && ($data['reason'] ?? '') !== 'no-workspaces')) {
             return ['scope' => 'project', 'offline' => true, 'files' => self::pointer($project)] + $rights;
         }
@@ -215,7 +215,7 @@ final class Workspace
      */
     public static function usage(int $project): ?array
     {
-        [$status, $data] = ExecutorClient::json('GET', self::base($project, null) . '/usage');
+        [$status, $data] = ExecutorClient::json('GET', self::base($project, null) . '/usage', null, [], 120, Servers::ofProject($project));
         if ($status === 200 && is_array($data) && isset($data['used'], $data['quota'])) {
             self::keepUsage($project, $data);
             return ['used' => (int)$data['used'], 'quota' => (int)$data['quota'], 'percent' => (float)($data['percent'] ?? 0), 'measuredAt' => (int)floor(($data['measuredAt'] ?? 0) / 1000)];
@@ -248,7 +248,7 @@ final class Workspace
     /** @internal read() without a look at the rights: the caller has checked them (ClientView). $path — from path(). */
     public static function fetch(int $project, ?int $chatId, string $path, ?string $sink = null): array
     {
-        [$status, $headers, $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/files?path=' . rawurlencode($path), $sink);
+        [$status, $headers, $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/files?path=' . rawurlencode($path), $sink, Servers::ofProject($project));
         if ($status !== 200) {
             self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение файла');
         }
@@ -261,7 +261,7 @@ final class Workspace
     /** @internal Files of a project or a draft as they lie at the executor, for ClientView: no rights asked, no record touched. */
     public static function peek(int $project, ?int $chatId): array
     {
-        [$status, $data] = ExecutorClient::json('GET', self::base($project, $chatId) . '/index');
+        [$status, $data] = ExecutorClient::json('GET', self::base($project, $chatId) . '/index', null, [], 120, Servers::ofProject($project));
         return self::noDraft($status, $data) ? [] : self::files(self::answer($status, $data, 'Чтение файлов')['files'] ?? []);
     }
 
@@ -270,7 +270,7 @@ final class Workspace
     {
         $path = self::path($path, true);
         $project = $chatId ? (int)self::chat($chatId)['ai_project_id'] : self::project($projectId);
-        [$status, , $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/archive?path=' . rawurlencode($path), $file);
+        [$status, , $body] = ExecutorClient::fetch(self::base($project, $chatId) . '/archive?path=' . rawurlencode($path), $file, Servers::ofProject($project));
         if ($status !== 200) {
             self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Архив');
         }
@@ -295,7 +295,7 @@ final class Workspace
         }
         ClientStorage::name($project);
         $to = self::base($project, $chatId) . '/files?path=' . rawurlencode($path);
-        [$status, $data] = $file !== null ? ExecutorClient::putFile($to, $file, $headers) : ExecutorClient::put($to, $bytes, $headers);
+        [$status, $data] = $file !== null ? ExecutorClient::putFile($to, $file, $headers, Servers::ofProject($project)) : ExecutorClient::put($to, $bytes, $headers, Servers::ofProject($project));
         if ($status === 409 && array_key_exists('sha', (array)$data)) {
             throw new ConflictHttpException($data['sha'] === null ? 'Файл удалён, пока вы его редактировали.' : 'Файл изменился, пока вы его редактировали. Откройте его заново.');
         }
@@ -310,7 +310,7 @@ final class Workspace
         $path = self::path($path);
         $project = $chatId ? (int)self::chat($chatId, Projects::EDIT)['ai_project_id'] : self::project($projectId, Projects::EDIT);
         [$status, $data] = ExecutorClient::json('DELETE', self::base($project, $chatId) . '/files?path=' . rawurlencode($path), null,
-            ['X-Skeeks-AI-User' => (string)self::user()]);
+            ['X-Skeeks-AI-User' => (string)self::user()], 120, Servers::ofProject($project));
         $data = self::answer($status, $data, 'Удаление');
         self::changed($project, $chatId, $data);
         return self::summary($data);
@@ -324,7 +324,7 @@ final class Workspace
             return ['draft' => false, 'files' => [], 'diverged' => [], 'projectChanged' => []] + self::chatState($chat);
         }
         $query = $path !== null && $path !== '' ? '?path=' . rawurlencode(self::path($path)) : '';
-        [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/diff' . $query);
+        [$status, $data] = ExecutorClient::json('GET', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/diff' . $query, null, [], 120, Servers::ofProject((int)$chat['ai_project_id']));
         if (self::noDraft($status, $data)) {
             return ['draft' => false, 'files' => [], 'diverged' => [], 'projectChanged' => []];
         }
@@ -364,7 +364,7 @@ final class Workspace
             $body['resolutions'] = self::resolutions($resolutions, ['mine', 'project']);
         }
         ClientStorage::name((int)$chat['ai_project_id']);
-        [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/transfer', $body);
+        [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/transfer', $body, [], 120, Servers::ofProject((int)$chat['ai_project_id']));
         $data = self::answer($status, $data, 'Перенос в проект');
         $result = self::merged($chat, $data);
         if (($data['state'] ?? '') === 'transferred') {
@@ -383,7 +383,7 @@ final class Workspace
         if ($resolutions) {
             $body['resolutions'] = self::resolutions($resolutions, ['mine', 'project', 'agent']);
         }
-        [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/refresh', $body);
+        [$status, $data] = ExecutorClient::json('POST', self::base((int)$chat['ai_project_id'], (int)$chat['id']) . '/refresh', $body, [], 120, Servers::ofProject((int)$chat['ai_project_id']));
         return self::merged($chat, self::answer($status, $data, 'Обновление из проекта'));
     }
 
@@ -407,14 +407,14 @@ final class Workspace
     public static function store(int $project, string $bytes): array
     {
         ClientStorage::name($project);
-        return self::kept($project, strlen($bytes), ExecutorClient::put('/store/' . $project, $bytes));
+        return self::kept($project, strlen($bytes), ExecutorClient::put('/store/' . $project, $bytes, [], Servers::ofProject($project)));
     }
 
     /** The same of a local file. */
     public static function storeFile(int $project, string $file): array
     {
         ClientStorage::name($project);
-        return self::kept($project, (int)filesize($file), ExecutorClient::putFile('/store/' . $project, $file));
+        return self::kept($project, (int)filesize($file), ExecutorClient::putFile('/store/' . $project, $file, [], Servers::ofProject($project)));
     }
 
     private static function kept(int $project, int $size, array $answer): array
@@ -434,7 +434,7 @@ final class Workspace
         if (!self::validKey($project, $key)) {
             throw new NotFoundHttpException();
         }
-        [$status, , $body] = ExecutorClient::fetch('/store/' . $key, $sink);
+        [$status, , $body] = ExecutorClient::fetch('/store/' . $key, $sink, Servers::ofProject($project));
         if ($status !== 200) {
             self::answer($status, is_string($body) ? json_decode($body, true) : null, 'Чтение вложения');
         }
@@ -758,7 +758,7 @@ final class Workspace
      */
     public static function moveToTrash(int $project, string $reason, ?int $user): array
     {
-        [$status, $data] = ExecutorClient::json('POST', self::base($project, null) . '/trash', ['reason' => $reason, 'user' => $user]);
+        [$status, $data] = ExecutorClient::json('POST', self::base($project, null) . '/trash', ['reason' => $reason, 'user' => $user], [], 120, Servers::ofProject($project));
         $data = self::answer($status, $data, 'Удаление файлов проекта');
         $trash = is_array($data['trash'] ?? null) ? $data['trash'] : null;
         if (($data['state'] ?? '') !== 'trashed' || !$trash || !preg_match('/^' . $project . '-[0-9]{13}$/D', (string)($trash['id'] ?? ''))) {
@@ -810,11 +810,21 @@ final class Workspace
 
     /**
      * The executor's trash list against the records: an entry the executor no longer has was removed by its term
-     * (purged). Returns false when the executor did not answer (nothing is changed then).
+     * (purged). Returns false when the executor did not answer (nothing is changed then). Every server is asked for its own: what one does not have
+     * may well be in the trash of another.
      */
     public static function syncTrash(?int $project = null): bool
     {
-        [$status, $data] = ExecutorClient::json('GET', '/trash' . ($project ? '?project=' . $project : ''));
+        $answered = true;
+        foreach ($project ? [Servers::ofProject($project)] : array_keys(Servers::all()) as $server) {
+            $answered = self::syncTrashOf($server, $project) && $answered;
+        }
+        return $answered;
+    }
+
+    private static function syncTrashOf(string $server, ?int $project): bool
+    {
+        [$status, $data] = ExecutorClient::json('GET', '/trash' . ($project ? '?project=' . $project : ''), null, [], 120, $server);
         if ($status !== 200 || !is_array($data['items'] ?? null)) {
             return false;
         }
@@ -826,6 +836,9 @@ final class Workspace
         }
         $rows = (new Query())->from(self::TRASH)->where(['state' => 'trashed'])->andFilterWhere(['ai_project_id' => $project])->all();
         foreach ($rows as $row) {
+            if (!$project && Servers::ofProject((int)$row['ai_project_id']) !== $server) {
+                continue;
+            }
             if (!isset($live[$row['trash_id']])) {
                 Yii::$app->db->createCommand()->update(self::TRASH, ['state' => 'purged', 'updated_at' => time()], ['id' => $row['id'], 'state' => 'trashed'])->execute();
             } elseif ((int)($live[$row['trash_id']]['bytes'] ?? 0) !== (int)$row['bytes']) {
@@ -861,7 +874,7 @@ final class Workspace
     {
         $project = (int)$row['ai_project_id'];
         ClientStorage::name($project);
-        [$status, $data] = ExecutorClient::json('POST', '/trash/' . $row['trash_id'] . '/restore');
+        [$status, $data] = ExecutorClient::json('POST', '/trash/' . $row['trash_id'] . '/restore', null, [], 120, Servers::ofProject($project));
         if ($status === 404) {
             Yii::$app->db->createCommand()->update(self::TRASH, ['state' => 'purged', 'updated_at' => time()], ['id' => $row['id']])->execute();
             throw new NotFoundHttpException('Срок хранения в корзине истёк — файлы удалены окончательно.');
@@ -890,7 +903,7 @@ final class Workspace
     /** The chat is deleted in the CRM: its draft and archive leave the executor (kept there a few days, then removed). */
     public static function forgetChat(int $project, int $chatId, array $objects = []): bool
     {
-        [$status, $data] = ExecutorClient::json('DELETE', self::base($project, $chatId), $objects ? ['objects' => $objects] : null);
+        [$status, $data] = ExecutorClient::json('DELETE', self::base($project, $chatId), $objects ? ['objects' => $objects] : null, [], 120, Servers::ofProject($project));
         if ($status !== 200) {
             Yii::warning("Draft of the deleted chat $chatId was not removed at the executor ($status): " . mb_substr((string)($data['error'] ?? ''), 0, 200), __METHOD__);
         }

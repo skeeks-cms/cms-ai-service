@@ -147,6 +147,7 @@ final class UnitCrmActions
                     $form->site_id = (int)$request->get('site');
                 } elseif ($scenario === UnitForm::PARALLEL) {
                     $form->setAttributes(array_intersect_key((array)$form->account(), ['parallel' => 1, 'pictures' => 1, 'storage' => 1]));
+                    $form->server = $form->account()['server'] ?? Servers::MAIN;
                 }
                 $event->sender->formModels = ['units' => $form];
             },
@@ -238,13 +239,20 @@ final class UnitCrmActions
                     'units.pictures' => ['class' => TextField::class, 'hint' => 'Сколько картинок услуга создаёт за сутки, все сотрудники вместе. Пусто — по тарифу: '
                         . (ClientPictures::allowed(['pictures' => null] + (array)$account) ?? 'без предела') . '.'],
                     'units.storage' => ['class' => TextField::class, 'hint' => 'Сколько места занимают все проекты услуги вместе: файлы, черновики чатов, вложения. 1 ГБ — это 1024 МБ. Пусто — по тарифу: '
-                        . (ClientStorage::allowed(['storage' => null] + (array)$account) ?? 'без предела') . '. Если занято больше, ничего не удаляется, но добавить файлы нельзя.']];
+                        . (ClientStorage::allowed(['storage' => null] + (array)$account) ?? 'без предела') . '. Если занято больше, ничего не удаляется, но добавить файлы нельзя.']] + self::serverField($form);
             case UnitForm::UNBIND:
                 $name = UnitCrm::siteNames()[(int)$form->site_id] ?? ('№' . (int)$form->site_id);
                 return [$note(Html::tag('p', 'Проект «' . Html::encode($name) . '» перестанет тратить юниты этой услуги. Чаты, начатые раньше, '
                     . 'продолжат тратить её юниты; новые чаты проекта не примут поручений, пока проект не привязан к другой услуге.'))];
         }
         return [];
+    }
+
+    /** The server of the service: only while there is a choice and nothing of the service lies anywhere yet. */
+    private static function serverField(UnitForm $form): array
+    {
+        return !$form->deal || !Servers::movable((int)$form->deal->id) ? [] : ['units.server' => ['class' => SelectField::class, 'items' => array_map(static fn(array $s): string => $s['name'], Servers::all()), 'nullLabel' => 'Выбрать автоматически',
+            'hint' => 'Где лежат файлы услуги и выполняются её поручения. Выбрать можно, пока у услуги нет ни одного проекта и чата.']];
     }
 
     public static function dateField(string $hint, string $placeholder = 'По тарифу'): array
@@ -355,6 +363,9 @@ JS;
             CrmContactBlockWidget::iconButton('edit', 'Изменить', ['onclick' => self::open($deal, UnitForm::PARALLEL)]));
         $drawn = ClientPictures::made(null, $now, (int)$deal->id);
         $rows .= self::row('image', 'Картинок сегодня', $drawn . (($most = ClientPictures::allowed($account, $now)) !== null ? ' из ' . $most : ''), !empty($account['pictures']) ? 'Свой предел этой услуги' : null);
+        if (Servers::many()) {
+            $rows .= self::row('server', 'Сервер', Servers::name((string)($account['server'] ?? Servers::MAIN)), null);
+        }
         if (ClientStorage::allowed($account, $now) !== null) {
             $place = ClientStorage::state((int)$deal->id, 5);
             $rows .= self::row('hdd', 'Место', $place === null ? 'до ' . ClientStorage::size(ClientStorage::allowed($account, $now) * 1048576)

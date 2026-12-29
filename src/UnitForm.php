@@ -47,6 +47,7 @@ final class UnitForm extends Model
     public $parallel;
     public $pictures;
     public $storage;
+    public $server;
 
     /** @var CmsDeal */
     public $deal;
@@ -80,7 +81,7 @@ final class UnitForm extends Model
             self::REFUND => ['amount', 'comment'],
             self::BIND => ['site_id'],
             self::UNBIND => [],
-            self::PARALLEL => ['parallel', 'pictures', 'storage'],
+            self::PARALLEL => ['parallel', 'pictures', 'storage', 'server'],
         ];
     }
 
@@ -88,7 +89,7 @@ final class UnitForm extends Model
     {
         return [
             'tariff' => 'Тариф', 'units' => 'Юнитов', 'end_date' => 'Услуга действует до', 'remainder' => 'Остаток текущего срока',
-            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'parallel' => 'Поручений одновременно', 'pictures' => 'Картинок в сутки', 'storage' => 'Место, МБ',
+            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'server' => 'Сервер', 'parallel' => 'Поручений одновременно', 'pictures' => 'Картинок в сутки', 'storage' => 'Место, МБ',
         ];
     }
 
@@ -133,6 +134,7 @@ final class UnitForm extends Model
             ['parallel', 'integer', 'min' => 1, 'max' => 50, 'on' => self::PARALLEL, 'message' => 'Целое число поручений.', 'tooSmall' => 'Не меньше одного.', 'tooBig' => 'Не больше пятидесяти.'],
             ['pictures', 'integer', 'min' => 1, 'max' => 5000, 'on' => self::PARALLEL, 'message' => 'Целое число картинок.', 'tooSmall' => 'Не меньше одной.', 'tooBig' => 'Не больше пяти тысяч.'],
             ['storage', 'integer', 'min' => 100, 'max' => 1048576, 'on' => self::PARALLEL, 'message' => 'Целое число мегабайт.', 'tooSmall' => 'Не меньше 100 МБ.', 'tooBig' => 'Не больше 1 048 576 МБ (1 ТБ).'],
+            ['server', 'in', 'range' => static fn() => array_keys(Servers::all()), 'on' => self::PARALLEL, 'message' => 'Такого сервера нет.'],
             ['site_id', 'required', 'on' => self::BIND, 'message' => 'Выберите проект.'],
             ['site_id', 'in', 'range' => fn() => array_map('strval', array_keys(UnitCrm::siteNames())), 'on' => self::BIND, 'message' => 'Такого проекта нет.'],
         ];
@@ -279,6 +281,10 @@ final class UnitForm extends Model
                     if ($own) {
                         Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, $own, ['id' => $id])->execute();
                         $this->log('Пределы SkeekS AI: ' . implode(', ', $said) . '.');
+                    }
+                    if (Servers::many() && (string)$this->server !== '' && (string)$this->server !== ($account['server'] ?? Servers::MAIN)) {
+                        Servers::set($account, (string)$this->server);
+                        $this->log('SkeekS AI: сервер услуги — «' . Servers::name((string)$this->server) . '».');
                     }
                     break;
                 case self::UNBIND:

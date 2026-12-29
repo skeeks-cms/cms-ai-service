@@ -121,7 +121,7 @@ final class ClientStorage
         if ($space['limit'] === null) {
             return [];
         }
-        [$status, $data] = ExecutorClient::json('PUT', '/spaces/' . $deal, ['limit' => $space['limit'], 'projects' => $space['projects']], [], $wait);
+        [$status, $data] = ExecutorClient::json('PUT', '/spaces/' . $deal, ['limit' => $space['limit'], 'projects' => $space['projects']], [], $wait, Servers::ofDeal($deal));
         if ($status !== 200 || !isset($data['used'], $data['limit'])) {
             $status === 0 || Yii::warning("The place of the service $deal is not counted: the executor answered $status", __METHOD__);
             return null;

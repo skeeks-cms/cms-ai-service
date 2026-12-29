@@ -9,6 +9,7 @@ use skeeks\cms\ai\service\EngineLimitsView;
 use skeeks\cms\ai\service\Extension;
 use skeeks\cms\ai\service\models\AiUnitAccount;
 use skeeks\cms\ai\service\models\AiUnitAccountQuery;
+use skeeks\cms\ai\service\ServersView;
 use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\ai\service\UnitCrm;
 use skeeks\cms\ai\service\UnitCrmActions;
@@ -123,7 +124,7 @@ class AdminAiUnitAccountController extends BackendModelStandartController
                 'name' => 'Список',
                 // Limits of the connections, for administrators.
                 'on beforeRender' => static function (Event $event) {
-                    $event->content = EngineLimitsView::render() . implode('', array_map(static fn(Extension $e): string => $e->sections(), Extension::all())) . $event->content;
+                    $event->content = ServersView::render() . EngineLimitsView::render() . implode('', array_map(static fn(Extension $e): string => $e->sections(), Extension::all())) . $event->content;
                 },
                 'emptyState' => [
                     'title' => 'Услуг SkeekS AI пока нет',

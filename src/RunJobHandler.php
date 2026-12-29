@@ -26,7 +26,10 @@ use yii\db\Query;
  * Before every hand-over the targets of the run are put together: the CRM with the employee's token, the project's site with a
  * key of its own (RunTargets). The executor gets a separate link key for the bridge.
  *
- * Runs of clients take no more than CLIENT_RUNS places at the executor (params cmsAi.client.parallel), all services together: the
+ * A run is handed over to the server it was made on (Servers::ofRun) and asked for only there. A server found silent is left alone for a while: the lane has one
+ * worker, and waiting for a dead machine would hold the runs of the others.
+ *
+ * Runs of clients take no more than CLIENT_RUNS places at an executor (params cmsAi.client.parallel, `parallel` of the server), all services together: the
  * rest of it is the studio's. Whose turn it is — ClientQueue. A run without a place is not handed over; it waits here, up to CLIENT_QUEUE
  * seconds, and the person is told how long it may take.
  */
@@ -96,7 +99,8 @@ final class RunJobHandler extends AbstractJobHandler
             self::close($run, 'failed', 'Доступ поручения истёк, поручение не выполнено. Отправьте его ещё раз.');
             return;
         }
-        $base = AiAccess::executorBase();
+        $server = Servers::ofRun($run);
+        $base = Servers::base($server);
         if ($base === '') {
             self::close($run, 'failed', 'Исполнитель SkeekS AI не настроен.');
             throw new JobPermanentException('Исполнитель SkeekS AI не настроен.');
@@ -118,6 +122,10 @@ final class RunJobHandler extends AbstractJobHandler
             }
             if ($first && Space::of($run) !== null && !ClientQueue::mayGo($runId)) {
                 $this->waitForPlace($context, $reporter, $run, $t);
+                return;
+            }
+            if ($first && Servers::silent($server)) {
+                $this->waitForServer($context, $reporter, $run, $t);
                 return;
             }
             if ($first && ($wait = RunWork::get()->waits($run)) !== null) {
@@ -156,6 +164,10 @@ final class RunJobHandler extends AbstractJobHandler
                 }
                 $this->observe($context, $reporter, $t, 'Ждёт перезапуска исполнителя');
             }
+            if (Servers::silent($server)) {
+                $this->waitForServer($context, $reporter, $run, $t);
+                return;
+            }
             if ($job->attempt >= $job->max_attempts) {
                 self::close($run, 'failed', 'Исполнитель SkeekS AI сейчас недоступен, поручение не выполнено. Повторите его позже.');
                 throw new JobPermanentException('Исполнитель недоступен: ' . $result);
@@ -174,7 +186,7 @@ final class RunJobHandler extends AbstractJobHandler
             return;
         }
         // The executor has been silent: ask it whether it still runs this delivery.
-        $status = $this->executorStatus($base, $runId, $t);
+        $status = Servers::silent($server) ? null : $this->executorStatus($base, $runId, $t, $server);
         if ($status === null) {
             if ($now - (int)$run['contact_at'] > $t['downSeconds']) {
                 self::close($run, 'failed', 'Исполнитель SkeekS AI перестал отвечать, поручение прервано. Выполненные шаги сохранены в ходе работы.');
@@ -207,6 +219,17 @@ final class RunJobHandler extends AbstractJobHandler
         }
         $result = $this->deliver($run, $targets, $base, $t);
         $this->observe($context, $reporter, $t, $result === 'accepted' ? 'Поручение передано исполнителю снова' : 'Исполнитель недоступен');
+    }
+
+    /** One of several servers does not answer: its first runs wait for it a while, spending no attempt of the job, and are closed then. */
+    private function waitForServer(JobContext $context, JobReporterInterface $reporter, array $run, array $t): void
+    {
+        if (time() - (int)$run['created_at'] > max($t['busyWaitSeconds'], (int)(Space::of($run) !== null ? Clients::params()['queueSeconds'] ?? self::CLIENT_QUEUE : 0))) {
+            self::close($run, 'failed', 'Исполнитель SkeekS AI сейчас недоступен, поручение не выполнено. Юниты не потрачены, повторите его позже.');
+            return;
+        }
+        // Not «asked just now»: in the line of clients it steps aside for nobody, its server serves none.
+        $this->observe($context, $reporter, $t, 'Сервер не отвечает, поручение ждёт');
     }
 
     /** All places of clients are taken: the run waits for one, then is closed. */
@@ -327,7 +350,9 @@ final class RunJobHandler extends AbstractJobHandler
         if (Space::of($run) !== null && (int)$run['deliveries'] === 0) {
             // Two jobs never take the last place together: it is counted and taken under one lock.
             $db = Yii::$app->db;
-            if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 5)', [':n' => self::CLIENT_LOCK])->queryScalar()) {
+            // Places are counted by servers, so is the lock.
+            $lock = self::CLIENT_LOCK . (($server = Servers::ofRun($run)) === Servers::MAIN ? '' : '-' . $server);
+            if (!(int)$db->createCommand('SELECT GET_LOCK(:n, 5)', [':n' => $lock])->queryScalar()) {
                 return 'full';
             }
             try {
@@ -336,7 +361,7 @@ final class RunJobHandler extends AbstractJobHandler
                 }
                 $stored = $store();
             } finally {
-                $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => self::CLIENT_LOCK])->queryScalar();
+                $db->createCommand('SELECT RELEASE_LOCK(:n)', [':n' => $lock])->queryScalar();
             }
         } else {
             $stored = $store();
@@ -354,7 +379,7 @@ final class RunJobHandler extends AbstractJobHandler
         ] + (Reverts::is($run) ? ['action' => Reverts::KIND] : []) + (Approval::ofRun($run) ? ['approval' => Approval::AUTO] : []) + [
             'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
         ];
-        [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $link);
+        [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $link, Servers::ofRun($run));
         if ($status === 202 || $status === 200) {
             return 'accepted';
         }
@@ -394,16 +419,16 @@ final class RunJobHandler extends AbstractJobHandler
     }
 
     /** GET /runs/{id}; null when the executor is unreachable. */
-    private function executorStatus(string $base, int $runId, array $t): ?array
+    private function executorStatus(string $base, int $runId, array $t, string $server): ?array
     {
-        [$status, $answer] = $this->request('GET', $base . '/runs/' . $runId, $t);
+        [$status, $answer] = $this->request('GET', $base . '/runs/' . $runId, $t, null, null, $server);
         return $status === 200 && is_array($answer) ? $answer : null;
     }
 
     /** @return array{0:int,1:mixed} HTTP status (0 — no answer) and the decoded body (or 'timeout'). */
-    private function request(string $method, string $url, array $t, ?array $body = null, ?string $link = null): array
+    private function request(string $method, string $url, array $t, ?array $body = null, ?string $link = null, string $server = Servers::MAIN): array
     {
-        $headers = ['X-Skeeks-AI-Bridge: ' . RunCredentials::key()];
+        $headers = ['X-Skeeks-AI-Bridge: ' . Servers::key($server)];
         if ($link !== null) {
             $headers[] = 'Authorization: Bearer ' . $link;
         }
@@ -418,6 +443,7 @@ final class RunJobHandler extends AbstractJobHandler
         $text = curl_exec($curl);
         $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         $timedOut = curl_errno($curl) === CURLE_OPERATION_TIMEDOUT && $status === 0 && curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0;
+        $text === false && !Servers::reached($curl) && Servers::failed($server);
         curl_close($curl);
         if ($text === false) {
             return [0, $timedOut ? 'timeout' : null];
