@@ -27,7 +27,8 @@ use yii\db\Query;
  * key of its own (RunTargets). The executor gets a separate link key for the bridge.
  *
  * Runs of clients take no more than CLIENT_RUNS places at the executor (params cmsAi.client.parallel), all services together: the
- * rest of it is the studio's. A run without a place is not handed over; it waits here, up to CLIENT_QUEUE seconds.
+ * rest of it is the studio's. Whose turn it is — ClientQueue. A run without a place is not handed over; it waits here, up to CLIENT_QUEUE
+ * seconds, and the person is told how long it may take.
  */
 final class RunJobHandler extends AbstractJobHandler
 {
@@ -52,6 +53,8 @@ final class RunJobHandler extends AbstractJobHandler
     public const CONTRACT_REVERT = 4;
     public const CLIENT_RUNS = 1;
     public const CLIENT_QUEUE = 1800;
+    /** Seconds between two looks of a waiting run at the line: a place that is free is not left so for long. */
+    private const CLIENT_LOOK = 10;
     private const CLIENT_LOCK = 'cms-ai-client-runs';
 
     public static function timing(): array
@@ -113,7 +116,7 @@ final class RunJobHandler extends AbstractJobHandler
                 self::close($run, 'failed', RunWork::get()->whole($run) ? RunWork::get()->later(EngineLimits::ban((string)$run['engine'], (string)$run['model'])['until'] ?? null) : $spent);
                 return;
             }
-            if ($first && Space::of($run) !== null && !self::clientPlace($runId)) {
+            if ($first && Space::of($run) !== null && !ClientQueue::mayGo($runId)) {
                 $this->waitForPlace($context, $reporter, $run, $t);
                 return;
             }
@@ -133,7 +136,8 @@ final class RunJobHandler extends AbstractJobHandler
             if ($result === 'accepted') {
                 $this->observe($context, $reporter, $t, 'Поручение передано исполнителю');
             }
-            if ($result === 'full') {
+            if ($result === 'full' || ($result === 'busy' && $first && Space::of($run) !== null)) {
+                // The machine is full of the studio's own runs: for a client it is the same line, with the same words.
                 $this->waitForPlace($context, $reporter, $run, $t);
                 return;
             }
@@ -213,15 +217,36 @@ final class RunJobHandler extends AbstractJobHandler
             self::close($run, 'failed', 'Сейчас слишком много поручений, до вашего очередь не дошла. Юниты не потрачены, отправьте его ещё раз позже.');
             return;
         }
-        $this->observe($context, $reporter, $t, 'Ждёт свободного места для клиентов');
+        // Asked just now: that keeps him in the line (ClientQueue::FRESH).
+        Yii::$app->db->createCommand()->update(ChatApi::RUN, ['updated_at' => time()], ['id' => $run['id'], 'deliveries' => 0])->execute();
+        self::tellWait($run);
+        $this->observe($context, $reporter, ['observeSeconds' => min(self::CLIENT_LOOK, $t['observeSeconds'])] + $t, 'Ждёт свободного места для клиентов');
     }
 
-    /** Is there a place for one more run of a client besides $run. */
-    private static function clientPlace(int $run): bool
+    /** The line of the progress for one who waits; a new one only when something has changed for him. */
+    private static function tellWait(array $run): void
     {
-        $limit = max(1, (int)(Clients::params()['parallel'] ?? self::CLIENT_RUNS));
-        return (int)(new Query())->from(ChatApi::RUN)->where(['status' => ChatApi::ACTIVE])->andWhere(['not', ['space_deal_id' => null]])
-            ->andWhere(['>', 'deliveries', 0])->andWhere(['<>', 'id', $run])->count() < $limit;
+        $wait = ClientQueue::wait((int)$run['id']);
+        // His turn, and the machine has no room yet: nothing to count from.
+        $minutes = 'примерно ' . self::about($wait['minutes'] ?? 1) . ' мин';
+        $text = $wait === null ? 'В очереди: жду свободное место' : match ($wait['reason']) {
+            'site' => 'Жду, пока закончится другое поручение с этим сайтом: ' . $minutes,
+            'own' => 'Жду, пока закончится другое ваше поручение: ' . $minutes,
+            default => 'В очереди: ' . $minutes . ($wait['ahead'] ? '. Перед вами поручений: ' . $wait['ahead'] : ''),
+        };
+        $last = (new Query())->from(ChatApi::EVENT)->where(['run_id' => $run['id'], 'type' => 'step'])->select('text')->orderBy(['id' => SORT_DESC])->scalar();
+        $last === $text || ChatApi::event($run, 'step', $text);
+    }
+
+    /** A guess is not told to a minute. */
+    private static function about(int $minutes): int
+    {
+        foreach ([1, 2, 3, 5, 10, 15, 20, 30] as $step) {
+            if ($minutes <= $step) {
+                return $step;
+            }
+        }
+        return (int)(ceil($minutes / 10) * 10);
     }
 
     /** Requeues the observer; a fresh contact is reported as remote execution for the job list. */
@@ -306,7 +331,7 @@ final class RunJobHandler extends AbstractJobHandler
                 return 'full';
             }
             try {
-                if (!self::clientPlace((int)$run['id'])) {
+                if (!ClientQueue::mayGo((int)$run['id'])) {
                     return 'full';
                 }
                 $stored = $store();

@@ -356,6 +356,8 @@ try {
     $ok(array_column(UsageLimits::state($site, 1), 'used', 'title') === $before && !isset(UsageLimits::byUser($site)[$vera]), 'runs of clients do not count in the limits of the studio');
     $params['limits'] = [];
     $loose2 = $run((int)(new Query())->from(ChatApi::RUN)->where(['chat_id' => $looseA])->max('id'));
+    // Orders written above whose jobs never ask are not in the line (ClientQueue).
+    $db->createCommand()->update(ChatApi::RUN, ['updated_at' => time() - 600], ['and', ['status' => ChatApi::ACTIVE, 'deliveries' => 0], ['not in', 'id', [$loose2['id'], $rb['id']]]])->execute();
     $handed = count($sent());
     $execute((int)$loose2['id']);
     $execute($rb['id']);

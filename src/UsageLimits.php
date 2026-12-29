@@ -27,8 +27,8 @@ use yii\web\TooManyRequestsHttpException;
  * time zone of the application. Every run counts (an order, a confirmation, a follow-up), whatever its result.
  *
  * These limits are the studio's: runs of clients never count here. In a client's space the limits are those of his service
- * (scope `service`), params cmsAi.client.limits: `parallel` (1 unless set, 0 — none), `runsPerDay`, `runsPerMonth`; units are the
- * measure of the work, so there are none in tokens. How many runs of all clients the executor takes at once — RunJobHandler.
+ * (scope `service`), `parallel` by its tariff (ClientQueue::allowed), and params cmsAi.client.limits: `runsPerDay`, `runsPerMonth`; units are the
+ * measure of the work, so there are none in tokens. How many runs of all clients the executor takes at once and in what order — ClientQueue.
  */
 final class UsageLimits
 {
@@ -153,7 +153,7 @@ final class UsageLimits
     /** Limits of one client's service. */
     private static function clientConfig(): array
     {
-        $limits = (array)(Clients::params()['limits'] ?? []) + ['parallel' => 1];
+        $limits = (array)['parallel' => ClientQueue::allowedOf(Space::current())] + (array)(Clients::params()['limits'] ?? []);
         return ['service' => array_filter(array_map('intval', array_intersect_key($limits, ['parallel' => 1, 'runsPerDay' => 1, 'runsPerMonth' => 1])), static fn(int $v): bool => $v > 0)];
     }
 

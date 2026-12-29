@@ -18,6 +18,7 @@ use skeeks\cms\models\CmsDeal;
  * @property int         $granted
  * @property int|null    $term_started_at
  * @property string|null $tariff
+ * @property int|null    $parallel
  *
  * @property CmsDeal|null $deal
  */

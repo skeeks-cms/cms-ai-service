@@ -30,6 +30,7 @@ final class UnitForm extends Model
     public const REFUND = 'refund';
     public const BIND = 'bind';
     public const UNBIND = 'unbind';
+    public const PARALLEL = 'parallel';
     /** The browser's side of `when` «no tariff chosen» of the grant form (the field of formName() AiUnits). */
     private const NO_TARIFF = "function () { var t = document.getElementById('aiunits-tariff'); return !t || !t.value; }";
 
@@ -43,6 +44,7 @@ final class UnitForm extends Model
     public $amount;
     public $run_id;
     public $site_id;
+    public $parallel;
 
     /** @var CmsDeal */
     public $deal;
@@ -76,6 +78,7 @@ final class UnitForm extends Model
             self::REFUND => ['amount', 'comment'],
             self::BIND => ['site_id'],
             self::UNBIND => [],
+            self::PARALLEL => ['parallel'],
         ];
     }
 
@@ -83,7 +86,7 @@ final class UnitForm extends Model
     {
         return [
             'tariff' => 'Тариф', 'units' => 'Юнитов', 'end_date' => 'Услуга действует до', 'remainder' => 'Остаток текущего срока',
-            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект',
+            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'parallel' => 'Поручений одновременно',
         ];
     }
 
@@ -125,6 +128,7 @@ final class UnitForm extends Model
             ['amount', 'compare', 'compareValue' => 0, 'operator' => '!=', 'type' => 'number', 'on' => self::ADJUST, 'message' => 'Корректировка на ноль ничего не меняет.', 'enableClientValidation' => false],
             ['amount', 'integer', 'on' => self::REFUND, 'message' => 'Целое число юнитов.', 'enableClientValidation' => false],
             ['amount', 'integer', 'min' => 1, 'on' => self::REFUND, 'tooSmall' => 'Не меньше одного юнита.', 'enableClientValidation' => false],
+            ['parallel', 'integer', 'min' => 1, 'max' => 50, 'on' => self::PARALLEL, 'message' => 'Целое число поручений.', 'tooSmall' => 'Не меньше одного.', 'tooBig' => 'Не больше пятидесяти.'],
             ['site_id', 'required', 'on' => self::BIND, 'message' => 'Выберите проект.'],
             ['site_id', 'in', 'range' => fn() => array_map('strval', array_keys(UnitCrm::siteNames())), 'on' => self::BIND, 'message' => 'Такого проекта нет.'],
         ];
@@ -257,6 +261,15 @@ final class UnitForm extends Model
                         $this->log('Проект «' . (UnitCrm::siteNames()[$site] ?? $site) . '» тратит юниты SkeekS AI этой услуги.');
                     }
                     break;
+                case self::PARALLEL:
+                    $own = (string)$this->parallel === '' ? null : (int)$this->parallel;
+                    if ($own !== (isset($account['parallel']) ? (int)$account['parallel'] : null)) {
+                        // Under the lock orders of the service are taken with: none is accepted between the old number and the new one.
+                        UnitAccount::lock($id);
+                        Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, ['parallel' => $own], ['id' => $id])->execute();
+                        $this->log('Поручений SkeekS AI одновременно: ' . ($own ?? 'по тарифу') . '.');
+                    }
+                    break;
                 case self::UNBIND:
                     $site = (int)$this->site_id;
                     if (in_array($site, UnitAccount::projects($id), true)) {
@@ -295,6 +308,8 @@ final class UnitForm extends Model
                 return 'amount';
             case self::BIND:
                 return 'site_id';
+            case self::PARALLEL:
+                return 'parallel';
         }
         return 'comment';
     }

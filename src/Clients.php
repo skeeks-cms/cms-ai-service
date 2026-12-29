@@ -30,8 +30,8 @@ use yii\web\NotFoundHttpException;
  *         'spend' => ['perDay' => 15, 'warnPercent' => 70], // dollars a day for all clients, ClientSpend
  *         'pictures' => ['perDay' => 60, 'perPerson' => 10, 'engine' => 'codex', 'stopPercent' => 60], // drawn with the studio's connection, ClientPictures
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
- *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits
- *         'parallel' => 1,                      // runs of all clients at the executor at once, the rest of it is the studio's
+ *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits; `parallel` — without a tariff, ClientQueue
+ *         'parallel' => 1,                      // runs of all clients at the executor at once, fewer than its own `runs.maxConcurrent`: the rest is the studio's; the order — ClientQueue
  *         'queueSeconds' => 1800,               // how long a client's run waits for such a place
  *         'notify' => [],                       // employees told of the daily limit of gifts, none — the administrators
  *     ]]

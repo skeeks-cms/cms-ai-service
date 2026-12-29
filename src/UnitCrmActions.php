@@ -50,6 +50,7 @@ final class UnitCrmActions
         UnitForm::REFUND => 'ai-units-refund',
         UnitForm::BIND => 'ai-units-bind',
         UnitForm::UNBIND => 'ai-units-unbind',
+        UnitForm::PARALLEL => 'ai-units-parallel',
     ];
     private const TITLES = [
         UnitForm::CONNECT => ['Подключить SkeekS AI', 'SkeekS AI подключён'],
@@ -59,6 +60,7 @@ final class UnitCrmActions
         UnitForm::REFUND => ['Вернуть юниты за поручение', 'Юниты возвращены'],
         UnitForm::BIND => ['Привязать проект', 'Проект привязан'],
         UnitForm::UNBIND => ['Отвязать проект', 'Проект отвязан'],
+        UnitForm::PARALLEL => ['Поручений одновременно', 'Сохранено'],
     ];
     private const RECENT = 6;
 
@@ -143,6 +145,8 @@ final class UnitCrmActions
                     $form->run_id = (int)$request->get('run');
                 } elseif ($scenario === UnitForm::UNBIND) {
                     $form->site_id = (int)$request->get('site');
+                } elseif ($scenario === UnitForm::PARALLEL) {
+                    $form->parallel = $form->account()['parallel'] ?? null;
                 }
                 $event->sender->formModels = ['units' => $form];
             },
@@ -228,6 +232,9 @@ final class UnitCrmActions
                     . 'Проект тратит юниты только одной услуги.')),
                     'units.site_id' => ['class' => SelectField::class, 'items' => $items, 'allowNull' => false],
                 ];
+            case UnitForm::PARALLEL:
+                return ['units.parallel' => ['class' => TextField::class, 'hint' => 'Сколько поручений услуги выполняются сразу. Пусто — по тарифу: '
+                    . ClientQueue::allowed(['parallel' => null] + (array)$account) . '. Поручения сверх числа не принимаются, начатые не прерываются.']];
             case UnitForm::UNBIND:
                 $name = UnitCrm::siteNames()[(int)$form->site_id] ?? ('№' . (int)$form->site_id);
                 return [$note(Html::tag('p', 'Проект «' . Html::encode($name) . '» перестанет тратить юниты этой услуги. Чаты, начатые раньше, '
@@ -340,6 +347,8 @@ JS;
             $rows .= self::row('tasks', 'В этом сроке', 'Начислено ' . UnitCrm::units($state['granted']) . ', израсходовано ' . UnitCrm::units($state['spent']),
                 $state['termStart'] ? 'С ' . UnitAccount::format('d.m.Y', $state['termStart']) : null, '', $bar);
         }
+        $rows .= self::row('stream', 'Поручений одновременно', (string)ClientQueue::allowed($account, $now), !empty($account['parallel']) ? 'Своё число этой услуги' : 'По тарифу',
+            CrmContactBlockWidget::iconButton('edit', 'Изменить', ['onclick' => self::open($deal, UnitForm::PARALLEL)]));
         foreach (self::warnings($state, $now) as $warning) {
             $rows .= self::row('bell', 'Предупреждение', $warning, null);
         }
