@@ -240,7 +240,7 @@ try {
         'a client\'s offer, bill or estimate: nothing is made up, the main thing is asked for, gaps are seen, the table keeps its widths');
     $ok(!array_filter(['сразу один готовый вариант', 'только по просьбе или когда без них', 'О файлах пиши, только если', 'Обещаний, которых человек не давал'], static fn(string $part): bool => !str_contains($rules, $part)),
         '…one ready text, no picture unasked, no report about files that were not made, no promises in his name');
-    $ok($start['knowledge']['globalRules'] === file_get_contents(dirname(__DIR__) . '/knowledge/client/AGENTS.md') && $start['knowledge']['skills'] === [] && !preg_match('/\bCRM\b|crm_|rest-api|oauth/iu', $all), 'the client\'s own rules; not a word of the CRM in anything sent');
+    $ok($start['knowledge']['globalRules'] === str_replace('{{место хранения}}', 'на машине сервиса в Нидерландах', file_get_contents(dirname(__DIR__) . '/knowledge/client/AGENTS.md')) && $start['knowledge']['skills'] === [] && !preg_match('/\bCRM\b|crm_|rest-api|oauth/iu', $all), 'the client\'s own rules; not a word of the CRM in anything sent');
     $ok(RunCredentials::accessToken($run($first1['id'])) === null, 'the bridge has no key to read the CRM with');
     $bridge('agentFinish', $first1['id'], ['text' => 'Готово', 'usage' => ['input' => 1000, 'cached' => 0, 'output' => 100, 'calls' => 1, 'tools' => 0], 'pending' => ['id' => 'x1', 'tool' => 'cms_company_create', 'args' => []]]);
     $ok($row(ChatApi::CHAT, $ca)['pending'] === null, 'an action in the CRM proposed by the executor is dropped');

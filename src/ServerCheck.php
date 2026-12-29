@@ -58,12 +58,16 @@ final class ServerCheck
         if (array_key_exists('backup', $ready)) {
             $facts['backup'] = is_array($ready['backup']) && !empty($ready['backup']['ok']) ? (int)$int($ready['backup']['at'] ?? 0) : 0;
         }
+        if (is_array($ready['tools'] ?? null)) {
+            // Programs of the ordinary set the engines do not find there: the same request must work on every server.
+            $facts['noTools'] = array_slice(array_map(static fn($name): string => mb_substr((string)$name, 0, 40), array_keys(array_filter($ready['tools'], static fn($found): bool => $found === false))), 0, 20);
+        }
         $key = $known === 200;
         $db->createCommand()->update(Servers::TABLE, ['checked_at' => $now, 'facts' => json_encode($facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]
             // A server that does not take our key can do nothing for us: no new services there.
             + ($key ? ['answered_at' => $now, 'failed_since' => 0] : ['answered_at' => 0, 'failed_since' => new \yii\db\Expression('IF(failed_since > 0, failed_since, :n)', [':n' => $now])]), ['code' => $code])->execute();
         self::tell($code, array_keys(array_filter(['key' => !$key, 'disk' => in_array(Servers::disk(['facts' => $facts]), ['near', 'full'], true),
-            'backup' => isset($facts['backup']) && $facts['backup'] < $now - self::BACKUP_LATE])), $now);
+            'tools' => !empty($facts['noTools']), 'backup' => isset($facts['backup']) && $facts['backup'] < $now - self::BACKUP_LATE])), $now);
         return $key ? ($ready['status'] === 'ready' ? 'ok' : 'busy') : 'key';
     }
 
@@ -87,6 +91,7 @@ final class ServerCheck
                 'off' => "SkeekS AI: к серверу «" . Servers::name($code) . '» нельзя обратиться: проверьте его адрес и файл ключа в настройках.',
                 'key' => "SkeekS AI: $name не принимает наш ключ связи. Его услуги не работают.",
                 'disk' => "SkeekS AI: на сервере «" . Servers::name($code) . '» занято ' . str_replace('.', ',', (string)$state['facts']['disk']) . ' % диска, на ' . $state['facts']['diskLimit'] . ' % он перестанет принимать поручения.',
+                'tools' => "SkeekS AI: на сервере «" . Servers::name($code) . '» нет программ обычного набора: ' . implode(', ', $state['facts']['noTools']) . '. Их ставит ops/install.sh исполнителя.',
                 'backup' => "SkeekS AI: у сервера «" . Servers::name($code) . '» ' . (($state['facts']['backup'] ?? 0) > 0 ? 'последняя резервная копия сделана ' . UnitAccount::format('d.m H:i', $state['facts']['backup']) . '.' : 'нет резервных копий.'),
             });
         }

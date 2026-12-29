@@ -209,6 +209,13 @@ try {
     $ok(Servers::ofDeal($b) === 'ru1' && $to(fn() => $code(fn() => Workspace::peek($project, null))) === [], 'also when only the first one is left');
     $params['servers'] = $two + ['ru2' => ['name' => 'Россия 2', 'url' => 'https://ru2.example:18765', 'keyFile' => "$dir/ru2.key"]];
 
+    // ---------- where the files are, for the client ----------
+    $said = static fn(int $of): string => skeeks\cms\ai\service\ProjectRulesStore::forRun($of)['globalRules'];
+    $former = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $first['chatId']])->select('ai_project_id')->scalar();
+    $ok(!str_contains($said($project), 'Нидерланд') && str_contains($said($project), 'страну уточнят') && str_contains($said($former), 'на машине сервиса в Нидерландах'), 'a place not named in the settings is not guessed; the former service is told as before');
+    $params['servers']['ru1']['place'] = 'на сервере в России';
+    $ok(str_contains($said($project), 'файлы хранятся на сервере в России, для') && str_contains($said($former), 'Нидерланд') && !str_contains($said($project) . $said($former) . $said($studio), '{{'), 'each is told where his own files are');
+
     // ---------- an engine the server does not have ----------
     $params['servers']['ru1']['engines'] = ['claude'];
     $as($boris, $b);
@@ -318,10 +325,11 @@ try {
     ServerCheck::run($now + 1500);
     $names = implode("\n", $told());
     $ok(count($told()) === 4 && str_contains($names, 'снова отвечает') && str_contains($names, 'занято 77,5 % диска') && str_contains($names, 'последняя резервная копия'), 'it is back; the disk and a late copy are told once each', $told());
-    $health['ru1'] = ['backup' => null];
+    $health['ru1'] = ['backup' => null, 'tools' => ['python3' => '3.12.3', 'tesseract' => false]];
     $refuses = ['ru2'];
     $states = ServerCheck::run($now + 1800);
     $ok($states['ru2'] === 'key' && str_contains(implode("\n", $told()), '«Россия 2» не принимает наш ключ') && Servers::choose($now + 1800) !== 'ru2', 'a server that does not take our key gets no services');
+    $ok(str_contains(implode("\n", $told()), 'нет программ обычного набора: tesseract') && str_contains(ServersView::render($now + 1800), 'не хватает: tesseract'), 'a program one server lacks is named');
     $health['main'] = ['backup' => null];
     ServerCheck::run($now + 2100);
     $ok(in_array('backup', Servers::states()['main']['told'], true), 'a machine without copies is a trouble too');

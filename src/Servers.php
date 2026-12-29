@@ -19,6 +19,7 @@ use yii\web\HttpException;
  *     'cmsAi' => ['servers' => [
  *         'main' => ['name' => 'Студия', 'accepts' => false],        // only what differs; url and key are those of executorUrl and bridgeKeyFile
  *         'ru1' => [
+ *             'place' => 'на сервере в России',                      // what a client is told when he asks where his files are
  *             'name' => 'Россия', 'url' => 'https://…:18765', 'keyFile' => '@root/frontend/runtime/skeeks-ai-ru1.key',
  *             'engines' => ['claude-deepseek'],                      // connections it has; not given — all of cmsAi.engines
  *             'parallel' => 4,                                       // places for clients there; not given — cmsAi.client.parallel
@@ -104,6 +105,13 @@ final class Servers
     public static function installed(): bool
     {
         return Yii::$app->db->getTableSchema(self::TABLE) !== null;
+    }
+
+    /** Where the files of the server are, for a client who asks. Not said in the settings — nothing is guessed; the first server has always been in the Netherlands. */
+    public static function place(string $code): string
+    {
+        $place = Yii::$app->params['cmsAi']['servers'][$code]['place'] ?? null;
+        return is_string($place) && trim($place) !== '' ? trim($place) : ($code === self::MAIN ? 'на машине сервиса в Нидерландах' : 'на сервере сервиса, страну уточнят сотрудники SkeekS');
     }
 
     public static function name(string $code): string
@@ -192,7 +200,7 @@ final class Servers
         if (!$row || $row['server'] === null) {
             return self::MAIN;
         }
-        return $row['server'] !== self::NOWHERE ? (string)$row['server'] : self::place($deal);
+        return $row['server'] !== self::NOWHERE ? (string)$row['server'] : self::settle($deal);
     }
 
     public static function ofRun(array $run): string
@@ -255,7 +263,7 @@ final class Servers
     }
 
     /** Gives the service a server, once: whoever comes second finds it. The studio hears that there is none (ServerCheck::tellFull). */
-    private static function place(int $deal): string
+    private static function settle(int $deal): string
     {
         $code = self::choose();
         if ($code === null) {

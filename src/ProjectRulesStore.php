@@ -111,21 +111,22 @@ final class ProjectRulesStore
         $row = Projects::row($project);
         $client = Space::of($row) !== null;
         $own = ($row['kind'] ?? null) === Projects::PROJECT ? self::get($project) : self::blank();
-        return ['globalRules' => self::rules($client), 'skills' => Skills::forRun($client, $target, $project, $mode),
+        return ['globalRules' => self::rules($client, $client ? Servers::ofProject($project) : Servers::MAIN), 'skills' => Skills::forRun($client, $target, $project, $mode),
             'projectRules' => $own['instructions'], 'projectSkills' => $own['skills']];
     }
 
-    private static function rules(bool $client): string
+    /** $server — where the files of the reader are: a client who asks is told the truth about his own (Servers::place). */
+    private static function rules(bool $client, string $server): string
     {
         $file = dirname(__DIR__) . '/knowledge' . ($client ? '/client' : '') . '/AGENTS.md';
-        return is_file($file) ? (string)file_get_contents($file) : '';
+        return is_file($file) ? str_replace('{{место хранения}}', Servers::place($server), (string)file_get_contents($file)) : '';
     }
 
     /** SkeekS rules and the names of the shared skills (files of this package), with those of the project's site. */
     public static function shared(?string $target = null): array
     {
         $client = Space::isClient();
-        return ['rules' => self::rules($client), 'skills' => array_map(static fn(string $name) => 'skeeks/' . $name, Skills::names($client, $target, RunWork::get()->listed($target)))];
+        return ['rules' => self::rules($client, $client ? Servers::ofDeal(Space::current()) : Servers::MAIN), 'skills' => array_map(static fn(string $name) => 'skeeks/' . $name, Skills::names($client, $target, RunWork::get()->listed($target)))];
     }
 
     /** A file of a skill for a run of the project (bridge agentSkillFile): only of the skills the run has. */

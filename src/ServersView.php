@@ -38,6 +38,7 @@ final class ServersView
                 'Диск' => $disk === '' ? 'нет данных' : 'занят на ' . str_replace('.', ',', (string)$facts['disk']) . ' %, предел ' . $facts['diskLimit'] . ' %',
                 'Резервная копия' => !isset($facts['backup']) ? 'нет данных' : ($facts['backup'] > 0 ? UnitAccount::format('d.m.Y H:i', $facts['backup']) : 'нет'),
                 'Картинки' => $state === null ? 'нет данных' : (!empty($facts['images']) ? 'создаются' : 'недоступны'),
+                'Программы' => !isset($facts['noTools']) ? 'нет данных' : ($facts['noTools'] ? 'не хватает: ' . implode(', ', $facts['noTools']) : 'весь набор'),
                 'Версия' => ($facts['version'] ?? '') ?: 'нет данных',
             ];
             $list = '';
