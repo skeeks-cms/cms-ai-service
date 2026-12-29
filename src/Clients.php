@@ -30,6 +30,7 @@ use yii\web\NotFoundHttpException;
  *         'spend' => ['perDay' => 15, 'warnPercent' => 70], // dollars a day for all clients, ClientSpend
  *         'pictures' => ['perDay' => 1000, 'perService' => 5, 'engine' => 'codex', 'stopPercent' => 60], // perService — without a tariff; drawn with the studio's connection, ClientPictures
  *         'storage' => 500,                     // megabytes for all projects of a service without a tariff, none — no bound (ClientStorage)
+ *         'cleanup' => ['days' => 5, 'delete' => false, 'since' => null, 'keep' => []], // chats and files after the term, off (ClientCleanup)
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts
  *         'limits' => ['parallel' => 1, 'runsPerDay' => 0, 'runsPerMonth' => 0], // of one service, UsageLimits; `parallel` — without a tariff, ClientQueue
  *         'parallel' => 1,                      // runs of all clients at the executor at once, fewer than its own `runs.maxConcurrent`: the rest is the studio's; the order — ClientQueue
@@ -179,7 +180,7 @@ final class Clients
         if (!$row || !(int)$row['is_active']) {
             return UnitGate::text('suspended', [], true);
         }
-        return $row['end_at'] !== null && (int)$row['end_at'] <= $now ? UnitGate::text('expired', ['end' => (int)$row['end_at'], 'now' => $now], true) : null;
+        return $row['end_at'] !== null && (int)$row['end_at'] <= $now ? UnitGate::text('expired', ['end' => (int)$row['end_at'], 'now' => $now, 'until' => ClientCleanup::until($deal, (int)$row['end_at'])], true) : null;
     }
 
     /**

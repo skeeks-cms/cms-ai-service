@@ -29,6 +29,10 @@ final class UnitJobHandler extends AbstractJobHandler
                 $reporter->countWarning();
             }
         });
+        // Chats and files of services whose term is over (ClientCleanup): off until the project switches it on.
+        $summary['cleanup'] = ClientCleanup::run(null, static function (string $level, string $message, array $data) use ($reporter): void {
+            $level === 'warning' ? $reporter->warning($message, $data) : $reporter->info($message, $data);
+        });
         $reporter->countSuccess($summary['burned'] + $summary['warned']);
         $reporter->setResult($summary);
     }

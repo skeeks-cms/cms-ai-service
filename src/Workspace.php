@@ -888,9 +888,9 @@ final class Workspace
     }
 
     /** The chat is deleted in the CRM: its draft and archive leave the executor (kept there a few days, then removed). */
-    public static function forgetChat(int $project, int $chatId): bool
+    public static function forgetChat(int $project, int $chatId, array $objects = []): bool
     {
-        [$status, $data] = ExecutorClient::json('DELETE', self::base($project, $chatId));
+        [$status, $data] = ExecutorClient::json('DELETE', self::base($project, $chatId), $objects ? ['objects' => $objects] : null);
         if ($status !== 200) {
             Yii::warning("Draft of the deleted chat $chatId was not removed at the executor ($status): " . mb_substr((string)($data['error'] ?? ''), 0, 200), __METHOD__);
         }

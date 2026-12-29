@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace skeeks\cms\ai\service\console;
 
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\ClientCleanup;
+use skeeks\cms\ai\service\ClientStorage;
 use skeeks\cms\ai\service\RunUnits;
 use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\ai\service\UnitCrm;
@@ -30,6 +32,9 @@ use yii\db\Query;
  *   php yii cms-ai-units/deal-type         the service type «SkeekS AI»: gives the code `skeeks-ai` to the type found by the
  *                                          name cmsAi.units.dealType, or creates the type.
  *
+ *   php yii cms-ai-units/cleanup           services whose term ends or is over: what of theirs would be deleted and when (ClientCleanup); changes nothing.
+ *   php yii cms-ai-units/cleanup --release=<service>   a held one is let go: the files are not needed in the client's other service.
+ *
  * A repeated recalc gives the same numbers: the calculation reads only the run, its events and the catalog.
  */
 final class UnitsController extends Controller
@@ -38,10 +43,31 @@ final class UnitsController extends Controller
     public $apply = false;
     /** @var bool every closed run, not only those without units */
     public $all = false;
+    /** @var int the service an employee lets go (cleanup) */
+    public $release = 0;
 
     public function options($actionID)
     {
-        return array_merge(parent::options($actionID), $actionID === 'recalc' ? ['apply', 'all'] : []);
+        return array_merge(parent::options($actionID), ['recalc' => ['apply', 'all'], 'cleanup' => ['release']][$actionID] ?? []);
+    }
+
+    public function actionCleanup(): int
+    {
+        if ((int)$this->release > 0) {
+            $done = ClientCleanup::release((int)$this->release);
+            $this->stdout($done ? "Услуга №{$this->release}: удаление больше не задерживается.\n" : "Срок услуги №{$this->release} не закончился.\n");
+            return $done ? ExitCode::OK : ExitCode::UNSPECIFIED_ERROR;
+        }
+        $since = ClientCleanup::since();
+        $this->stdout($since === null ? "Автоматическое удаление ВЫКЛЮЧЕНО. Ниже — что было бы, если включить его сегодня.\n" : 'Автоматическое удаление включено с ' . UnitAccount::format('d.m.Y', $since) . ".\n");
+        $steps = ['before' => 'предупредить об окончании', 'ended' => 'сообщить об окончании', 'last' => 'последнее предупреждение', 'delete' => 'УДАЛИТЬ', 'wait' => 'ждать', 'held' => 'решает сотрудник', 'kept' => 'не трогать'];
+        $plan = ClientCleanup::plan();
+        foreach ($plan as $item) {
+            $this->stdout('№' . $item['deal'] . ' «' . $item['name'] . '»: срок до ' . UnitAccount::format('d.m.Y', $item['end']) . ', хранить до ' . UnitAccount::format('d.m.Y', $item['due']) . '; чатов ' . $item['chats']
+                . ', проектов ' . $item['projects'] . ', ' . ClientStorage::size($item['bytes']) . '; писем ' . $item['people'] . '; сейчас: ' . $steps[$item['step']] . ($item['why'] !== null ? ' — ' . $item['why'] : '') . "\n");
+        }
+        $this->stdout($plan ? 'Услуг: ' . count($plan) . "\n" : "Услуг с закончившимся или подходящим к концу сроком и данными нет.\n");
+        return ExitCode::OK;
     }
 
     public function actionRecalc(): int

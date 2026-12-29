@@ -821,8 +821,8 @@ final class ChatApi
      *
      * Working folders (step З1в-7): the chat's draft, its engine folder and its archive leave the executor after the
      * records (kept there deletedChatDays, then removed by the executor); an unreachable executor does not keep the chat
-     * — the daily reconciliation removes such drafts. Attachments go by the store's cleanup: their keys are no longer
-     * listed once the rows are gone.
+     * — the daily reconciliation removes such drafts. Attachments nobody else refers to go with the draft; an older executor
+     * leaves them to the store's cleanup: their keys are no longer listed once the rows are gone.
      */
     public static function delete(int $chatId): void
     {
@@ -834,11 +834,15 @@ final class ChatApi
                 throw new ConflictHttpException('В чате выполняется поручение. Остановите его и удалите чат.');
             }
             $chat['delivered'] = (new Query())->from(self::RUN)->where(['chat_id' => $chatId])->andWhere(['>', 'deliveries', 0])->exists();
+            // Attachments only this chat refers to go with it, not with a cleaning some nights later: the place of the service is free at once.
+            $project = (int)$chat['ai_project_id'];
+            $own = array_unique(array_merge(ChatMove::objects($chatId, $project), RunActions::chatObjects($chatId, $project)));
             self::remove($chatId);
+            $chat['objects'] = $own ? array_values(array_diff($own, StorageSync::liveObjects($project))) : [];
             return $chat;
         });
-        if ($chat['delivered']) {
-            Workspace::forgetChat((int)$chat['ai_project_id'], (int)$chat['id']);
+        if ($chat['delivered'] || $chat['objects']) {
+            Workspace::forgetChat((int)$chat['ai_project_id'], (int)$chat['id'], $chat['objects']);
         }
     }
 

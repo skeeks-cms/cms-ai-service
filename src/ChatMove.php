@@ -179,7 +179,7 @@ final class ChatMove
     }
 
     /** sha256 of everything the chat has in the store of its project. */
-    private static function objects(int $chatId, int $project): array
+    public static function objects(int $chatId, int $project): array
     {
         $keys = (new Query())->from(['a' => ChatApi::ATTACHMENT])->innerJoin(['m' => ChatApi::MESSAGE], 'm.id = a.message_id')
             ->where(['m.chat_id' => $chatId])->andWhere(['not', ['a.store_key' => null]])->select('a.store_key')->distinct()->column();
