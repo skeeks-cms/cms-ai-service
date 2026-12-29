@@ -51,6 +51,7 @@ $transaction = $db->beginTransaction();
 try {
     $db->createCommand()->delete('{{%cms_web_notify}}', ['kind' => ServerCheck::KIND])->execute();
     $db->createCommand()->delete(Servers::TABLE)->execute();
+    $db->createCommand()->delete(Gateway::TABLE)->execute();
     $as(1);
     unset($params['gateway'], $params['servers']);
     $ok(Gateway::pass(['id' => 5, 'server' => 'ru1', 'space_deal_id' => 7], time()) === null && Gateway::sync() === [] && ServersView::render() === '', 'without a gateway nothing of it is seen');
