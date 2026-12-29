@@ -235,6 +235,9 @@ try {
     $ok($start['audience'] === 'client' && str_contains($start['knowledge']['globalRules'], '«Память и навыки проекта»'), 'the executor is told that a client writes, the assistant — where the memory of the project is');
     $all = json_encode([$post, $start], JSON_UNESCAPED_UNICODE);
     $ok(Space::current() === $a && $start['record'] === null && $start['project']['links'] === [] && $start['site'] === null, 'the bridge works in the space of the run: no records, no links');
+    $rules = $start['knowledge']['globalRules'];
+    $ok(!array_filter(['Коммерческое предложение, счёт, смета', 'форму собственности', 'сначала спроси всё одним сообщением', 'заметные пустые места', 'что в нём действительно есть', 'автоподбор выключен'], static fn(string $part): bool => !str_contains($rules, $part)),
+        'a client\'s offer, bill or estimate: nothing is made up, the main thing is asked for, gaps are seen, the table keeps its widths');
     $ok($start['knowledge']['globalRules'] === file_get_contents(dirname(__DIR__) . '/knowledge/client/AGENTS.md') && $start['knowledge']['skills'] === [] && !preg_match('/\bCRM\b|crm_|rest-api|oauth/iu', $all), 'the client\'s own rules; not a word of the CRM in anything sent');
     $ok(RunCredentials::accessToken($run($first1['id'])) === null, 'the bridge has no key to read the CRM with');
     $bridge('agentFinish', $first1['id'], ['text' => 'Готово', 'usage' => ['input' => 1000, 'cached' => 0, 'output' => 100, 'calls' => 1, 'tools' => 0], 'pending' => ['id' => 'x1', 'tool' => 'cms_company_create', 'args' => []]]);
