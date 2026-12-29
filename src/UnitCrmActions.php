@@ -60,7 +60,7 @@ final class UnitCrmActions
         UnitForm::REFUND => ['Вернуть юниты за поручение', 'Юниты возвращены'],
         UnitForm::BIND => ['Привязать проект', 'Проект привязан'],
         UnitForm::UNBIND => ['Отвязать проект', 'Проект отвязан'],
-        UnitForm::PARALLEL => ['Поручений одновременно', 'Сохранено'],
+        UnitForm::PARALLEL => ['Пределы услуги', 'Сохранено'],
     ];
     private const RECENT = 6;
 
@@ -146,7 +146,7 @@ final class UnitCrmActions
                 } elseif ($scenario === UnitForm::UNBIND) {
                     $form->site_id = (int)$request->get('site');
                 } elseif ($scenario === UnitForm::PARALLEL) {
-                    $form->parallel = $form->account()['parallel'] ?? null;
+                    $form->setAttributes(array_intersect_key((array)$form->account(), ['parallel' => 1, 'pictures' => 1]));
                 }
                 $event->sender->formModels = ['units' => $form];
             },
@@ -234,7 +234,9 @@ final class UnitCrmActions
                 ];
             case UnitForm::PARALLEL:
                 return ['units.parallel' => ['class' => TextField::class, 'hint' => 'Сколько поручений услуги выполняются сразу. Пусто — по тарифу: '
-                    . ClientQueue::allowed(['parallel' => null] + (array)$account) . '. Поручения сверх числа не принимаются, начатые не прерываются.']];
+                    . ClientQueue::allowed(['parallel' => null] + (array)$account) . '. Поручения сверх числа не принимаются, начатые не прерываются.'],
+                    'units.pictures' => ['class' => TextField::class, 'hint' => 'Сколько картинок услуга создаёт за сутки, все сотрудники вместе. Пусто — по тарифу: '
+                        . (ClientPictures::allowed(['pictures' => null] + (array)$account) ?? 'без предела') . '.']];
             case UnitForm::UNBIND:
                 $name = UnitCrm::siteNames()[(int)$form->site_id] ?? ('№' . (int)$form->site_id);
                 return [$note(Html::tag('p', 'Проект «' . Html::encode($name) . '» перестанет тратить юниты этой услуги. Чаты, начатые раньше, '
@@ -349,6 +351,8 @@ JS;
         }
         $rows .= self::row('stream', 'Поручений одновременно', (string)ClientQueue::allowed($account, $now), !empty($account['parallel']) ? 'Своё число этой услуги' : 'По тарифу',
             CrmContactBlockWidget::iconButton('edit', 'Изменить', ['onclick' => self::open($deal, UnitForm::PARALLEL)]));
+        $drawn = ClientPictures::made(null, $now, (int)$deal->id);
+        $rows .= self::row('image', 'Картинок сегодня', $drawn . (($most = ClientPictures::allowed($account, $now)) !== null ? ' из ' . $most : ''), !empty($account['pictures']) ? 'Свой предел этой услуги' : null);
         foreach (self::warnings($state, $now) as $warning) {
             $rows .= self::row('bell', 'Предупреждение', $warning, null);
         }

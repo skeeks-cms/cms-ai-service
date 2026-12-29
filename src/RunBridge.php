@@ -20,7 +20,7 @@ use yii\web\HttpException;
  */
 final class RunBridge
 {
-    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked', 'agentSkillFile', 'agentBrief'];
+    public const OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentClaimWrite', 'agentWriteResult', 'agentRelease', 'agentFinish', 'workspaceIndex', 'agentAct', 'agentActed', 'agentBack', 'agentBacked', 'agentSkillFile', 'agentBrief', 'agentPicture'];
     /** What a run of «Вернуть как было» (Reverts) may say; nothing else is given to it. */
     private const REVERT_OPS = ['agentStart', 'agentEvent', 'agentHeartbeat', 'agentRelease', 'agentFinish', 'agentBack', 'agentBacked'];
     /** Changed files kept per workspaceIndex report; the executor sends at most 500 and marks the rest «truncated». */
@@ -406,6 +406,8 @@ final class RunBridge
                 return ['text' => ProjectRulesStore::skillFile((int)$chat['ai_project_id'], $kind = RunTargets::issued((int)$run['id'])['kind'] ?? null, $data['skill'] ?? null, $data['file'] ?? null, RunWork::get()->skillsOf($run, $kind))];
             case 'agentBrief':
                 return RunWork::get()->report($run, $chat, $data);
+            case 'agentPicture':
+                return ClientPictures::ask($run, $data);
             case 'agentAct':
                 return RunActions::begin($run, $chat, $data);
             case 'agentActed':

@@ -4,6 +4,7 @@
  *
  *   orders — two people of one company send six orders in the same moment: as many are accepted as the tariff allows, never one more;
  *   units  — the balance covers fewer than the tariff allows: as many as it covers, the debits of all of them are one by one in the balance;
+ *   pictures — two runs of a service ask for eight pictures in the same moment, five are left: five, never six;
  *   places — jobs of four waiting runs ask for a place together: as many are handed over as there are places.
  *
  *   SKEEKS_AI_TEST=local SKEEKS_AI_RACE=copy php /shared-vendor/skeeks/cms-ai-service/tests/client-parallel-race.php
@@ -12,6 +13,7 @@
 declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\ClientPictures;
 use skeeks\cms\ai\service\RunJobHandler;
 use skeeks\cms\ai\service\UnitAccount;
 use skeeks\cms\ai\service\UnitCrm;
@@ -27,12 +29,12 @@ Yii::$app->set('jobs', new class {
     public function push(string $type, array $payload, array $options = []): object { return (object)['id' => null]; }
 });
 Yii::$app->params['cmsAiExtensions'] = [];
-$params['units']['tariffs'] = [['code' => 'max', 'name' => 'Max', 'days' => 30, 'units' => 1000000, 'parallel' => 3], ['code' => 'ultra', 'name' => 'Ultra', 'days' => 30, 'units' => 1000000, 'parallel' => 5]];
+$params['units']['tariffs'] = [['code' => 'max', 'name' => 'Max', 'days' => 30, 'units' => 1000000, 'parallel' => 3], ['code' => 'ultra', 'name' => 'Ultra', 'days' => 30, 'units' => 1000000, 'parallel' => 5, 'pictures' => 5]];
 $params['units']['runEstimate'] = 1000000;
 $params['client']['parallel'] = 2;
 $params['runTiming'] = ['observeSeconds' => 3600];
 
-if (in_array($argv[1] ?? '', ['send', 'finish', 'job'], true)) {
+if (in_array($argv[1] ?? '', ['send', 'finish', 'job', 'draw'], true)) {
     [, $what, $id, $deal, $at, $extra] = $argv;
     $params['executorUrl'] = 'http://127.0.0.1:18797';
     $what === 'send' && $as((int)$id, (int)$deal);
@@ -49,6 +51,8 @@ if (in_array($argv[1] ?? '', ['send', 'finish', 'job'], true)) {
                 ChatApi::finish(ChatApi::findRun((int)$id), 'succeeded', 'Готово', null);
             });
             echo 'done';
+        } elseif ($what === 'draw') {
+            echo ClientPictures::ask(ChatApi::findRun((int)$id), ['take' => bin2hex(random_bytes(8))])['granted'] ? 'yes' : 'no';
         } else {
             (new RunJobHandler())->run(new skeeks\cms\job\runtime\JobContext(['run' => skeeks\cms\job\models\CmsJobRun::findOne((int)$extra)]), new SilentReporter());
             echo 'ended';
@@ -123,6 +127,15 @@ try {
     $spent = (int)(new Query())->from(ChatApi::RUN)->where(['id' => $ids])->sum('units');
     $written = -(int)(new Query())->from(UnitAccount::ENTRY)->where(['account_id' => $account, 'source' => array_map(static fn(int $id): string => 'run:' . $id, $ids)])->sum('amount');
     $ok($spent > 0 && $written === $spent && $balance() === 2500000 - $spent, 'three end in the same moment, each twice: every one is debited once, the balance agrees');
+
+    $grant($a, 'ultra', 50000000);
+    $two = array_map(static fn(array $who): int => (int)substr($together([$who])[0], 4), [['send', $anna, $a], ['send', $boris, $a]]);
+    for ($round = 1; $round <= 3; $round++) {
+        $said = $together([['draw', $two[0], $a], ['draw', $two[1], $a], ['draw', $two[0], $a], ['draw', $two[1], $a], ['draw', $two[0], $a], ['draw', $two[1], $a], ['draw', $two[0], $a], ['draw', $two[1], $a]]);
+        $ok(count(array_keys($said, 'yes', true)) === 5 && count(array_keys($said, 'no', true)) === 3 && ClientPictures::made(null, null, $a) === 5, "round $round: two runs ask for eight pictures at once, the day has five — five");
+        $db->createCommand()->delete(ClientPictures::TABLE)->execute();
+    }
+    $db->createCommand()->update(ChatApi::RUN, ['status' => 'canceled', 'finished_at' => time()], ['space_deal_id' => $a, 'status' => ChatApi::ACTIVE])->execute();
 
     $grant($b, 'ultra', 50000000);
     $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => 50000000], ['id' => $account])->execute();

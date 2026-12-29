@@ -183,7 +183,7 @@ try {
     $sent = $send(['message' => 'Нарисуй']);
     $settled();
     $paint = $run($sent['id']);
-    $ok(ClientPictures::forRun($paint) === ['left' => 5, 'why' => 'Юнитов на картинку не хватает: на остатке 500 тыс., а нужно 100 тыс. юнитов.'], 'without numbers in the params — as many as the units allow');
+    $ok(ClientPictures::forRun($paint) === ['left' => 5, 'why' => 'Юнитов на картинку не хватает: на остатке 500 тыс., а нужно 100 тыс. юнитов.', 'ask' => true], 'without numbers in the params — as many as the units allow');
     $balance(99999);
     $ok(ClientPictures::forRun($paint)['left'] === 0 && str_contains(ClientPictures::forRun($paint)['why'], 'не хватает'), 'a unit short of one picture: none, and it is said why');
     $balance(5000000);
@@ -202,7 +202,7 @@ try {
     EngineLimits::report('codex', [['window' => 300, 'usedPercent' => 59, 'resetsAt' => time() + 3600, 'at' => time()]], time());
     $before = ClientPictures::forRun($paint)['left'];
     EngineLimits::report('codex', [['window' => 10080, 'usedPercent' => 60, 'resetsAt' => time() + 7200, 'at' => time()]], time());
-    $ok($before === 2 && ClientPictures::forRun($paint) === ['left' => 0, 'why' => 'Создание картинок сейчас на паузе. Попробуйте позже.'], 'the studio has spent its share of the week: clients stop, employees go on');
+    $ok($before === 2 && ClientPictures::forRun($paint) === ['left' => 0, 'why' => 'Создание картинок сейчас на паузе. Попробуйте позже.', 'ask' => true], 'the studio has spent its share of the week: clients stop, employees go on');
     $db->createCommand()->delete(EngineLimits::TABLE)->execute();
     EngineLimits::record('codex', [], ['resetsAt' => time() + 3600], $run($own['id']));
     $ok(EngineLimits::ban('codex') !== null && ClientPictures::forRun($paint)['left'] === 0, 'the limit is over: no pictures');

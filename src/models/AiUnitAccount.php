@@ -19,6 +19,7 @@ use skeeks\cms\models\CmsDeal;
  * @property int|null    $term_started_at
  * @property string|null $tariff
  * @property int|null    $parallel
+ * @property int|null    $pictures
  *
  * @property CmsDeal|null $deal
  */

@@ -45,6 +45,7 @@ final class UnitForm extends Model
     public $run_id;
     public $site_id;
     public $parallel;
+    public $pictures;
 
     /** @var CmsDeal */
     public $deal;
@@ -78,7 +79,7 @@ final class UnitForm extends Model
             self::REFUND => ['amount', 'comment'],
             self::BIND => ['site_id'],
             self::UNBIND => [],
-            self::PARALLEL => ['parallel'],
+            self::PARALLEL => ['parallel', 'pictures'],
         ];
     }
 
@@ -86,7 +87,7 @@ final class UnitForm extends Model
     {
         return [
             'tariff' => 'Тариф', 'units' => 'Юнитов', 'end_date' => 'Услуга действует до', 'remainder' => 'Остаток текущего срока',
-            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'parallel' => 'Поручений одновременно',
+            'bill_id' => 'Счёт на оплату', 'comment' => 'Комментарий', 'amount' => 'Юнитов', 'site_id' => 'Проект', 'parallel' => 'Поручений одновременно', 'pictures' => 'Картинок в сутки',
         ];
     }
 
@@ -129,6 +130,7 @@ final class UnitForm extends Model
             ['amount', 'integer', 'on' => self::REFUND, 'message' => 'Целое число юнитов.', 'enableClientValidation' => false],
             ['amount', 'integer', 'min' => 1, 'on' => self::REFUND, 'tooSmall' => 'Не меньше одного юнита.', 'enableClientValidation' => false],
             ['parallel', 'integer', 'min' => 1, 'max' => 50, 'on' => self::PARALLEL, 'message' => 'Целое число поручений.', 'tooSmall' => 'Не меньше одного.', 'tooBig' => 'Не больше пятидесяти.'],
+            ['pictures', 'integer', 'min' => 1, 'max' => 5000, 'on' => self::PARALLEL, 'message' => 'Целое число картинок.', 'tooSmall' => 'Не меньше одной.', 'tooBig' => 'Не больше пяти тысяч.'],
             ['site_id', 'required', 'on' => self::BIND, 'message' => 'Выберите проект.'],
             ['site_id', 'in', 'range' => fn() => array_map('strval', array_keys(UnitCrm::siteNames())), 'on' => self::BIND, 'message' => 'Такого проекта нет.'],
         ];
@@ -262,12 +264,19 @@ final class UnitForm extends Model
                     }
                     break;
                 case self::PARALLEL:
-                    $own = (string)$this->parallel === '' ? null : (int)$this->parallel;
-                    if ($own !== (isset($account['parallel']) ? (int)$account['parallel'] : null)) {
-                        // Under the lock orders of the service are taken with: none is accepted between the old number and the new one.
-                        UnitAccount::lock($id);
-                        Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, ['parallel' => $own], ['id' => $id])->execute();
-                        $this->log('Поручений SkeekS AI одновременно: ' . ($own ?? 'по тарифу') . '.');
+                    // Under the lock orders of the service are taken with: none is accepted between the old numbers and the new ones.
+                    $account = UnitAccount::lock($id);
+                    $own = $said = [];
+                    foreach (['parallel' => 'поручений одновременно', 'pictures' => 'картинок в сутки'] as $key => $what) {
+                        $value = (string)$this->$key === '' ? null : (int)$this->$key;
+                        if ($value !== (isset($account[$key]) ? (int)$account[$key] : null)) {
+                            $own[$key] = $value;
+                            $said[] = $what . ' — ' . ($value ?? 'по тарифу');
+                        }
+                    }
+                    if ($own) {
+                        Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, $own, ['id' => $id])->execute();
+                        $this->log('Пределы SkeekS AI: ' . implode(', ', $said) . '.');
                     }
                     break;
                 case self::UNBIND:

@@ -10,6 +10,7 @@
 declare(strict_types=1);
 
 use skeeks\cms\ai\service\ChatApi;
+use skeeks\cms\ai\service\ClientPictures;
 use skeeks\cms\ai\service\ClientQueue;
 use skeeks\cms\ai\service\ProjectTargets;
 use skeeks\cms\ai\service\Projects;
@@ -28,7 +29,7 @@ Yii::$app->set('jobs', new class {
     public function push(string $type, array $payload, array $options = []): object { return (object)['id' => null]; }
 });
 Yii::$app->params['cmsAiExtensions'] = [];
-$params['units']['tariffs'] = [['code' => 'start', 'name' => 'Старт', 'days' => 7, 'units' => 1000000], ['code' => 'pro', 'name' => 'Pro', 'days' => 30, 'units' => 1000000, 'parallel' => 2],
+$params['units']['tariffs'] = [['code' => 'start', 'name' => 'Старт', 'days' => 7, 'units' => 1000000, 'pictures' => 3], ['code' => 'pro', 'name' => 'Pro', 'days' => 30, 'units' => 1000000, 'parallel' => 2, 'pictures' => 6],
     ['code' => 'max', 'name' => 'Max', 'days' => 30, 'units' => 1000000, 'parallel' => 3], ['code' => 'ultra', 'name' => 'Ultra', 'days' => 30, 'units' => 1000000, 'parallel' => 5]];
 $checks = $exit = 0;
 $ok = static function (bool $condition, string $what) use (&$checks): void {
@@ -260,6 +261,95 @@ try {
     }
     $debits = array_map(static fn(int $id): int => (int)(UnitAccount::entry($account, 'run:' . $id)['amount'] ?? 0), $together);
     $ok($spent > 0 && min(array_map('abs', $debits)) > 0 && -array_sum($debits) === $spent && (int)$row($a)['balance'] === 2500000 - $spent, 'each is debited once, the balance is less by exactly their sum');
+
+    // ---------- pictures a day ----------
+    $end(...$together);
+    $params['units']['runEstimate'] = 1000;
+    $params['client']['pictures'] = ['perDay' => 1000, 'perService' => 2, 'engine' => 'codex', 'stopPercent' => 60];
+    $db->createCommand()->delete('{{%cms_ai_engine_limit}}')->execute();
+    $most = static fn(int $deal): ?int => ClientPictures::allowed($row($deal));
+    $grant($a, 'gone');
+    $ok($most($c) === 2 && $most($a) === 2 && ClientPictures::allowed(null) === 2, 'no tariff, a tariff without the number, no service yet: the usual one');
+    $grant($a, 'start');
+    $ok($most($a) === 3 && !$form($a, '')->hasErrors() && $most($a) === 3, 'by the tariff');
+    $own = $form($a, '');
+    $own = new UnitForm(['scenario' => UnitForm::PARALLEL, 'deal' => skeeks\cms\models\CmsDeal::findOne($a), 'userId' => 1, 'pictures' => '9']);
+    $own->commit = true;
+    $own->validate();
+    $ok(!$own->hasErrors() && $most($a) === 9 && ClientQueue::allowedOf($a) === 1, 'its own number stands above, the number of runs is not touched');
+    $form($a, '');
+    $db->createCommand()->update('{{%cms_deal}}', ['end_at' => time() - 1], ['id' => $a])->execute();
+    $ok($most($a) === 2, 'the term is over: as without a tariff');
+    $grant($a, 'pro');
+
+    // Two people of one company, two runs at once.
+    $as($anna, $a);
+    $first = $send()['id'];
+    $as($boris, $a);
+    $second = $send()['id'];
+    $go($first);
+    $go($second);
+    $take = static function (int $id, ?string $token = null) use ($run): array { return ClientPictures::ask($run($id), ['take' => $token ?? bin2hex(random_bytes(8))]); };
+    $begun = [ClientPictures::forRun($run($first)), ClientPictures::forRun($run($second))];
+    $ok($begun[0]['left'] === 6 && $begun[1]['left'] === 6 && $begun[0]['ask'] === true, 'each is told of six, and that every picture is to be asked for');
+    $got = [];
+    foreach ([$first, $second, $first, $second, $first, $second, $first, $second] as $id) {
+        $got[] = $take($id)['granted'];
+    }
+    $ok($got === [true, true, true, true, true, true, false, false] && ClientPictures::made(null, null, $a) === 6, 'together they have made six and not one more');
+    $refused = $take($second);
+    $ok($refused['why'] === 'Предел картинок по вашей услуге на сегодня исчерпан: 6 в сутки. Снова можно завтра в 00:00.' && !preg_match('/codex|подписк|сотрудник/iu', $refused['why']), 'the refusal names the bound and the time: «' . $refused['why'] . '»');
+    $as($vera, $b);
+    $other = $send()['id'];
+    $go($other);
+    $ok($take($other)['granted'] === true, 'another service has its own day');
+
+    // One that has not come out, a question asked twice.
+    $db->createCommand()->update(ClientPictures::TABLE, ['state' => 'back'], ['run_id' => $first])->execute();
+    $token = bin2hex(random_bytes(8));
+    $ok($take($first, $token)['granted'] && $take($first, $token)['granted'] && ClientPictures::made(null, null, $a) === 4, 'the same question again is the same picture');
+    ClientPictures::ask($run($first), ['back' => $token]);
+    ClientPictures::ask($run($first), ['back' => $token]);
+    $ok(ClientPictures::made(null, null, $a) === 3, 'given back: it is not counted');
+    $ok($code(fn() => ClientPictures::ask($run($first), ['take' => 'x'])) === 400, 'a word that is no token — refused');
+
+    // The tariff changes in the middle of the day.
+    $grant($a, 'start');
+    $ok($take($first)['granted'] === false, 'a smaller one, all of it used already: no more today');
+    $grant($a, 'pro');
+    $ok($take($first)['granted'] && $take($first)['granted'] && $take($first)['granted'] && !$take($first)['granted'], 'a bigger one works at once; what was made today counts: three more');
+    $ok(ClientPictures::forRun($run($first), time() + 86400)['left'] === 6, 'tomorrow — anew');
+
+    // What stands above the tariff.
+    $form($a, '');
+    $grant($a, 'pro');
+    $db->createCommand()->delete(ClientPictures::TABLE)->execute();
+    $params['client']['pictures']['perDay'] = 1;
+    $ok($take($other)['granted'] && str_contains($take($first)['why'], 'Картинки на сегодня закончились. Снова можно завтра'), 'the number of all clients rules above the tariffs');
+    $params['client']['pictures']['perDay'] = 1000;
+    $db->createCommand()->insert('{{%cms_ai_engine_limit}}', ['engine' => 'codex', 'period' => 10080, 'model' => '', 'used_percent' => 61, 'resets_at' => time() + 86400, 'received_at' => time()])->execute();
+    $ok(str_contains($take($first)['why'], 'на паузе'), '…and the pause of the studio\'s connection');
+    $db->createCommand()->delete('{{%cms_ai_engine_limit}}')->execute();
+    $db->createCommand()->delete(ClientPictures::TABLE)->execute();
+    $params['units']['perImage'] = 100000;
+    $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => 250000], ['id' => $account])->execute();
+    $ok($take($first)['granted'] && $take($second)['granted'] && str_contains($take($first)['why'], 'Юнитов на картинку не хватает'), 'the balance covers two: two for both runs together, though nothing is debited yet');
+    $reasons = (new Query())->from(ClientPictures::TABLE)->where(['state' => 'refused'])->select('reason')->column();
+    $ok($reasons === ['units'], 'a refusal stays in the journal with its reason');
+    $set($first, ['free' => 'build']);
+    $ok(ClientPictures::forRun($run($first)) === null && $take($first)['granted'], 'a site the studio pays for is not held');
+    $set($first, ['free' => null]);
+
+    // An executor that does not ask: counted when the run has ended.
+    $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => 50000000], ['id' => $account])->execute();
+    $db->createCommand()->delete(ClientPictures::TABLE)->execute();
+    $set($second, ['images' => 4]);
+    $end($second);
+    $ok(ClientPictures::made(null, null, $a) === 4 && ClientPictures::forRun($run($first))['left'] === 2, 'an older executor: by the number of its answer');
+    $take($first);
+    $set($first, ['images' => 1]);
+    $end($first);
+    $ok(ClientPictures::made(null, null, $a) === 5, 'a run that has asked is not counted twice');
 
     echo "OK: $checks checks\n";
 } catch (Throwable $e) {

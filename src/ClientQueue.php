@@ -9,8 +9,7 @@ use yii\db\Query;
 /**
  * Who of the clients works now and who is next (owner, 29.12.2026: runs at once by the tariff).
  *
- * How many runs a service may have at once: its own number (cms_ai_account.parallel, the card of the service), else that of its tariff
- * (`parallel` of a row of cmsAi.units.tariffs), else cmsAi.client.limits.parallel, else 1. A service that is over or switched off — 1.
+ * How many runs a service may have at once — ClientTariff; without a tariff cmsAi.client.limits.parallel, else 1.
  * An order above it is refused when it is sent (UsageLimits). What is accepted is never cut off: after a change of the tariff the runs
  * going now end as they are, the ones still waiting go by the new number.
  *
@@ -39,26 +38,15 @@ final class ClientQueue
         return max(1, (int)(Clients::params()['parallel'] ?? RunJobHandler::CLIENT_RUNS));
     }
 
-    /** Runs a service may have at once; $account — its row of cms_ai_account, null — it has none yet. */
+    /** Runs a service may have at once, 0 — no bound; $account — its row of cms_ai_account, null — it has none yet. */
     public static function allowed(?array $account, ?int $now = null): int
     {
-        $usual = (int)((array)(Clients::params()['limits'] ?? []) + ['parallel' => 1])['parallel'];
-        if ($account === null) {
-            return max(0, $usual);
-        }
-        $deal = (new Query())->from('{{%cms_deal}}')->where(['id' => $account['cms_deal_id']])->select(['is_active', 'end_at'])->one();
-        if (!$deal || !(int)$deal['is_active'] || ($deal['end_at'] !== null && (int)$deal['end_at'] <= ($now ?? time()))) {
-            return 1;
-        }
-        if ((int)($account['parallel'] ?? 0) > 0) {
-            return (int)$account['parallel'];
-        }
-        return UnitCrm::tariffs()[(string)($account['tariff'] ?? '')]['parallel'] ?? max(0, $usual);
+        return ClientTariff::number('parallel', $account, max(0, (int)((array)(Clients::params()['limits'] ?? []) + ['parallel' => 1])['parallel']), $now);
     }
 
     public static function allowedOf(?int $deal, ?int $now = null): int
     {
-        return self::allowed($deal ? ((new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deal])->one() ?: null) : null, $now);
+        return self::allowed(ClientTariff::account($deal), $now);
     }
 
     /** May this waiting run take a place now. */
