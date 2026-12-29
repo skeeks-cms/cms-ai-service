@@ -826,9 +826,16 @@ final class ChatApi
      */
     public static function delete(int $chatId): void
     {
-        $chat = Yii::$app->db->transaction(function () use ($chatId) {
-            $chat = self::find($chatId);
+        self::find($chatId);
+        self::erase($chatId);
+    }
+
+    /** @internal delete() without a look at whose the chat is: the caller has checked it (ClientLeft). */
+    public static function erase(int $chatId): void
+    {
+        $chat = Yii::$app->db->transaction(static function () use ($chatId) {
             self::lock($chatId);
+            $chat = (new Query())->from(self::CHAT)->where(['id' => $chatId])->one() ?: throw new NotFoundHttpException('Чат не найден.');
             self::reconcile($chatId);
             if ((new Query())->from(self::RUN)->where(['chat_id' => $chatId, 'status' => self::ACTIVE])->exists()) {
                 throw new ConflictHttpException('В чате выполняется поручение. Остановите его и удалите чат.');

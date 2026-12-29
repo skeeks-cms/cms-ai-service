@@ -112,6 +112,8 @@ php yii cms-ai-client/site                                                   # �
 | `GET revert-plan` | `chat`, `message` | что вернётся |
 | `POST revert` | `chatId`, `message` | поручение возврата |
 | `POST rename`, `pin`, `move`, `delete` | `chatId` и `title` / `pinned` / `project` (число или `null`) | |
+| `GET left` | — | Люди без доступа к услуге, у которых остались чаты: `people: [{person, name, chats}]`. Только ответственному за услугу компании (полный доступ), остальным 403. Названий и текста чатов здесь нет |
+| `POST left-delete` | `person`, `chats` — сколько чатов показано | Удаляет все его чаты в этой услуге безвозвратно: `{deleted}`. Число изменилось — 409, доступ вернули — 404. Проекты и их файлы остаются |
 | `GET usage` | `chat`? | расход в юнитах: `mine`, `mineByChat`, `mineByProject`, `units`, `limits` |
 
 - **Состояние чата**: `chatId`, `title`, `history`, `files`, `models` [{code, title, available, reason?, note?}], `model`, `modelNotice`, `resume`, `units`, `limitNotice`, `engineLimits`, `approval`, `pending`, `actions`, `proposal`, `memoryProposal`, `brief`, `run`, `events`, `steps`, `runStats`, `context`, `project`, `workspace`, `moving`. Имён движков и токенов нет. `available: false` — модель доступна только в новом чате.

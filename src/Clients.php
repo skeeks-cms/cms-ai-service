@@ -215,7 +215,7 @@ final class Clients
 
     /**
      * Profiles of the signed-in person, company ones first: `key` for open(), `kind` personal|company, `name`, `service`, `active`,
-     * `reason` — why no orders are taken, `balance`, `termEnd`, `termEndText`, `default` — the one opened at the first visit;
+     * `reason` — why no orders are taken, `balance`, `left` — people of ClientLeft, `termEnd`, `termEndText`, `default` — the one opened at the first visit;
      * the personal one without a service yet also has `gift` — [units, days] waiting for the first message, or null. Such a one is
      * only for a person without a service of a company (hasCompany).
      *
@@ -242,6 +242,8 @@ final class Clients
             $end = $row['end_at'] ? (int)$row['end_at'] : null;
             $result[] = ['key' => (string)$id, 'kind' => $own ? 'personal' : 'company', 'name' => $own ? 'Личный' : self::payer($row),
                 'service' => (string)$row['name'], 'active' => $reason === null, 'reason' => $reason, 'balance' => (int)$row['balance'],
+                // People without access whose chats he may delete (ClientLeft): 0 for everybody but the one who answers for the service.
+                'left' => $own ? 0 : ClientLeft::count($id, $user),
                 'termEnd' => $end, 'termEndText' => $end === null ? null : UnitGate::date($end)];
         }
         if ($personal === null && !$others) {

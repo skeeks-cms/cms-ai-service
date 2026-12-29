@@ -7,6 +7,7 @@ namespace skeeks\cms\ai\service\controllers;
 use skeeks\cms\ai\service\Approval;
 use skeeks\cms\ai\service\ChatApi;
 use skeeks\cms\ai\service\ChatList;
+use skeeks\cms\ai\service\ClientLeft;
 use skeeks\cms\ai\service\ClientRequests;
 use skeeks\cms\ai\service\Clients;
 use skeeks\cms\ai\service\ClientSite;
@@ -55,6 +56,8 @@ final class ClientApiController extends Controller
         'message' => ['POST', true], 'steer' => ['POST', true], 'cancel' => ['POST', true], 'confirm' => ['POST', true], 'reject' => ['POST', true], 'approval' => ['POST', true],
         'memory-save' => ['POST', true], 'memory-dismiss' => ['POST', true],
         'revert-plan' => ['GET', true], 'revert' => ['POST', true], 'rename' => ['POST', true], 'pin' => ['POST', true], 'move' => ['POST', true], 'delete' => ['POST', true],
+        // Chats of people who have left, for the one who answers for the service (ClientLeft).
+        'left' => ['GET', true], 'left-delete' => ['POST', true],
         // Files of a draft or a project.
         'files' => ['GET', true], 'file' => ['GET', true], 'archive' => ['GET', true], 'diff' => ['GET', true], 'file-upload' => ['POST', true], 'file-delete' => ['POST', true],
         'file-transfer' => ['POST', true], 'file-refresh' => ['POST', true], 'file-dismiss' => ['POST', true], 'file-save' => ['POST', true], 'trash' => ['GET', true], 'trash-files' => ['POST', true], 'trash-restore' => ['POST', true],
@@ -181,6 +184,8 @@ final class ClientApiController extends Controller
                 return ChatApi::events($number('chat'), $number('after')) + ['poll' => $this->pace($number('chat'))];
             case 'usage':
                 return ChatApi::usage($optional('chat'));
+            case 'left':
+                return ['people' => ClientLeft::people()];
             case 'attachment':
                 return $this->give(static fn(string $sink): array => ChatApi::file($number('chat'), $number('id'), $sink));
             case 'revert-plan':
@@ -283,6 +288,8 @@ final class ClientApiController extends Controller
             case 'delete':
                 ChatApi::delete($number('chatId'));
                 return $done;
+            case 'left-delete':
+                return ClientLeft::delete($number('person'), $number('chats'));
             case 'file-delete':
                 return Workspace::delete($optional('chatId'), $text('path'), $optional('project'));
             case 'file-transfer':
