@@ -19,6 +19,9 @@ class m270114_100000_ai_servers extends Migration
                 $this->addColumn($table, 'server', self::CODE . " NULL DEFAULT NULL COMMENT '$what'");
             }
         }
+        if ($this->db->getTableSchema(self::ACCOUNT, true)->getColumn('country') === null) {
+            $this->addColumn(self::ACCOUNT, 'country', "CHAR(2) CHARACTER SET ascii COLLATE ascii_bin NULL DEFAULT NULL COMMENT 'Country the service is kept in, ISO 3166; null — not said'");
+        }
         if ($this->db->getTableSchema(self::SERVER, true) === null) {
             $time = fn(string $what) => $this->integer()->unsigned()->notNull()->defaultValue(0)->comment($what);
             $this->createTable(self::SERVER, [
@@ -44,6 +47,7 @@ class m270114_100000_ai_servers extends Migration
         }
         $this->dropTable(self::SERVER);
         $this->dropColumn(self::RUN, 'server');
+        $this->dropColumn(self::ACCOUNT, 'country');
         $this->dropColumn(self::ACCOUNT, 'server');
     }
 }

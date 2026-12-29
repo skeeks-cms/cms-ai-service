@@ -39,6 +39,14 @@ final class ClientModels
     /** @return array<string,array{title:string,engine:string,model:string,effort:string,site:bool,pictures:string}> */
     public static function all(): array
     {
+        // Only what the server of the service has: another model could only be refused there.
+        $server = Servers::known(Space::current());
+        return $server === null ? self::configured() : array_filter(self::configured(), static fn(array $m): bool => Servers::has($server, $m['engine'], $m['model']));
+    }
+
+    /** The same of the settings alone, whatever server the service is on. */
+    public static function configured(): array
+    {
         $result = [];
         $engines = AiAccess::commonEngineKeys();
         foreach ((array)(Clients::params()['models'] ?? []) as $code => $row) {

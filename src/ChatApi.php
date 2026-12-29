@@ -1191,7 +1191,7 @@ final class ChatApi
         }
         // The run stays with the server it was made on; one that has no such connection could only refuse it.
         $server = Servers::ofProject((int)$chat['ai_project_id']);
-        Servers::ensure((int)$chat['ai_project_id'], (string)$on['engine']);
+        Servers::ensure((int)$chat['ai_project_id'], (string)$on['engine'], (string)($on['model'] ?? ''));
         $account = !UnitGate::enabled() ? null : ($free !== null ? $work->account() : UnitGate::accountFor((int)$chat['site_id'], $chat));
         $db->createCommand()->insert(self::RUN, ($account !== null ? ['account_id' => $account] : []) + ($free !== null ? ['free' => $free] : []) + [
             'chat_id' => $chat['id'], 'message_id' => $messageId, 'request_key' => $requestKey,

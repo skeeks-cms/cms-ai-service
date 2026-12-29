@@ -29,6 +29,7 @@ use yii\web\NotFoundHttpException;
  *         'engines' => ['claude-deepseek'],     // connections runs of clients may use at all, whatever else is set (worksOn); none named — any
  *         'spend' => ['perDay' => 15, 'warnPercent' => 70], // dollars a day for all clients, ClientSpend
  *         'pictures' => ['perDay' => 1000, 'perService' => 5, 'engine' => 'codex', 'stopPercent' => 60], // perService — without a tariff; drawn with the studio's connection, ClientPictures
+ *         'country' => 'RU',                    // where new services are kept, when servers stand in several countries (Servers)
  *         'storage' => 500,                     // megabytes for all projects of a service without a tariff, none — no bound (ClientStorage)
  *         'cleanup' => ['days' => 5, 'delete' => false, 'since' => null, 'keep' => []], // chats and files after the term, off (ClientCleanup)
  *         'gift' => ['units' => 500000, 'days' => 30, 'perDay' => 20],       // Gifts

@@ -251,8 +251,8 @@ final class UnitCrmActions
     /** The server of the service: only while there is a choice and nothing of the service lies anywhere yet. */
     private static function serverField(UnitForm $form): array
     {
-        return !$form->deal || !Servers::movable((int)$form->deal->id) ? [] : ['units.server' => ['class' => SelectField::class, 'items' => array_map(static fn(array $s): string => $s['name'], Servers::all()), 'nullLabel' => 'Выбрать автоматически',
-            'hint' => 'Где лежат файлы услуги и выполняются её поручения. Выбрать можно, пока у услуги нет ни одного проекта и чата.']];
+        return !$form->deal || !Servers::movable((int)$form->deal->id) ? [] : ['units.server' => ['class' => SelectField::class, 'items' => array_map(static fn(array $s): string => $s['name'] . ($s['country'] === null ? '' : ' (' . Servers::countryName($s['country']) . ')'), Servers::all()), 'nullLabel' => 'Выбрать автоматически',
+            'hint' => 'Где лежат файлы услуги и выполняются её поручения. Клиент соглашался на хранение в определённой стране: другую выбирайте, только если это согласовано. Выбрать можно, пока у услуги нет ни одного проекта и чата.']];
     }
 
     public static function dateField(string $hint, string $placeholder = 'По тарифу'): array
@@ -364,7 +364,7 @@ JS;
         $drawn = ClientPictures::made(null, $now, (int)$deal->id);
         $rows .= self::row('image', 'Картинок сегодня', $drawn . (($most = ClientPictures::allowed($account, $now)) !== null ? ' из ' . $most : ''), !empty($account['pictures']) ? 'Свой предел этой услуги' : null);
         if (Servers::many()) {
-            $rows .= self::row('server', 'Сервер', Servers::name((string)($account['server'] ?? Servers::MAIN)), null);
+            $rows .= self::row('server', 'Сервер', Servers::name((string)($account['server'] ?? Servers::MAIN)), 'Страна: ' . Servers::countryName(($account['server'] ?? null) === Servers::NOWHERE ? $account['country'] : Servers::get((string)($account['server'] ?? Servers::MAIN))['country'] ?? null));
         }
         if (ClientStorage::allowed($account, $now) !== null) {
             $place = ClientStorage::state((int)$deal->id, 5);

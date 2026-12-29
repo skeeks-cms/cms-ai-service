@@ -284,7 +284,7 @@ final class UnitForm extends Model
                     }
                     if (Servers::many() && (string)$this->server !== '' && (string)$this->server !== ($account['server'] ?? Servers::MAIN)) {
                         Servers::set($account, (string)$this->server);
-                        $this->log('SkeekS AI: сервер услуги — «' . Servers::name((string)$this->server) . '».');
+                        $this->log('SkeekS AI: сервер услуги — «' . Servers::name((string)$this->server) . '», страна: ' . Servers::countryName(Servers::get((string)$this->server)['country']) . '.');
                     }
                     break;
                 case self::UNBIND:

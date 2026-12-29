@@ -101,9 +101,9 @@ final class ServerCheck
     }
 
     /** A new service has nowhere to go: once an hour. */
-    public static function tellFull(): void
+    public static function tellFull(?string $country = null): void
     {
-        self::send('full:' . intdiv(time(), 3600), 'SkeekS AI: новую услугу негде разместить. Ни один сервер, принимающий новые услуги, не отвечает или не имеет места. Клиент видит «Начнём чуть позже».');
+        self::send('full:' . $country . ':' . intdiv(time(), 3600), 'SkeekS AI: новую услугу негде разместить' . ($country === null ? '' : ' (страна: ' . Servers::countryName($country) . ')') . '. Ни один сервер, принимающий новые услуги, не отвечает или не имеет места. Клиент видит «Начнём чуть позже».');
     }
 
     /** @internal of this package: to the administrators, once for a key. */

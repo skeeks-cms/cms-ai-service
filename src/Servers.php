@@ -19,9 +19,11 @@ use yii\web\HttpException;
  *     'cmsAi' => ['servers' => [
  *         'main' => ['name' => 'Студия', 'accepts' => false],        // only what differs; url and key are those of executorUrl and bridgeKeyFile
  *         'ru1' => [
- *             'place' => 'на сервере в России',                      // what a client is told when he asks where his files are
+ *             'country' => 'RU',                                     // where it stands, ISO 3166; a service never leaves its country by itself
+ *             'gateway' => 'gw1',                                    // which gateway of models it goes through (Gateway); not given — keys or sign-ins of its own
  *             'name' => 'Россия', 'url' => 'https://…:18765', 'keyFile' => '@root/frontend/runtime/skeeks-ai-ru1.key',
  *             'engines' => ['claude-deepseek'],                      // connections it has; not given — all of cmsAi.engines
+ *             'models' => ['deepseek-flash'],                        // models of them it has; not given — all
  *             'parallel' => 4,                                       // places for clients there; not given — cmsAi.client.parallel
  *             'accepts' => true,                                     // new services of clients are placed here; not given — true
  *         ],
@@ -32,6 +34,9 @@ use yii\web\HttpException;
  * Where a service lives is cms_ai_account.server: NULL — MAIN (also everything made before there was a choice), a code, NOWHERE — no server could take it yet. A run keeps
  * its own (cms_ai_run.server), NULL — MAIN. ofProject(), ofDeal() and ofRun() are the only ones who tell it; a code that is not in the settings (any more) is no
  * server at all and never turns into MAIN: its files are not there.
+ *
+ * Servers may stand in different countries. A new service is made in the country cmsAi.client.country and keeps it (cms_ai_account.country): when there is no room, it waits, it
+ * does not go abroad — the client has agreed to where his files are. Only an employee chooses another country, while the service is empty.
  *
  * Every server has a key of its own. The key tells who asks the bridge (byKey), so two servers with one key are both closed. The data the CRM keeps for itself (keys of
  * runs) is encrypted by the key of MAIN, whatever server the run is on: RunCredentials::key().
@@ -51,12 +56,14 @@ final class Servers
     public const DISK_NEAR = 10;
     public const LATER = 'Начнём чуть позже: готовим для вас место. Попробуйте ещё раз через несколько минут, юниты не потрачены.';
 
+    /** Countries a client may be told of by name; [what an employee sees, what a client is told]. */
+    private const COUNTRIES = ['RU' => ['Россия', 'на сервере в России'], 'NL' => ['Нидерланды', 'на сервере в Нидерландах'], 'DE' => ['Германия', 'на сервере в Германии'], 'FI' => ['Финляндия', 'на сервере в Финляндии'], 'KZ' => ['Казахстан', 'на сервере в Казахстане'], 'BY' => ['Беларусь', 'на сервере в Беларуси']];
     private const CODE = '/^[a-z][a-z0-9-]{0,23}$/D';
 
     // ---------- the settings ----------
 
     /**
-     * @return array<string,array{code:string,name:string,url:string,key:string,engines:?array,parallel:?int,accepts:bool}> MAIN first
+     * @return array<string,array{code:string,name:string,url:string,key:string,country:?string,gateway:?string,engines:?array,models:?array,parallel:?int,accepts:bool}> MAIN first
      */
     public static function all(): array
     {
@@ -74,6 +81,9 @@ final class Servers
                 'url' => $main ? AiAccess::executorUrl() : trim((string)($row['url'] ?? '')),
                 'key' => $main ? AiAccess::bridgeKey() : self::readKey($row['keyFile'] ?? null),
                 'engines' => is_array($row['engines'] ?? null) ? array_values(array_filter($row['engines'], 'is_string')) : null,
+                'models' => is_array($row['models'] ?? null) ? array_values(array_filter($row['models'], 'is_string')) : null,
+                'country' => self::country($row['country'] ?? null),
+                'gateway' => is_string($row['gateway'] ?? null) && $row['gateway'] !== '' ? $row['gateway'] : null,
                 'parallel' => is_int($row['parallel'] ?? null) && $row['parallel'] > 0 ? $row['parallel'] : null,
                 'accepts' => ($row['accepts'] ?? true) === true,
             ];
@@ -111,7 +121,8 @@ final class Servers
     public static function place(string $code): string
     {
         $place = Yii::$app->params['cmsAi']['servers'][$code]['place'] ?? null;
-        return is_string($place) && trim($place) !== '' ? trim($place) : ($code === self::MAIN ? 'на машине сервиса в Нидерландах' : 'на сервере сервиса, страну уточнят сотрудники SkeekS');
+        $country = self::get($code)['country'] ?? null;
+        return is_string($place) && trim($place) !== '' ? trim($place) : (self::COUNTRIES[$country][1] ?? null) ?? ($code === self::MAIN ? 'на машине сервиса в Нидерландах' : 'на сервере сервиса, страну уточнят сотрудники SkeekS');
     }
 
     public static function name(string $code): string
@@ -158,11 +169,21 @@ final class Servers
         return $found;
     }
 
-    /** Has the server such a connection. */
-    public static function has(string $code, string $engine): bool
+    private static function country($value): ?string
+    {
+        return is_string($value) && preg_match('/^[A-Z]{2}$/D', $value) ? $value : null;
+    }
+
+    public static function countryName(?string $country): string
+    {
+        return $country === null ? 'не указана' : (self::COUNTRIES[$country][0] ?? $country);
+    }
+
+    /** Has the server such a connection and, when it is named, the model. */
+    public static function has(string $code, string $engine, string $model = ''): bool
     {
         $server = self::get($code);
-        return $server !== null && ($server['engines'] === null || in_array($engine, $server['engines'], true));
+        return $server !== null && ($server['engines'] === null || in_array($engine, $server['engines'], true)) && ($model === '' || $server['models'] === null || in_array($model, $server['models'], true));
     }
 
     /** Places for clients on the server (ClientQueue). */
@@ -203,6 +224,16 @@ final class Servers
         return $row['server'] !== self::NOWHERE ? (string)$row['server'] : self::settle($deal);
     }
 
+    /** The server a service has already, null — none yet or the studio: unlike ofDeal() it never gives one. */
+    public static function known(?int $deal): ?string
+    {
+        if (!$deal || !self::many()) {
+            return null;
+        }
+        $row = (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deal])->select(['server'])->one();
+        return !$row || $row['server'] === self::NOWHERE ? null : (string)($row['server'] ?? self::MAIN);
+    }
+
     public static function ofRun(array $run): string
     {
         return isset($run['server']) && $run['server'] !== '' ? (string)$run['server'] : self::MAIN;
@@ -219,14 +250,14 @@ final class Servers
     }
 
     /** Before a new order of a client: his service has a server, and the server has the connection. */
-    public static function ensure(int $project, ?string $engine = null): void
+    public static function ensure(int $project, ?string $engine = null, string $model = ''): void
     {
         $code = self::ofProject($project);
         if ($code === self::NOWHERE) {
             throw new HttpException(503, self::LATER);
         }
-        if ($engine !== null && self::many() && !self::has($code, $engine)) {
-            throw new ConflictHttpException('На сервере, где лежат файлы этого проекта, нет такого движка. Выберите другую модель'
+        if ($engine !== null && self::many() && !self::has($code, $engine, $model)) {
+            throw new ConflictHttpException('На сервере, где лежат файлы этого проекта, нет такой модели. Выберите другую модель'
                 . (Space::isClient() ? '.' : ' или работайте в проекте студии: её подключения есть только на её сервере.'));
         }
     }
@@ -235,9 +266,9 @@ final class Servers
 
     /**
      * The server for a new service: among those that take new ones, have a connection for clients and have answered lately — first the ones whose disk is not close to its
-     * bound, of them the one with fewer services. Null — none.
+     * bound, of them the one with fewer services. Only in $country; null — wherever, and then all of them must stand in one. Null — none.
      */
-    public static function choose(?int $now = null): ?string
+    public static function choose(?int $now = null, ?string $country = null): ?string
     {
         if (!self::many()) {
             return self::MAIN;
@@ -245,11 +276,16 @@ final class Servers
         $now ??= time();
         $states = self::states();
         $counts = self::services();
-        $engines = array_filter(ClientModels::engines(), [Clients::class, 'worksOn']);
+        $models = array_filter(ClientModels::configured(), static fn(array $m): bool => Clients::worksOn($m['engine']));
+        $takes = array_filter(self::all(), static fn(array $server): bool => $server['accepts']);
+        if ($country === null && count(array_unique(array_map(static fn(array $server): string => (string)$server['country'], $takes))) > 1) {
+            Yii::error('SkeekS AI: servers stand in several countries, and cmsAi.client.country does not say where new services go.', self::class);
+            return null;
+        }
         $found = [];
-        foreach (self::all() as $code => $server) {
+        foreach ($takes as $code => $server) {
             $state = $states[$code] ?? null;
-            if (!$server['accepts'] || self::base($code) === '' || ($engines && !array_filter($engines, static fn(string $engine): bool => self::has($code, $engine)))
+            if (($country !== null && $server['country'] !== $country) || self::base($code) === '' || ($models && !array_filter($models, static fn(array $m): bool => self::has($code, $m['engine'], $m['model'])))
                 || $state === null || $state['silent_until'] > $now || $state['answered_at'] < $now - self::STALE) {
                 continue;
             }
@@ -265,24 +301,33 @@ final class Servers
     /** Gives the service a server, once: whoever comes second finds it. The studio hears that there is none (ServerCheck::tellFull). */
     private static function settle(int $deal): string
     {
-        $code = self::choose();
+        // The country it was made with, not the one of today's settings.
+        $country = self::country((new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deal])->select('country')->scalar()) ?? self::usual();
+        $code = self::choose(null, $country);
         if ($code === null) {
-            ServerCheck::tellFull();
+            ServerCheck::tellFull($country);
             return self::NOWHERE;
         }
-        Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, ['server' => $code], ['cms_deal_id' => $deal, 'server' => self::NOWHERE])->execute();
+        Yii::$app->db->createCommand()->update(UnitAccount::ACCOUNT, ['server' => $code, 'country' => self::get($code)['country']], ['cms_deal_id' => $deal, 'server' => self::NOWHERE])->execute();
         return (string)((new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deal])->select('server')->scalar() ?? self::MAIN);
     }
 
-    /** cms_ai_account.server of an account being opened. */
+    /** The country new services are made in. */
+    private static function usual(): ?string
+    {
+        return self::country(Clients::params()['country'] ?? null);
+    }
+
+    /** cms_ai_account.server and .country of an account being opened. */
     public static function forNew(): array
     {
         if (!self::many()) {
             return [];
         }
-        $code = self::choose();
-        $code === null && ServerCheck::tellFull();
-        return ['server' => $code ?? self::NOWHERE];
+        $country = self::usual();
+        $code = self::choose(null, $country);
+        $code === null && ServerCheck::tellFull($country);
+        return ['server' => $code ?? self::NOWHERE, 'country' => $code === null ? $country : self::get($code)['country']];
     }
 
     /** May an employee choose the server of the service by hand: only while it has no project, afterwards its files would stay behind. */
@@ -301,7 +346,7 @@ final class Servers
         if ($db->createCommand('SELECT 1 FROM ' . Projects::TABLE . ' WHERE space_deal_id = :d LIMIT 1 FOR UPDATE', [':d' => (int)$account['cms_deal_id']])->queryScalar()) {
             throw new \yii\base\UserException('У услуги уже есть проекты, их файлы лежат на прежнем сервере. Сменить сервер можно только переносом.');
         }
-        $db->createCommand()->update(UnitAccount::ACCOUNT, ['server' => $code], ['id' => (int)$account['id']])->execute();
+        $db->createCommand()->update(UnitAccount::ACCOUNT, ['server' => $code, 'country' => self::get($code)['country']], ['id' => (int)$account['id']])->execute();
     }
 
     /** Working services by servers. @return array<string,int> */

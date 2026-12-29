@@ -32,6 +32,9 @@ final class ServersView
             [$word, $tone] = self::state($code, $state, $now);
             $disk = $state === null ? '' : Servers::disk($state);
             $rows = [
+                'Страна' => Servers::countryName($server['country']),
+                'Модели' => ($server['models'] ?? $server['engines']) === null ? 'все' : implode(', ', $server['models'] ?? $server['engines']),
+                'Подключение' => $server['gateway'] === null ? 'на самом сервере' : 'через шлюз ' . $server['gateway'] . (isset(Gateway::urls()[$server['gateway']]) ? '' : ' (его нет в настройках)'),
                 'Услуг' => (string)($services[$code] ?? 0) . ($server['accepts'] ? '' : ', новых не принимает'),
                 'Поручений' => (int)($runs[$code]['going'] ?? 0) . ' идёт, ' . (int)($runs[$code]['waiting'] ?? 0) . ' ждёт',
                 'Мест клиентам' => (string)Servers::places($code),

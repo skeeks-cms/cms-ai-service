@@ -178,6 +178,43 @@ try {
     $c = $service($company('Лютик', [$vera]), null, 'SkeekS AI Лютика', 20000000);
     $ok($server($c) === 'ru2', 'the third service — on the third server');
 
+    // ---------- countries ----------
+    $kept = $params['servers'];
+    $where = static fn(int $deal): array => (new Query())->from(UnitAccount::ACCOUNT)->where(['cms_deal_id' => $deal])->select(['server', 'country'])->one();
+    $params['servers']['ru1']['country'] = 'RU';
+    $params['servers']['ru2']['country'] = 'NL';
+    $ok(Servers::choose() === null, 'two countries and no word where new services go: nobody guesses');
+    $params['client']['country'] = 'RU';
+    $n1 = $service($company('Страна 1', []), null, 'SkeekS AI 1');
+    $n2 = $service($company('Страна 2', []), null, 'SkeekS AI 2');
+    $ok($where($n1) === ['server' => 'ru1', 'country' => 'RU'] && $where($n2) === ['server' => 'ru1', 'country' => 'RU'], 'a new service — in its country, though the other server has fewer');
+    $health['ru1'] = ['disk' => ['percent' => 90, 'limit' => 85]];
+    ServerCheck::run();
+    $n3 = $service($company('Страна 3', []), null, 'SkeekS AI 3');
+    $ok($where($n3) === ['server' => '', 'country' => 'RU'] && str_contains(implode($told()), 'страна: Россия'), 'no room at home: it waits and does not go abroad, the administrators know');
+    $params['client']['country'] = 'NL';
+    $ok(Servers::ofDeal($n3) === Servers::NOWHERE, 'nor when the settings name another country later');
+    $health = [];
+    ServerCheck::run();
+    $ok(Servers::ofDeal($n3) === 'ru1' && $where($service($company('Страна 4', []), null, 'SkeekS AI 4')) === ['server' => 'ru2', 'country' => 'NL'], 'there is room again — at home; new ones go where the settings say now');
+    $chosen = new UnitForm(['scenario' => UnitForm::PARALLEL, 'deal' => skeeks\cms\models\CmsDeal::findOne($n1), 'userId' => 1, 'server' => 'ru2']);
+    $chosen->commit = true;
+    $chosen->validate();
+    $ok($where($n1) === ['server' => 'ru2', 'country' => 'NL'], 'an employee may choose another country for an empty service');
+    $ok(Servers::place('ru1') === 'на сервере в России' && Servers::place('ru2') === 'на сервере в Нидерландах' && Servers::place('main') === 'на машине сервиса в Нидерландах', 'a client is told the country of his server');
+    // Models by the server.
+    $params['servers']['ru2']['models'] = ['secret-strong'];
+    $as($vera, $c);
+    $names = array_keys(skeeks\cms\ai\service\ClientModels::all());
+    $as($boris, $b);
+    $ok($names === ['strong'] && count(skeeks\cms\ai\service\ClientModels::all()) === 3 && Servers::has('ru2', 'claude', 'secret-strong') && !Servers::has('ru2', 'codex', 'secret-fast'), 'a client is offered only what his server has', $names);
+    $as(1);
+    $params['servers']['ru2']['gateway'] = 'gw7';
+    $view = ServersView::render();
+    $ok(str_contains($view, 'Нидерланды') && str_contains($view, 'secret-strong') && str_contains($view, 'через шлюз gw7 (его нет в настройках)') && str_contains($view, 'на самом сервере'), 'administrators see the country, the models and the way to them');
+    $params['servers'] = $kept;
+    unset($params['client']['country']);
+
     // ---------- files ----------
     $as($boris, $b);
     $run = $send([], [['name' => 'a.txt', 'bytes' => 'вложение']]);
@@ -219,7 +256,10 @@ try {
     // ---------- an engine the server does not have ----------
     $params['servers']['ru1']['engines'] = ['claude'];
     $as($boris, $b);
-    $ok($code(fn() => $send()) === 409 && str_contains($text, 'нет такого движка') && !str_contains($text, 'студии'), 'a connection the server does not have is refused before the line, without a word about the studio');
+    $new = $send();
+    $ok(ChatApi::findRun($new['id'])['engine'] === 'claude', 'a new chat begins on a model the server has, whatever the usual one is');
+    $status = $code(fn() => $send(['chatId' => $run['chatId']]));
+    $ok($status >= 400 && $status < 500 && !str_contains($text, 'студии') && !preg_match('/codex|claude/i', $text), 'a chat begun on a model the server does not have is refused in words, without a word about the studio', [$status, $text]);
     unset($params['servers']['ru1']['engines']);
 
     // ---------- the trash and the cleanup ----------
