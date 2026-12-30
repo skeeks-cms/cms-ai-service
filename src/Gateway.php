@@ -92,7 +92,11 @@ final class Gateway
         if (!is_string($profile) || !preg_match('/^[a-z][a-z0-9-]{0,23}$/D', $profile)) {
             return [];
         }
-        return ['owner' => $owner, 'chat' => $chat, 'engine' => $engine, 'profile' => $profile];
+        $claims = ['owner' => $owner, 'chat' => $chat, 'engine' => $engine, 'profile' => $profile];
+        if ($engine === 'codex' && !empty(self::params()['codexCatalog'])) {
+            $claims['model'] = ModelCatalog::resolve($engine, (string)($run['model'] ?? ''));
+        }
+        return $claims;
     }
 
     private static function base64(string $bytes): string

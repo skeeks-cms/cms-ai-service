@@ -40,10 +40,11 @@ final class ModelCatalog
     /** Models of an engine available to this installation: [['id' => …, 'title' => …]]. */
     public static function forEngine(string $engine): array
     {
+        $available = $engine === 'codex' ? self::codexModels() : null;
         $own = $family = [];
         $engineKey = self::family($engine);
         foreach (self::models() as $id => $model) {
-            if (!empty($model['hidden'])) {
+            if (!empty($model['hidden']) || ($available !== null && !in_array($id, $available, true))) {
                 continue;
             }
             $item = ['id' => (string)$id, 'title' => (string)($model['title'] ?? $id),
@@ -56,6 +57,22 @@ final class ModelCatalog
         }
         // The profile's own models, when it has any, are the whole list (a family key is its own profile).
         return $engine !== $engineKey && $own ? $own : array_merge($own, $family);
+    }
+
+    /** Only the matching profile of this owner and space. Never pool catalogs across accounts. */
+    private static function codexModels(): ?array
+    {
+        $params = Gateway::params();
+        if (empty($params['codexCatalog']) || !Yii::$app->has('user')) {
+            return null;
+        }
+        $profile = $params['subscriptions'][Space::current() ?? 'studio'][(int)Yii::$app->user->id]['codex'] ?? null;
+        if (!is_string($profile) || !isset($params['codexCatalog'][$profile])) {
+            return [];
+        }
+        $key = $params['codexCatalog'][$profile] . '/' . $profile;
+        $connections = EngineCheck::states()['codex']['connections'] ?? [];
+        return $connections[$key]['models'] ?? [self::resolve('codex', '')];
     }
 
     /** The engine key of a profile: `claude-kimi` → `claude`. */

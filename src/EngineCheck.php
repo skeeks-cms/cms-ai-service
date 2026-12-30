@@ -97,7 +97,14 @@ final class EngineCheck
             foreach (Gateway::params()['connections'][$engine] ?? [] as $gateway => $accounts) {
                 foreach ($accounts as $id => $title) {
                     $item = $reports[$gateway][$id] ?? ['status' => 'failed', 'reason' => isset($reports[$gateway]) ? 'absent' : 'offline', 'at' => $now];
-                    $items[$gateway . '/' . $id] = self::snapshot($item, $now);
+                    $key = $gateway . '/' . $id;
+                    $items[$key] = self::snapshot($item, $now);
+                    if ($engine === 'codex' && is_array($item['models'] ?? null) && count($item['models']) <= 256) {
+                        $models = array_filter($item['models'], static fn($m) => is_string($m) && preg_match('/^[a-zA-Z0-9._:-]{1,80}$/D', $m));
+                        if (count($models) === count($item['models'])) {
+                            $items[$key]['models'] = array_values(array_unique($models));
+                        }
+                    }
                 }
             }
             $main = Yii::$app->params['cmsAi']['engineLimits']['primary'][$engine] ?? (count($items) === 1 ? array_key_first($items) : null);
@@ -170,6 +177,10 @@ final class EngineCheck
                 $previous = json_decode((string)$row['connections'], true) ?: [];
                 foreach ($connections as $key => $snapshot) {
                     $old = $previous[$key] ?? [];
+                    // The catalog and the usage windows may fail independently.
+                    if (isset($old['models']) && !isset($snapshot['models'])) {
+                        $connections[$key]['models'] = $old['models'];
+                    }
                     if (($old['at'] ?? 0) > $snapshot['at']) {
                         $connections[$key] = $old;
                     } elseif ($snapshot['status'] === 'failed') {

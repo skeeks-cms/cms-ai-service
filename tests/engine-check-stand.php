@@ -291,6 +291,18 @@ try {
     EngineCheck::storeReports(['gw' => ['first' => $report(12.1)]], $at + 5);
     $html = EngineLimitsView::render();
     $ok(str_contains($html, '12,1 %') && str_contains($html, '78,9 %') && str_contains($html, 'на шлюзе нет подключения'), 'missing second subscription retains its last figures with warning');
+    $params['gateway']['codexCatalog'] = ['first' => 'gw', 'second' => 'gw'];
+    $params['gateway']['subscriptions']['studio'][1]['codex'] = 'first';
+    $params['models'] = ['a' => ['engine' => 'codex'], 'b' => ['engine' => 'codex'], 'c' => ['engine' => 'codex', 'hidden' => true]];
+    $ids = static fn() => array_column(\skeeks\cms\ai\service\ModelCatalog::forEngine('codex'), 'id');
+    EngineCheck::storeReports(['gw' => ['first' => ['at' => $at + 6, 'models' => ['a', 'c']] + $report(12), 'second' => ['at' => $at + 6, 'models' => ['b']] + $report(99)]], $at + 6);
+    $ok($ids() === ['a'], 'catalog intersects CRM visibility and never pools subscriptions', $ids());
+    $params['gateway']['subscriptions']['studio'][1]['codex'] = 'second';
+    $ok($ids() === ['b'], 'switching profile switches catalog');
+    EngineCheck::storeReports([], $at + 7);
+    $ok($ids() === ['b'], 'offline keeps the last catalog for this profile');
+    unset($params['gateway']['subscriptions']['studio'][1]['codex']);
+    $ok($ids() === [], 'no profile does not expose another catalog');
     echo "OK: $checks checks\n";
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n" . mb_substr($e->getTraceAsString(), 0, 1500) . "\n");
