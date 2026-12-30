@@ -173,6 +173,7 @@ try {
     $settled();
 
     // ---------- going on after a break ----------
+    unset($params['resume']); // Check the defaults independently of the local site's shorter delay.
     $as($anna, $a);
     $db->createCommand()->update(UnitAccount::ACCOUNT, ['balance' => 5000000], ['cms_deal_id' => $a])->execute();
     $long = $send(['project' => $without, 'model' => 'standard']);

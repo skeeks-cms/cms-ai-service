@@ -253,9 +253,9 @@ try {
     // ---------- where the files are, for the client ----------
     $said = static fn(int $of): string => skeeks\cms\ai\service\ProjectRulesStore::forRun($of)['globalRules'];
     $former = (int)(new Query())->from(ChatApi::CHAT)->where(['id' => $first['chatId']])->select('ai_project_id')->scalar();
-    $ok(!str_contains($said($project), 'Нидерланд') && str_contains($said($project), 'страну уточнят') && str_contains($said($former), 'на машине сервиса в Нидерландах'), 'a place not named in the settings is not guessed; the former service is told as before');
+    $ok(str_contains($said($project), 'файлы хранятся на сервере сервиса, страну уточнят') && str_contains($said($project), 'передаётся через сервер сервиса в Нидерландах') && str_contains($said($former), 'на машине сервиса в Нидерландах'), 'a place not named in the settings is not guessed; the former service is told as before');
     $params['servers']['ru1']['place'] = 'на сервере в России';
-    $ok(str_contains($said($project), 'файлы хранятся на сервере в России, для') && str_contains($said($former), 'Нидерланд') && !str_contains($said($project) . $said($former) . $said($studio), '{{'), 'each is told where his own files are');
+    $ok(str_contains($said($project), 'файлы хранятся на сервере в России, для') && str_contains($said($former), 'файлы хранятся на машине сервиса в Нидерландах') && !str_contains($said($project) . $said($former) . $said($studio), '{{'), 'each is told where his own files are');
 
     // ---------- an engine the server does not have ----------
     $params['servers']['ru1']['engines'] = ['claude'];
