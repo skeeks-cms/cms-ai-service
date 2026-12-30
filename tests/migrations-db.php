@@ -290,7 +290,7 @@ try {
     if ($migrate('down', [$since('m270107_100000')]) !== 0 || $test->getTableSchema('{{%cms_ai_chat}}', true)->getColumn('approval_run') !== null || $test->getTableSchema('{{%cms_ai_run}}', true)->getColumn('free') !== null || $modes() !== ['auto', null]) {
         $fail("The down of the marks of a special work:\n" . $GLOBALS['migrateOutput']);
     }
-    if ($migrate('down', [$since('m261228_100001') - 1]) !== 0) {
+    if ($migrate('down', [$since('m261228_100001') - $since('m270107_100000')]) !== 0) {
         $fail("The down to the proposal for the memory:\n" . $GLOBALS['migrateOutput']);
     }
     $test->createCommand()->delete('{{%cms_ai_chat}}', ['id' => [901, 902]])->execute();
