@@ -240,6 +240,10 @@ try {
         $lost = true;
     }
     $ok($lost && ExecutorClient::json('POST', '/talk', [])[0] === 200 && end($asked)['server'] === 'main', 'a request for files without a server is not sent; a talk with a guest goes to the studio');
+    $params['talkServer'] = 'ru1';
+    $ok($to(fn() => ExecutorClient::json('POST', '/talk', [])) === ['ru1'] && $to(fn() => ExecutorClient::json('GET', '/talk/look/1')) === ['ru1'], 'guest requests follow the dedicated server');
+    $ok($to(fn() => Workspace::listing(null, $studio)) === ['main'], 'guest routing does not move project files');
+    unset($params['talkServer']);
     unset($params['servers']['ru1']);
     $ok(Servers::ofDeal($b) === 'ru1' && Servers::base('ru1') === '' && $to(fn() => $code(fn() => Workspace::peek($project, null))) === [], 'a server taken out of the settings: its files are looked for nowhere else');
     $params['servers'] = ['main' => $two['main']];

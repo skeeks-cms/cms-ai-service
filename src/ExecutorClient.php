@@ -64,6 +64,10 @@ final class ExecutorClient
         if ($server === null && Servers::many() && preg_match('~^/(workspaces|store|spaces|trash)(/|\?|$)~', $path)) {
             throw new \LogicException('A request for files names the server they are on: ' . $path);
         }
+        // Guest conversations have no project. Their provider can stay on a dedicated server.
+        if ($server === null && preg_match('~^/talk(?:/|\?|$)~', $path)) {
+            $server = Yii::$app->params['cmsAi']['talkServer'] ?? null;
+        }
         $server ??= Servers::MAIN;
         if ($server === Servers::NOWHERE || Servers::base($server) === '' && $server !== Servers::MAIN) {
             return [0, [], null];
