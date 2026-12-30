@@ -40,7 +40,7 @@ final class ModelCatalog
     /** Models of an engine available to this installation: [['id' => …, 'title' => …]]. */
     public static function forEngine(string $engine): array
     {
-        $available = $engine === 'codex' ? self::codexModels() : null;
+        $available = self::subscriptionModels($engine);
         $own = $family = [];
         $engineKey = self::family($engine);
         foreach (self::models() as $id => $model) {
@@ -60,19 +60,24 @@ final class ModelCatalog
     }
 
     /** Only the matching profile of this owner and space. Never pool catalogs across accounts. */
-    private static function codexModels(): ?array
+    private static function subscriptionModels(string $engine): ?array
     {
         $params = Gateway::params();
-        if (empty($params['codexCatalog']) || !Yii::$app->has('user')) {
+        $catalog = match ($engine) {
+            'codex' => $params['codexCatalog'] ?? [],
+            'antigravity' => $params['googleCatalog'] ?? [],
+            default => [],
+        };
+        if (empty($catalog) || !Yii::$app->has('user')) {
             return null;
         }
-        $profile = $params['subscriptions'][Space::current() ?? 'studio'][(int)Yii::$app->user->id]['codex'] ?? null;
-        if (!is_string($profile) || !isset($params['codexCatalog'][$profile])) {
+        $profile = $params['subscriptions'][Space::current() ?? 'studio'][(int)Yii::$app->user->id][$engine] ?? null;
+        if (!is_string($profile) || !isset($catalog[$profile])) {
             return [];
         }
-        $key = $params['codexCatalog'][$profile] . '/' . $profile;
-        $connections = EngineCheck::states()['codex']['connections'] ?? [];
-        return $connections[$key]['models'] ?? [self::resolve('codex', '')];
+        $key = $catalog[$profile] . '/' . $profile;
+        $connections = EngineCheck::states()[$engine]['connections'] ?? [];
+        return $connections[$key]['models'] ?? [self::resolve($engine, '')];
     }
 
     /** The engine key of a profile: `claude-kimi` → `claude`. */

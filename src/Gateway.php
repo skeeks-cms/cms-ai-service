@@ -93,7 +93,7 @@ final class Gateway
             return [];
         }
         $claims = ['owner' => $owner, 'chat' => $chat, 'engine' => $engine, 'profile' => $profile];
-        if ($engine === 'codex' && !empty(self::params()['codexCatalog'])) {
+        if (!empty(self::params()[$engine === 'codex' ? 'codexCatalog' : 'googleCatalog'])) {
             $claims['model'] = ModelCatalog::resolve($engine, (string)($run['model'] ?? ''));
         }
         return $claims;

@@ -99,7 +99,7 @@ final class EngineCheck
                     $item = $reports[$gateway][$id] ?? ['status' => 'failed', 'reason' => isset($reports[$gateway]) ? 'absent' : 'offline', 'at' => $now];
                     $key = $gateway . '/' . $id;
                     $items[$key] = self::snapshot($item, $now);
-                    if ($engine === 'codex' && is_array($item['models'] ?? null) && count($item['models']) <= 256) {
+                    if (in_array($engine, ['codex', 'antigravity'], true) && is_array($item['models'] ?? null) && count($item['models']) <= 256) {
                         $models = array_filter($item['models'], static fn($m) => is_string($m) && preg_match('/^[a-zA-Z0-9._:-]{1,80}$/D', $m));
                         if (count($models) === count($item['models'])) {
                             $items[$key]['models'] = array_values(array_unique($models));

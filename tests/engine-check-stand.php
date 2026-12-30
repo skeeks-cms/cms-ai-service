@@ -303,6 +303,20 @@ try {
     $ok($ids() === ['b'], 'offline keeps the last catalog for this profile');
     unset($params['gateway']['subscriptions']['studio'][1]['codex']);
     $ok($ids() === [], 'no profile does not expose another catalog');
+    $params['gateway']['googleCatalog'] = ['neon' => 'gw', 'helium' => 'gw'];
+    $params['gateway']['connections']['antigravity'] = ['gw' => ['neon' => 'Neon', 'helium' => 'Helium']];
+    $params['gateway']['subscriptions']['studio'][1]['antigravity'] = 'neon';
+    $params['models'] += ['gemini-4-neon' => ['engine' => 'antigravity'], 'gemini-helium' => ['engine' => 'antigravity']];
+    $google = static fn() => array_column(\skeeks\cms\ai\service\ModelCatalog::forEngine('antigravity'), 'id');
+    EngineCheck::storeReports(['gw' => ['neon' => ['at' => $at + 8, 'models' => ['gemini-4-neon', 'gemini-other']] + $report(12),
+        'helium' => ['at' => $at + 8, 'models' => ['gemini-helium']] + $report(99)]], $at + 8);
+    $ok($google() === ['gemini-4-neon'], 'only configured Google models from the current subscription', $google());
+    $params['gateway']['subscriptions']['studio'][1]['antigravity'] = 'helium';
+    $ok($google() === ['gemini-helium'], 'separate Google profiles');
+    EngineCheck::storeReports([], $at + 9);
+    $ok($google() === ['gemini-helium'], 'Google catalog survives outage');
+    unset($params['gateway']['subscriptions']['studio'][1]['antigravity']);
+    $ok($google() === [], 'no Google subscription, no catalog');
     echo "OK: $checks checks\n";
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n" . mb_substr($e->getTraceAsString(), 0, 1500) . "\n");
