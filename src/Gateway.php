@@ -49,11 +49,16 @@ final class Gateway
 
     public static function imagePass(array $run, int $until): ?string
     {
-        if (empty(self::params()['images'])) {
+        $set = self::params();
+        $chat = (int)($run['chat_id'] ?? 0);
+        $author = (int)($run['created_by'] ?? 0);
+        if (($set['images'] ?? false) !== true || empty($set['signKeyFile']) || $chat < 1 || $author < 1 || (int)($run['id'] ?? 0) < 1) {
             return null;
         }
-        $run['engine'] = 'codex';
-        return self::subscription($run) ? self::pass($run, $until) : null;
+        // ClientPictures controls the quota. This pass cannot start a Codex session.
+        return self::sign($set, ['kind' => 'image', 'engine' => 'image', 'profile' => 'codex',
+            'server' => Servers::ofRun($run), 'run' => (int)$run['id'], 'chat' => $chat,
+            'owner' => $author, 'service' => Space::of($run), 'exp' => $until + self::AFTER]);
     }
 
     public static function guestPass(string $server): ?string

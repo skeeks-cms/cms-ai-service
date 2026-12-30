@@ -37,8 +37,12 @@ namespace skeeks\cms\ai\service {
         Yii::$app->params['cmsAi']['gateway'] += ['images' => true, 'guest' => true];
         $guest = json_decode($decode(explode('.', Gateway::guestPass('node'))[0]), true);
         $run = ['id' => 2, 'chat_id' => 9, 'engine' => 'claude-kimi', 'created_by' => 7];
+        $client = ['created_by' => 23, 'space_deal_id' => 55, 'engine' => 'claude-deepseek'] + $run;
+        $image = json_decode($decode(explode('.', Gateway::imagePass($client, time()))[0]), true);
+        $ordinary = json_decode($decode(explode('.', Gateway::pass($client, time()))[0]), true);
         if ($guest['kind'] !== 'guest' || $guest['run'] !== 0 || isset($guest['profile'])
-            || !Gateway::imagePass($run, time()) || Gateway::imagePass($run + ['space_deal_id' => 55], time())) {
+            || !Gateway::imagePass($run, time()) || $image['kind'] !== 'image' || $image['owner'] !== 23
+            || $image['service'] !== 55 || $image['run'] !== 2 || isset($ordinary['profile'])) {
             throw new \RuntimeException('Incorrect guest or image scope');
         }
         echo "OK: signed subscriber profiles, guest and image scopes\n";
