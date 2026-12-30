@@ -73,14 +73,16 @@ $ready = ['status' => 'ready', 'runs' => 0, 'maxConcurrent' => 4, 'disk' => ['pe
 $health = [];
 $trash = [];
 $refuses = [];
-ExecutorClient::$transport = static function (string $method, string $path, array $headers, ?string $body, ?string $sink, string $server) use (&$asked, &$away, &$health, &$trash, &$refuses, $ready): array {
+$probes = [];
+ExecutorClient::$transport = static function (string $method, string $path, array $headers, ?string $body, ?string $sink, string $server) use (&$asked, &$away, &$health, &$trash, &$refuses, &$probes, $ready): array {
     $asked[] = ['server' => $server, 'key' => $headers['X-Skeeks-AI-Bridge'], 'what' => $method . ' ' . $path];
     if (in_array($server, $away, true)) {
         return [0, [], null];
     }
     $say = static fn(array $data, int $status = 200): array => [$status, [], json_encode($data)];
     return match (true) {
-        $path === '/health/ready' => $say(($health[$server] ?? []) + $ready),
+        $path === '/health/ready' => $say(($health[$server] ?? []) + $ready, ($health[$server]['status'] ?? '') === 'busy' ? 503 : 200),
+        $path === '/runs/1' && isset($probes[$server]) => $probes[$server],
         $path === '/runs/1' => in_array($server, $refuses, true) ? $say(['error' => 'Нет доступа.'], 403) : $say(['state' => 'unknown']),
         str_starts_with($path, '/spaces/') => $say(['used' => 1000, 'limit' => 100000000, 'free' => 90000000]),
         $method === 'PUT' && (bool)preg_match('~^/store/(\d+)$~', $path, $m) => $say(['key' => $m[1] . '/' . hash('sha256', $body), 'sha256' => hash('sha256', $body), 'size' => strlen($body)]),
@@ -356,6 +358,31 @@ try {
     $now = time();
     ServerCheck::run($now);
     $ok($told() === [], 'all is well: nothing is told');
+    $health['ru1'] = ['status' => 'busy'];
+    $ok(ServerCheck::run($now)['ru1'] === 'busy', 'a valid busy report with HTTP 503 is accepted');
+    unset($health['ru1']);
+    foreach ([[0, null], [502, null], [503, '{}'], [429, '{}'], [403, '<html>Forbidden</html>'], [403, '{"error":"proxy"}'], [200, '{}']] as [$status, $body]) {
+        $db->createCommand()->update(Servers::TABLE, ['failed_since' => $now - 600], ['code' => 'ru1'])->execute();
+        $probes['ru1'] = [$status, [], $body];
+        $ok(ServerCheck::run($now += 300)['ru1'] === 'silent' && str_contains(ServersView::render($now), 'Проверим повторно') && !$told(), "inconclusive probe $status is not a key failure");
+        $probes = [];
+        $ok(ServerCheck::run($now += 300)['ru1'] === 'ok' && !$told(), 'a single missed probe recovers quietly');
+    }
+    $probes['ru1'] = [504, [], null];
+    ServerCheck::run($now += 300);
+    ServerCheck::run($now += 300);
+    ServerCheck::run($now += 300);
+    $ok(count($told()) === 1 && str_contains($told()[0], 'не отвечает'), 'persistent probe failure is reported once');
+    $probes = [];
+    $refuses = ['ru1'];
+    ServerCheck::run($now += 300);
+    ServerCheck::run($now += 300);
+    $ok(count($told()) === 2 && str_contains(implode(' ', $told()), 'не принимает наш ключ'), 'explicit denial is reported once without premature recovery');
+    $refuses = [];
+    ServerCheck::run($now += 300);
+    ServerCheck::run($now += 300);
+    $ok(count($told()) === 3 && str_contains(implode(' ', $told()), 'снова отвечает'), 'only a successful probe confirms recovery once');
+    $db->createCommand()->delete('{{%cms_web_notify}}', ['kind' => ServerCheck::KIND])->execute();
     $away = ['ru1'];
     ServerCheck::run($now + 300);
     $ok($told() === [] && Servers::states()['ru1']['failed_since'] === $now + 300, 'one missed check is not told yet');

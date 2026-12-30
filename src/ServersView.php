@@ -74,6 +74,9 @@ final class ServersView
             return ['Не проверен', 'warning'];
         }
         if ($state['failed_since'] > 0) {
+            if (isset($state['facts']['missedAt'])) {
+                return in_array('down', $state['told'], true) ? ['Не отвечает', 'danger'] : ['Проверим повторно', 'warning'];
+            }
             return in_array('key', $state['told'], true) ? ['Не принимает ключ', 'danger'] : ['Не отвечает', 'danger'];
         }
         if ($state['checked_at'] < $now - Servers::STALE) {

@@ -44,14 +44,16 @@ final class ServerCheck
         // The silence somebody else has met is no answer of the check: it looks for itself.
         $db->createCommand()->update(Servers::TABLE, ['silent_until' => 0], ['code' => $code])->execute();
         [$status, $ready] = ExecutorClient::json('GET', '/health/ready', null, [], self::WAIT, $code);
-        if (!is_string($ready['status'] ?? null)) {
-            $db->createCommand()->update(Servers::TABLE, ['checked_at' => $now, 'failed_since' => new \yii\db\Expression('IF(failed_since > 0, failed_since, :n)', [':n' => $now])], ['code' => $code])->execute();
-            $since = Servers::states()[$code]['failed_since'];
-            self::tell($code, $now - $since >= self::INTERVAL ? ['down'] : null, $now);
-            return 'silent';
+        // A busy executor also returns a valid readiness report (503).
+        if (!in_array($status, [200, 503], true) || !is_string($ready['status'] ?? null) || $ready['status'] === '') {
+            return self::missed($code, $now);
         }
-        // The state of a run nobody has: the shortest question that needs the key.
-        [$known] = ExecutorClient::json('GET', '/runs/1', null, [], self::WAIT, $code);
+        // Only the executor's explicit denial establishes that the bridge key was refused.
+        [$known, $probe] = ExecutorClient::json('GET', '/runs/1', null, [], self::WAIT, $code);
+        $key = $known === 200 && is_string($probe['state'] ?? null) && $probe['state'] !== '';
+        if (!$key && !($known === 403 && ($probe['error'] ?? null) === 'Нет доступа.')) {
+            return self::missed($code, $now);
+        }
         $int = static fn($value): ?int => is_numeric($value) ? (int)$value : null;
         $facts = ['status' => mb_substr($ready['status'], 0, 20), 'version' => mb_substr((string)($ready['code']['version'] ?? ''), 0, 20), 'runs' => $int($ready['runs'] ?? null), 'most' => $int($ready['maxConcurrent'] ?? null),
             'disk' => is_numeric($ready['disk']['percent'] ?? null) ? round((float)$ready['disk']['percent'], 1) : null, 'diskLimit' => $int($ready['disk']['limit'] ?? null), 'images' => str_starts_with((string)($ready['images'] ?? ''), 'готово')];
@@ -62,7 +64,6 @@ final class ServerCheck
             // Programs of the ordinary set the engines do not find there: the same request must work on every server.
             $facts['noTools'] = array_slice(array_map(static fn($name): string => mb_substr((string)$name, 0, 40), array_keys(array_filter($ready['tools'], static fn($found): bool => $found === false))), 0, 20);
         }
-        $key = $known === 200;
         $db->createCommand()->update(Servers::TABLE, ['checked_at' => $now, 'facts' => json_encode($facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]
             // A server that does not take our key can do nothing for us: no new services there.
             + ($key ? ['answered_at' => $now, 'failed_since' => 0] : ['answered_at' => 0, 'failed_since' => new \yii\db\Expression('IF(failed_since > 0, failed_since, :n)', [':n' => $now])]), ['code' => $code])->execute();
@@ -71,12 +72,27 @@ final class ServerCheck
         return $key ? ($ready['status'] === 'ready' ? 'ok' : 'busy') : 'key';
     }
 
-    /** $troubles — what is wrong now; null — nothing new is known. Each is told once until it is gone. */
-    private static function tell(string $code, ?array $troubles, int $now): void
+    private static function missed(string $code, int $now): string
     {
-        if ($troubles === null) {
-            return;
+        // Ordinary requests can set failed_since too. Count only consecutive monitoring polls.
+        $state = Servers::states()[$code];
+        $facts = $state['facts'];
+        $repeat = ($facts['missedAt'] ?? null) === $state['checked_at'] && $now > $state['checked_at'];
+        $facts['missedAt'] = $now;
+        Yii::$app->db->createCommand()->update(Servers::TABLE, [
+            'checked_at' => $now,
+            'failed_since' => $repeat ? $state['failed_since'] : $now,
+            'facts' => json_encode($facts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+        ], ['code' => $code])->execute();
+        if ($repeat) {
+            self::tell($code, ['down'], $now);
         }
+        return 'silent';
+    }
+
+    /** Each trouble is told once until it is gone. */
+    private static function tell(string $code, array $troubles, int $now): void
+    {
         $state = Servers::states()[$code];
         $told = $state['told'];
         // Nothing is seen of the disk and the backup while the server is away: they are not gone.
@@ -87,15 +103,15 @@ final class ServerCheck
         $name = 'сервер «' . Servers::name($code) . '»';
         foreach ($new as $trouble) {
             self::send($code . ':' . $trouble . ':' . $now, match ($trouble) {
-                'down' => "SkeekS AI: $name не отвечает с " . UnitAccount::format('d.m H:i', $state['failed_since']) . '. Чаты открываются, а файлы и новые поручения его услуг ждут.',
+                'down' => "SkeekS AI: $name не отвечает с " . UnitAccount::format('d.m H:i', $state['failed_since']) . '.',
                 'off' => "SkeekS AI: к серверу «" . Servers::name($code) . '» нельзя обратиться: проверьте его адрес и файл ключа в настройках.',
-                'key' => "SkeekS AI: $name не принимает наш ключ связи. Его услуги не работают.",
+                'key' => "SkeekS AI: $name не принимает наш ключ связи. Проверьте настройки подключения.",
                 'disk' => "SkeekS AI: на сервере «" . Servers::name($code) . '» занято ' . str_replace('.', ',', (string)$state['facts']['disk']) . ' % диска, на ' . $state['facts']['diskLimit'] . ' % он перестанет принимать поручения.',
                 'tools' => "SkeekS AI: на сервере «" . Servers::name($code) . '» нет программ обычного набора: ' . implode(', ', $state['facts']['noTools']) . '. Их ставит ops/install.sh исполнителя.',
                 'backup' => "SkeekS AI: у сервера «" . Servers::name($code) . '» ' . (($state['facts']['backup'] ?? 0) > 0 ? 'последняя резервная копия сделана ' . UnitAccount::format('d.m H:i', $state['facts']['backup']) . '.' : 'нет резервных копий.'),
             });
         }
-        if (!$away && array_intersect($told, ['down', 'off'])) {
+        if (!$away && !in_array('key', $troubles, true) && array_intersect($told, ['down', 'off', 'key'])) {
             self::send($code . ':back:' . $now, "SkeekS AI: $name снова отвечает.");
         }
     }
