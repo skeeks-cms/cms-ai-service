@@ -43,9 +43,29 @@ final class Gateway
         if (empty($set['signKeyFile'])) {
             return null;
         }
+        return self::sign($set, ['kind' => 'run', 'server' => Servers::ofRun($run), 'run' => (int)$run['id'],
+            'service' => Space::of($run), 'exp' => $until + self::AFTER] + self::subscription($run));
+    }
+
+    public static function imagePass(array $run, int $until): ?string
+    {
+        if (empty(self::params()['images'])) {
+            return null;
+        }
+        $run['engine'] = 'codex';
+        return self::subscription($run) ? self::pass($run, $until) : null;
+    }
+
+    public static function guestPass(string $server): ?string
+    {
+        $set = self::params();
+        return empty($set['guest']) ? null : self::sign($set, ['kind' => 'guest', 'server' => $server, 'run' => 0, 'service' => null, 'exp' => time() + 300]);
+    }
+
+    private static function sign(array $set, array $claims): ?string
+    {
         $key = openssl_pkey_get_private(self::read($set['signKeyFile']));
-        $body = self::base64(json_encode(['v' => 1, 'kid' => (string)($set['kid'] ?? 'crm1'), 'kind' => 'run', 'server' => Servers::ofRun($run), 'run' => (int)$run['id'],
-            'service' => Space::of($run), 'exp' => $until + self::AFTER] + self::subscription($run), JSON_THROW_ON_ERROR));
+        $body = self::base64(json_encode(['v' => 1, 'kid' => (string)($set['kid'] ?? 'crm1')] + $claims, JSON_THROW_ON_ERROR));
         $signature = '';
         if ($key === false || !openssl_sign($body, $signature, $key, OPENSSL_ALGO_SHA256)) {
             Yii::error('SkeekS AI: the pass of a run is not signed, look at cmsAi.gateway.signKeyFile.', self::class);
@@ -120,7 +140,11 @@ final class Gateway
                 [$status, $data] = self::get($url . '/v1/usage?limit=' . self::PAGE . '&after=' . $after);
                 $items = $status === 200 && is_array($data['items'] ?? null) ? $data['items'] : [];
                 $rows = array_filter(array_map(static fn($item): ?array => self::row($name, $item, $after), $items));
+                $withConnection = isset(Yii::$app->db->getTableSchema(self::TABLE)->columns['connection_id']);
                 foreach ($rows as $row) {
+                    if (!$withConnection) {
+                        unset($row['connection_id']);
+                    }
                     Yii::$app->db->createCommand()->upsert(self::TABLE, $row, false)->execute();
                 }
                 if (count($items) < self::PAGE || !$rows) {
@@ -142,7 +166,7 @@ final class Gateway
             return null;
         }
         $word = static fn(string $key, int $most): string => mb_substr(preg_replace('/[^A-Za-z0-9._:-]/', '', (string)($item[$key] ?? '')), 0, $most);
-        return ['gateway' => $name, 'seq' => $int('seq'), 'request' => $item['id'], 'server' => $word('server', 24), 'run_id' => $int('run'), 'space_deal_id' => $int('service'), 'model' => $word('model', 80), 'status' => $int('status') ?? 0,
+        return ['connection_id' => $word('connection', 24) ?: null, 'gateway' => $name, 'seq' => $int('seq'), 'request' => $item['id'], 'server' => $word('server', 24), 'run_id' => $int('run'), 'space_deal_id' => $int('service'), 'model' => $word('model', 80), 'status' => $int('status') ?? 0,
             'tokens_input' => ($int('input') ?? 0) + ($int('cached') ?? 0), 'tokens_cached' => $int('cached') ?? 0, 'tokens_output' => $int('output') ?? 0, 'units' => $int('microUsd'), 'basis' => $word('basis', 10), 'at' => $int('at') ?? 0];
     }
 

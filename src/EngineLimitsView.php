@@ -45,7 +45,7 @@ final class EngineLimitsView
         $note = is_array($said) ? Html::tag('p', Html::encode($said[1]), ['class' => 'sx-ai-limits__note is-' . ($said[0] === 'error' ? 'error' : 'success'), 'role' => 'status']) : '';
         return BackendSurfaceWidget::widget([
             'title' => 'Лимиты подключений',
-            'hint' => 'Общие для сотрудников и клиентов, с юнитами не связаны. Проверяются раз в 15 минут и по кнопке, поручений на это не тратится.',
+            'hint' => 'Лимиты поставщиков проверяются раз в 15 минут и по кнопке. Статистика шлюза разделена по подключениям.',
             'actions' => EngineCheck::installed() ? self::button(self::REFRESH, 'Обновить', 'Спросить поставщиков сейчас. Не чаще раза в минуту.') : '',
             'responsive' => true,
             'content' => $note . Html::tag('div', $cards, ['class' => 'sx-ai-limits']),
@@ -65,7 +65,45 @@ final class EngineLimitsView
         $list = implode('', array_map(static fn(array $f): string => Html::tag('div', Html::tag('dt', $f[0]) . Html::tag('dd', Html::encode($f[1]))), $facts));
         return Html::tag('section', Html::tag('div', Html::tag('h3', Html::encode($engine['title'])) . self::money($state) . self::spent($engine), ['class' => 'sx-ai-limits__head'])
             . Html::tag('div', self::told($engine, $state) . self::checked($engine, $state), ['class' => 'sx-ai-limits__told'])
+            . self::connections($engine['engine'])
             . $table . Html::tag('dl', $list), ['class' => 'sx-ai-limits__engine', 'data-engine' => $engine['engine']]);
+    }
+
+    /** Connection attribution is only possible for requests marked by the gateway. */
+    private static function connections(string $engine): string
+    {
+        $configured = Gateway::params()['connections'][$engine] ?? [];
+        if (!$configured || !isset(Yii::$app->db->getTableSchema(Gateway::TABLE)->columns['connection_id'])) {
+            return '';
+        }
+        $now = time();
+        $html = '';
+        foreach ($configured as $gateway => $accounts) {
+            $select = ['g.connection_id'];
+            $periods = [18000 => '5 часов', 86400 => 'Сутки', 604800 => 'Неделя'];
+            foreach ($periods as $seconds => $label) {
+                $from = $now - $seconds;
+                $select['requests' . $seconds] = "SUM(g.at >= $from)";
+                $select['tokens' . $seconds] = "SUM(IF(g.at >= $from, g.tokens_input + g.tokens_output, 0))";
+            }
+            $rows = (new \yii\db\Query())->select($select)->from(['g' => Gateway::TABLE])
+                ->leftJoin(['r' => ChatApi::RUN], 'r.id = g.run_id')
+                ->where(['g.gateway' => $gateway, 'g.connection_id' => array_keys($accounts)])
+                ->andWhere(['>=', 'g.at', $now - 604800])
+                ->andWhere(['or', ['g.run_id' => 0], ['not', ['r.id' => null]]])
+                ->groupBy('g.connection_id')->indexBy('connection_id')->all();
+            foreach ($accounts as $id => $title) {
+                $body = '';
+                foreach ($periods as $seconds => $label) {
+                    $body .= Html::tag('tr', Html::tag('th', $label, ['scope' => 'row'])
+                        . Html::tag('td', self::number((int)($rows[$id]['requests' . $seconds] ?? 0)))
+                        . Html::tag('td', self::number((int)($rows[$id]['tokens' . $seconds] ?? 0))));
+                }
+                $html .= Html::tag('table', Html::tag('thead', Html::tag('tr', Html::tag('th', Html::encode($title))
+                    . Html::tag('th', 'Запросов') . Html::tag('th', 'Токенов'))) . Html::tag('tbody', $body));
+            }
+        }
+        return $html . Html::tag('small', 'Ниже — все поручения движка, включая период до подключения шлюза.', ['class' => 'sx-text--muted']);
     }
 
     /** The word about money beside the name; a spent limit has its own (spent()). */

@@ -378,7 +378,8 @@ final class RunJobHandler extends AbstractJobHandler
             'targets' => $targets,
         ] + (Reverts::is($run) ? ['action' => Reverts::KIND] : []) + (Approval::ofRun($run) ? ['approval' => Approval::AUTO] : []) + [
             'timeLimitSeconds' => max(1, min(7200, $deadline - $now)),
-        ] + (!Reverts::is($run) && ($pass = Gateway::pass($run, $deadline)) !== null ? ['pass' => $pass] : []);
+        ] + (!Reverts::is($run) && ($pass = Gateway::pass($run, $deadline)) !== null ? ['pass' => $pass] : [])
+          + (!Reverts::is($run) && ($imagePass = Gateway::imagePass($run, $deadline)) !== null ? ['imagePass' => $imagePass] : []);
         [$status, $answer] = $this->request('POST', $base . '/runs', $t, $body, $link, Servers::ofRun($run));
         if ($status === 202 || $status === 200) {
             return 'accepted';

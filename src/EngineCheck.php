@@ -50,7 +50,7 @@ final class EngineCheck
         if (!self::installed() || !AiAccess::configured()) {
             return [];
         }
-        [$status, $all] = self::ask($fresh, Servers::MAIN);
+        [$status, $all] = self::ask($fresh, Yii::$app->params['cmsAi']['engineLimits']['server'] ?? Servers::MAIN);
         $now ??= time();
         $known = $all !== null;
         // A connection of the same name is one account on every server. Another server is asked only for what the first one does not have.

@@ -72,6 +72,9 @@ final class ExecutorClient
         if ($server === Servers::NOWHERE || Servers::base($server) === '' && $server !== Servers::MAIN) {
             return [0, [], null];
         }
+        if ($method === 'POST' && in_array($path, ['/talk', '/talk/look'], true) && ($guest = Gateway::guestPass($server)) !== null) {
+            $headers['X-Skeeks-AI-Pass'] = $guest;
+        }
         $lines = ['X-Skeeks-AI-Bridge' => Servers::key($server)] + $headers;
         if (self::$transport !== null) {
             return (self::$transport)($method, $path, $lines, $source !== null ? (string)file_get_contents($source) : $body, $sink, $server);
