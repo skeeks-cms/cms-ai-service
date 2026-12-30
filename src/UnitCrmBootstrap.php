@@ -23,6 +23,10 @@ final class UnitCrmBootstrap implements BootstrapInterface
         if (!$app instanceof \yii\web\Application) {
             return;
         }
+        // Reserve the API before CMS page rules can resolve the last segment (e.g. /terms).
+        if (isset($app->controllerMap['ai-client']) && $app->controllerMap['ai-client'] === controllers\ClientApiController::class) {
+            $app->urlManager->addRules(['ai-client/<op:[a-z-]+>' => 'ai-client/index'], false);
+        }
         if (class_exists(CrmCardBlocksWidget::class)) {
             Event::on(CrmCardBlocksWidget::class, CrmCardBlocksWidget::EVENT_BLOCKS, static function ($event) {
                 if ($event->owner instanceof CmsDeal && $event->position === CrmCardBlocksWidget::POSITION_MAIN) {

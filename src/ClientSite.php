@@ -46,6 +46,7 @@ final class ClientSite
     {
         return $own + [
             'title' => 'Войти в SkeekS AI',
+            'modalLogin' => !$own,
             'access' => [
                 'Сайт {site} получит доступ к вашим чатам, проектам и файлам SkeekS AI и сможет давать поручения помощнику от вашего имени.',
                 'К другим данным {server} у сайта доступа не будет.',
