@@ -45,13 +45,29 @@ final class Gateway
         }
         $key = openssl_pkey_get_private(self::read($set['signKeyFile']));
         $body = self::base64(json_encode(['v' => 1, 'kid' => (string)($set['kid'] ?? 'crm1'), 'kind' => 'run', 'server' => Servers::ofRun($run), 'run' => (int)$run['id'],
-            'service' => Space::of($run), 'exp' => $until + self::AFTER], JSON_THROW_ON_ERROR));
+            'service' => Space::of($run), 'exp' => $until + self::AFTER] + self::subscription($run), JSON_THROW_ON_ERROR));
         $signature = '';
         if ($key === false || !openssl_sign($body, $signature, $key, OPENSSL_ALGO_SHA256)) {
             Yii::error('SkeekS AI: the pass of a run is not signed, look at cmsAi.gateway.signKeyFile.', self::class);
             return null;
         }
         return $body . '.' . self::base64($signature);
+    }
+
+    /** A run cannot choose a login. The installation maps its actual payer, author and engine. */
+    private static function subscription(array $run): array
+    {
+        $engine = $run['engine'] ?? '';
+        $owner = (int)($run['created_by'] ?? 0);
+        $chat = (int)($run['chat_id'] ?? 0);
+        if (!in_array($engine, ['codex', 'antigravity'], true) || $chat < 1 || $owner < 1) {
+            return [];
+        }
+        $profile = self::params()['subscriptions'][Space::of($run) ?? 'studio'][$owner][$engine] ?? null;
+        if (!is_string($profile) || !preg_match('/^[a-z][a-z0-9-]{0,23}$/D', $profile)) {
+            return [];
+        }
+        return ['owner' => $owner, 'chat' => $chat, 'engine' => $engine, 'profile' => $profile];
     }
 
     private static function base64(string $bytes): string
