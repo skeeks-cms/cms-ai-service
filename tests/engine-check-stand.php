@@ -280,6 +280,17 @@ try {
         return require dirname(__DIR__) . '/src/config/common.php';
     })(['cmsAi' => []]);
     $ok(isset($package['components']['jobRegistry']['types'][EngineCheck::JOB_TYPE], $package['components']['notifications']['kinds'][EngineCheck::KIND_BALANCE]) && $package['components']['cmsAgent']['jobs'][EngineCheck::JOB_TYPE]['interval'] === 900 && !isset($off['components']['jobRegistry']['types'][EngineCheck::JOB_TYPE]), 'the job is there only with an executor, every quarter of an hour');
+    $params['engineLimits'] = ['gateway' => true, 'primary' => ['codex' => 'gw/first']];
+    $params['gateway']['connections'] = ['codex' => ['gw' => ['first' => 'First profile', 'second' => 'Second profile']]];
+    $at = time() + 230;
+    $db->createCommand()->delete(EngineCheck::TABLE)->execute();
+    $report = static fn($used) => ['status' => 'ok', 'at' => $at, 'windows' => [['window' => 300, 'usedPercent' => $used, 'at' => $at, 'resetsAt' => $at + 3600]]];
+    $result = EngineCheck::storeReports(['gw' => ['first' => $report(11.1), 'second' => $report(78.9), 'other' => $report(97.1)]], $at);
+    $html = EngineLimitsView::render();
+    $ok($result['codex'] === 'ok' && str_contains($html, 'First profile') && str_contains($html, 'Second profile') && str_contains($html, '11,1 %') && str_contains($html, '78,9 %') && !str_contains($html, '97,1 %'), 'independent limits for two profiles of one engine, unknown profile excluded', $result);
+    EngineCheck::storeReports(['gw' => ['first' => $report(12.1)]], $at + 5);
+    $html = EngineLimitsView::render();
+    $ok(str_contains($html, '12,1 %') && str_contains($html, '78,9 %') && str_contains($html, 'на шлюзе нет подключения'), 'missing second subscription retains its last figures with warning');
     echo "OK: $checks checks\n";
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n" . mb_substr($e->getTraceAsString(), 0, 1500) . "\n");

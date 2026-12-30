@@ -108,7 +108,8 @@ final class Servers
     public static function many(): bool
     {
         $given = Yii::$app->params['cmsAi']['servers'] ?? null;
-        return is_array($given) && array_diff_key($given, [self::MAIN => 1]) !== [] && self::installed();
+        // A managed main server keeps its country and admission checks after the last auxiliary server is removed.
+        return is_array($given) && (array_diff_key($given, [self::MAIN => 1]) !== [] || !empty($given[self::MAIN]['gateway'])) && self::installed();
     }
 
     /** Code installed before its migration works with MAIN alone. */

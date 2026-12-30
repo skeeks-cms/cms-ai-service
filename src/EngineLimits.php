@@ -227,7 +227,7 @@ final class EngineLimits
     }
 
     /** One window as it is kept, null — not to be believed. */
-    private static function window($raw, int $now): ?array
+    public static function window($raw, int $now): ?array
     {
         if (!is_array($raw) || !is_int($raw['window'] ?? null) || $raw['window'] < 1 || $raw['window'] > self::YEAR) {
             return null;

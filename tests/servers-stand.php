@@ -249,6 +249,8 @@ try {
     unset($params['servers']['ru1']);
     $ok(Servers::ofDeal($b) === 'ru1' && Servers::base('ru1') === '' && $to(fn() => $code(fn() => Workspace::peek($project, null))) === [], 'a server taken out of the settings: its files are looked for nowhere else');
     $params['servers'] = ['main' => $two['main']];
+    $params['servers']['main']['gateway'] = 'gw1';
+    $ok(Servers::many() && array_keys(Servers::all()) === ['main'], 'managed main retains placement checks without an auxiliary executor');
     $ok(Servers::ofDeal($b) === 'ru1' && $to(fn() => $code(fn() => Workspace::peek($project, null))) === [], 'also when only the first one is left');
     $params['servers'] = $two + ['ru2' => ['name' => 'Россия 2', 'url' => 'https://ru2.example:18765', 'keyFile' => "$dir/ru2.key"]];
 

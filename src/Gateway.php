@@ -175,11 +175,23 @@ final class Gateway
             'tokens_input' => ($int('input') ?? 0) + ($int('cached') ?? 0), 'tokens_cached' => $int('cached') ?? 0, 'tokens_output' => $int('output') ?? 0, 'units' => $int('microUsd'), 'basis' => $word('basis', 10), 'at' => $int('at') ?? 0];
     }
 
-    /** @return array{0:int,1:?array} */
-    private static function get(string $url): array
+    /** Reports keyed by verified gateway name. */
+    public static function limits(): array
+    {
+        $reports = [];
+        foreach (self::urls() as $name => $url) {
+            [$status, $data] = self::get($url . '/v1/limits', 30);
+            if ($status === 200 && ($data['version'] ?? null) === 1 && ($data['instance'] ?? null) === $name && is_array($data['connections'] ?? null)) {
+                $reports[$name] = $data['connections'];
+            }
+        }
+        return $reports;
+    }
+
+    private static function get(string $url, int $timeout = 15): array
     {
         $curl = curl_init($url);
-        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 15, CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::read(self::params()['keyFile'] ?? null)]]);
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => $timeout, CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::read(self::params()['keyFile'] ?? null)]]);
         $text = curl_exec($curl);
         $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
         curl_close($curl);

@@ -63,14 +63,16 @@ final class EngineLimitsView
         $table = Html::tag('table', Html::tag('thead', Html::tag('tr', Html::tag('th', 'У нас прошло', ['scope' => 'col']) . Html::tag('th', 'Поручений', ['scope' => 'col']) . Html::tag('th', 'Токенов', ['scope' => 'col']))) . Html::tag('tbody', $rows));
         $facts = [['Последнее поручение', $own['last'] === null ? 'ещё не было' : self::at($own['last'])], ['Последний отказ по лимиту', $own['refused'] === null ? 'не было' : self::at($own['refused'])]];
         $list = implode('', array_map(static fn(array $f): string => Html::tag('div', Html::tag('dt', $f[0]) . Html::tag('dd', Html::encode($f[1]))), $facts));
-        return Html::tag('section', Html::tag('div', Html::tag('h3', Html::encode($engine['title'])) . self::money($state) . self::spent($engine), ['class' => 'sx-ai-limits__head'])
-            . Html::tag('div', self::told($engine, $state) . self::checked($engine, $state), ['class' => 'sx-ai-limits__told'])
-            . self::connections($engine['engine'])
+        $separate = EngineCheck::viaGateway() && !empty(Gateway::params()['connections'][$engine['engine']]);
+        return Html::tag('section', Html::tag('div', Html::tag('h3', Html::encode($engine['title'])) . ($separate ? '' : self::money($state)) . self::spent($engine), ['class' => 'sx-ai-limits__head'])
+            . ($separate ? '' : Html::tag('div', self::told($engine, $state) . self::checked($engine, $state), ['class' => 'sx-ai-limits__told']))
+            . self::connections($engine['engine'], $state['connections'] ?? [])
+            . ($separate && isset($state['balance']) ? self::cost($engine, $state) : '')
             . $table . Html::tag('dl', $list), ['class' => 'sx-ai-limits__engine', 'data-engine' => $engine['engine']]);
     }
 
     /** Connection attribution is only possible for requests marked by the gateway. */
-    private static function connections(string $engine): string
+    private static function connections(string $engine, array $snapshots): string
     {
         $configured = Gateway::params()['connections'][$engine] ?? [];
         if (!$configured || !isset(Yii::$app->db->getTableSchema(Gateway::TABLE)->columns['connection_id'])) {
@@ -93,6 +95,20 @@ final class EngineLimitsView
                 ->andWhere(['or', ['g.run_id' => 0], ['not', ['r.id' => null]]])
                 ->groupBy('g.connection_id')->indexBy('connection_id')->all();
             foreach ($accounts as $id => $title) {
+                if (EngineCheck::viaGateway()) {
+                    $item = $snapshots[$gateway . '/' . $id] ?? [];
+                    $balance = EngineCheck::balance($item['balance'] ?? null);
+                    $state = ['balance' => $balance, 'level' => $balance ? EngineCheck::level($balance) : 0, 'checkedAt' => $item['at'] ?? 0] + $item;
+                    $windows = [];
+                    foreach ($item['windows'] ?? [] as $w) {
+                        $windows[] = ['title' => EngineLimits::periodTitle($w['window']), 'receivedAt' => $w['at'], 'resetsAt' => $w['resetsAt'],
+                            'used' => $now >= ($w['resetsAt'] ?? $w['at'] + $w['window'] * 60) ? null : $w['usedPercent']];
+                    }
+                    $data = ['engine' => $engine, 'windows' => $windows];
+                    $html .= Html::tag('h4', Html::encode($title) . self::money($state))
+                        . Html::tag('div', self::told($data, $state) . self::checked($data, $state), ['class' => 'sx-ai-limits__told']);
+                    $title = 'Период';
+                }
                 $body = '';
                 foreach ($periods as $seconds => $label) {
                     $body .= Html::tag('tr', Html::tag('th', $label, ['scope' => 'row'])
@@ -119,13 +135,18 @@ final class EngineLimitsView
         if (($state['balance'] ?? null) === null) {
             return $windows !== '' ? $windows : Html::tag('p', ($state['status'] ?? null) === 'unsupported' ? 'Остаток поставщик не сообщает. Ниже — наша работа с этим подключением, а не остаток.' : 'Данных ещё нет.', ['class' => 'sx-text--muted']);
         }
+        return Html::tag('p', Html::tag('strong', Html::encode(EngineCheck::amounts($state['balance']))) . ' на счёте у поставщика', ['class' => 'sx-ai-limits__balance'])
+            . (EngineCheck::viaGateway() ? '' : self::cost($engine, $state)) . $windows;
+    }
+
+    private static function cost(array $engine, array $state): string
+    {
         $spent = '';
         foreach (EngineCheck::money($engine['engine'], $state['talk']) as $one) {
             $more = array_filter([$one['talks'] === null ? '' : 'из них разговоры гостей ' . EngineCheck::amount('USD', $one['talks']), $one['unpriced'] ? 'без цены ' . $one['unpriced'] . ' ' . UnitCrm::plural($one['unpriced'], 'поручение', 'поручения', 'поручений') : '']);
             $spent .= Html::tag('div', Html::tag('dt', $one['title']) . Html::tag('dd', Html::encode(EngineCheck::amount('USD', $one['total'])) . ($more ? Html::tag('small', Html::encode(implode(', ', $more)), ['class' => 'sx-text--muted']) : '')));
         }
-        return Html::tag('p', Html::tag('strong', Html::encode(EngineCheck::amounts($state['balance']))) . ' на счёте у поставщика', ['class' => 'sx-ai-limits__balance'])
-            . Html::tag('p', 'Наш расход, по ценам каталога моделей', ['class' => 'sx-text--muted']) . Html::tag('dl', $spent) . $windows;
+        return Html::tag('p', 'Наш расход по движку, по ценам каталога моделей', ['class' => 'sx-text--muted']) . Html::tag('dl', $spent);
     }
 
     /** When it was told, whether it is old, why the last check has brought nothing. */
@@ -134,7 +155,8 @@ final class EngineLimitsView
         $at = max([$state['balanceAt'] ?? 0, ...array_column($engine['windows'], 'receivedAt')]);
         $text = $at > 0 ? ($at < time() - EngineCheck::STALE ? Html::tag('span', 'Устарело', ['class' => 'sx-status sx-status--warning']) . ' ' : '') . 'Получено ' . Html::encode(self::at($at)) . '.' : '';
         if (($state['status'] ?? null) === 'failed') {
-            $text .= ' Проверка ' . Html::encode(self::at($state['checkedAt']) . ' не удалась: ' . (self::REASONS[$state['reason']] ?? 'ответ не разобран')) . '.';
+            $reason = EngineCheck::viaGateway() ? (['offline' => 'шлюз не ответил', 'absent' => 'на шлюзе нет подключения', 'program' => 'не удалось запустить проверку на шлюзе', 'login' => 'нужен вход в аккаунт'][$state['reason']] ?? null) : null;
+            $text .= ' Проверка ' . Html::encode(self::at($state['checkedAt']) . ' не удалась: ' . ($reason ?? self::REASONS[$state['reason']] ?? 'ответ не разобран')) . '.';
         } elseif (($state['status'] ?? null) === 'busy') {
             $text .= ' Исполнитель занят поручениями, проверим позже.';
         } elseif (($state['status'] ?? null) === 'unsupported' && $at === 0) {
@@ -244,7 +266,11 @@ final class EngineLimitsView
                     // The answer may take half a minute: other pages of the person must not wait for it.
                     Yii::$app->session->close();
                     $states = EngineCheck::run(true);
-                    [$tone, $text] = array_intersect(['old', 'offline'], $states) ? ['error', 'Исполнитель не ответил на проверку, показаны прежние данные.'] : ['success', in_array('busy', $states, true) ? 'Исполнитель занят поручениями: часть подключений проверим позже.' : 'Лимиты подключений проверены.'];
+                    if (EngineCheck::viaGateway() && array_diff($states, ['ok', 'unsupported'])) {
+                        [$tone, $text] = ['error', 'Часть подключений проверить не удалось. Время получения данных указано в отчёте.'];
+                    } else {
+                        [$tone, $text] = array_intersect(['old', 'offline'], $states) ? ['error', 'Исполнитель не ответил на проверку, показаны прежние данные.'] : ['success', in_array('busy', $states, true) ? 'Исполнитель занят поручениями: часть подключений проверим позже.' : 'Лимиты подключений проверены.'];
+                    }
                 }
                 Yii::$app->session->setFlash(self::FLASH, [$tone, $text]);
                 return $action->controller->redirect((string)BackendUrlHelper::createByParams([self::ROUTE . 'index'])->setBackendParamsByCurrentRequest()->url);

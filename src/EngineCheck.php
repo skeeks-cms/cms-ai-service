@@ -8,7 +8,7 @@ use Yii;
 use yii\db\Query;
 
 /**
- * Fresh figures of the connections without a run: the executor is asked (POST /limits of skeeks-ai-runner) by the job cms-ai.limits every
+ * Fresh figures of the connections without a run: the gateway (GET /v1/limits) or legacy executor (POST /limits) is asked by the job cms-ai.limits every
  * quarter of an hour and by the button «Обновить». It asks the suppliers only what they offer for this and never a model.
  *
  * A check closes nothing and opens nothing: only a run does (EngineLimits). A failed one leaves the former figures with their time; `busy` —
@@ -50,6 +50,10 @@ final class EngineCheck
         if (!self::installed() || !AiAccess::configured()) {
             return [];
         }
+        if (self::viaGateway()) {
+            $reports = Gateway::limits();
+            return self::storeReports($reports, $now ?? time());
+        }
         [$status, $all] = self::ask($fresh, Yii::$app->params['cmsAi']['engineLimits']['server'] ?? Servers::MAIN);
         $now ??= time();
         $known = $all !== null;
@@ -79,8 +83,74 @@ final class EngineCheck
         return [$status, $status === 200 && ($answer['version'] ?? null) === 1 && is_array($answer['connections'] ?? null) ? $answer['connections'] : null];
     }
 
+    public static function viaGateway(): bool
+    {
+        return (Yii::$app->params['cmsAi']['engineLimits']['gateway'] ?? false) === true;
+    }
+
+    /** Profiles are explicitly mapped in CRM. An additional account must never change the engine-wide limits. */
+    public static function storeReports(array $reports, int $now): array
+    {
+        $result = [];
+        foreach (AiAccess::engineKeys() as $engine) {
+            $items = [];
+            foreach (Gateway::params()['connections'][$engine] ?? [] as $gateway => $accounts) {
+                foreach ($accounts as $id => $title) {
+                    $item = $reports[$gateway][$id] ?? ['status' => 'failed', 'reason' => isset($reports[$gateway]) ? 'absent' : 'offline', 'at' => $now];
+                    $items[$gateway . '/' . $id] = self::snapshot($item, $now);
+                }
+            }
+            $main = Yii::$app->params['cmsAi']['engineLimits']['primary'][$engine] ?? (count($items) === 1 ? array_key_first($items) : null);
+            $primary = $items[$main] ?? ['status' => 'failed', 'reason' => 'absent', 'at' => $now];
+            try {
+                $result[$engine] = self::accept($engine, $primary, $now, $items);
+                foreach ($items as $name => $item) {
+                    if ($name !== $main) {
+                        $result[$engine . ':' . $name] = $item['reason'] ?? $item['status'];
+                    }
+                }
+            } catch (\Throwable $e) {
+                Yii::error('SkeekS AI: could not store connection limits for ' . $engine, self::class);
+                $result[$engine] = 'not kept';
+            }
+        }
+        return $result;
+    }
+
+    private static function snapshot($raw, int $now): array
+    {
+        $failed = ['status' => 'failed', 'reason' => 'answer', 'at' => $now];
+        if (!is_array($raw) || !is_int($raw['at'] ?? null) || $raw['at'] <= $now - self::OLDEST || $raw['at'] > $now + self::AHEAD) {
+            return $failed;
+        }
+        $item = ['at' => min($now, $raw['at']), 'status' => $raw['status'] ?? null, 'talk' => ($raw['talk'] ?? null) === true];
+        if ($item['status'] === 'unsupported') {
+            return $item;
+        }
+        if ($item['status'] === 'failed' && in_array($raw['reason'] ?? null, self::REASONS, true)) {
+            return $item + ['reason' => $raw['reason']];
+        }
+        if ($item['status'] !== 'ok') {
+            return $failed;
+        }
+        if ($balance = self::balance($raw['balance'] ?? null)) {
+            $item['balance'] = ['available' => $balance['available'], 'amounts' => []];
+            foreach ($balance['amounts'] as $currency => $total) {
+                $item['balance']['amounts'][] = compact('currency', 'total');
+            }
+        }
+        $windows = [];
+        foreach (array_slice((array)($raw['windows'] ?? []), 0, 12) as $rawWindow) {
+            if ($w = EngineLimits::window($rawWindow, $now)) {
+                $windows[$w['period']] = ['window' => $w['period'], 'usedPercent' => $w['used_percent'], 'resetsAt' => $w['resets_at'], 'at' => $w['received_at']];
+            }
+        }
+        ksort($windows);
+        return $windows || isset($item['balance']) ? $item + ['windows' => array_values($windows)] : $failed;
+    }
+
     /** One connection of the answer; an older one never replaces a newer one. */
-    public static function accept(string $engine, $item, ?int $now = null): string
+    public static function accept(string $engine, $item, ?int $now = null, ?array $connections = null): string
     {
         $now ??= time();
         $at = is_array($item) && is_int($item['at'] ?? null) && $item['at'] > $now - self::OLDEST && $item['at'] <= $now + self::AHEAD ? min($item['at'], $now) : null;
@@ -92,10 +162,24 @@ final class EngineCheck
             [$status, $item, $at] = ['failed', ['reason' => 'answer'] + (is_array($item) ? array_intersect_key($item, ['talk' => 1]) : []), $at ?? $now];
         }
         $reason = $status !== 'failed' ? null : (in_array($item['reason'] ?? null, self::REASONS, true) ? $item['reason'] : 'answer');
-        $tell = Yii::$app->db->transaction(static function () use ($engine, $status, $reason, $item, $balance, $windows, $at, $now): ?array {
+        $tell = Yii::$app->db->transaction(static function () use ($engine, $status, $reason, $item, $balance, $windows, $at, $now, $connections): ?array {
             $db = Yii::$app->db;
             $db->createCommand('INSERT IGNORE INTO ' . self::TABLE . " (engine, status, checked_at) VALUES (:e, 'failed', 0)", [':e' => $engine])->execute();
             $row = $db->createCommand('SELECT * FROM ' . self::TABLE . ' WHERE engine = :e FOR UPDATE', [':e' => $engine])->queryOne();
+            if ($connections !== null && array_key_exists('connections', $row)) {
+                $previous = json_decode((string)$row['connections'], true) ?: [];
+                foreach ($connections as $key => $snapshot) {
+                    $old = $previous[$key] ?? [];
+                    if (($old['at'] ?? 0) > $snapshot['at']) {
+                        $connections[$key] = $old;
+                    } elseif ($snapshot['status'] === 'failed') {
+                        $connections[$key] += array_intersect_key($old, ['balance' => true, 'balanceAt' => true, 'windows' => true]);
+                    } elseif (isset($snapshot['balance'])) {
+                        $connections[$key]['balanceAt'] = $snapshot['at'];
+                    }
+                }
+                $db->createCommand()->update(self::TABLE, ['connections' => json_encode($connections, JSON_THROW_ON_ERROR)], ['engine' => $engine])->execute();
+            }
             if ((int)$row['checked_at'] > $at) {
                 return null;
             }
@@ -119,7 +203,7 @@ final class EngineCheck
     }
 
     /** ['available' => bool, 'amounts' => ['USD' => '12.34']] or null — not to be believed. */
-    private static function balance($raw): ?array
+    public static function balance($raw): ?array
     {
         if (!is_array($raw) || !is_bool($raw['available'] ?? null) || !is_array($raw['amounts'] ?? null) || !$raw['amounts'] || count($raw['amounts']) > 5) {
             return null;
@@ -141,7 +225,7 @@ final class EngineCheck
     }
 
     /** 0 — enough or nothing to compare with, 1 — little, 2 — the supplier does not take requests for want of money. */
-    private static function level(array $balance): int
+    public static function level(array $balance): int
     {
         if (!$balance['available']) {
             return 2;
@@ -199,7 +283,7 @@ final class EngineCheck
         $result = [];
         foreach (self::installed() ? (new Query())->from(self::TABLE)->all() : [] as $row) {
             $balance = $row['balance'] === null ? null : json_decode((string)$row['balance'], true);
-            $result[$row['engine']] = ['status' => $row['status'], 'reason' => $row['reason'], 'checkedAt' => (int)$row['checked_at'], 'talk' => (bool)$row['is_talk'],
+            $result[$row['engine']] = ['connections' => json_decode((string)($row['connections'] ?? ''), true) ?: [], 'status' => $row['status'], 'reason' => $row['reason'], 'checkedAt' => (int)$row['checked_at'], 'talk' => (bool)$row['is_talk'],
                 'balance' => $balance, 'balanceAt' => $row['balance_at'] === null ? null : (int)$row['balance_at'], 'level' => $balance === null ? 0 : self::level($balance)];
         }
         return $result;
