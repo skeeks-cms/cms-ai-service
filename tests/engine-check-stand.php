@@ -317,6 +317,21 @@ try {
     $ok($google() === ['gemini-helium'], 'Google catalog survives outage');
     unset($params['gateway']['subscriptions']['studio'][1]['antigravity']);
     $ok($google() === [], 'no Google subscription, no catalog');
+    $params['gateway']['connections']['claude-kimi'] = ['gw' => ['k1' => 'First Kimi', 'k2' => 'Second Kimi']];
+    $params['engineLimits']['primary']['claude-kimi'] = 'gw/k1';
+    $at += 10;
+    $month = ['window' => 44640, 'period' => 'month', 'at' => $at, 'usedPercent' => 10.57, 'codePercent' => 8.13, 'resetsAt' => $at + 31 * 86400];
+    $first = ['status' => 'ok', 'at' => $at, 'windows' => [$w(300, 2.09, $at + 1200, $at), $month]];
+    $second = ['status' => 'ok', 'at' => $at, 'windows' => [array_replace($month, ['usedPercent' => 4.12, 'codePercent' => 107])]];
+    EngineCheck::storeReports(['gw' => ['k1' => $first, 'k2' => $second]], $at);
+    $html = EngineLimitsView::render();
+    $ok(str_contains($html, 'First Kimi') && str_contains($html, 'Second Kimi') && str_contains($html, 'Месяц')
+        && str_contains($html, '2,09 %') && str_contains($html, '10,57 %') && str_contains($html, '4,12 %'), 'Kimi separate profiles and two decimals');
+    $ok(substr_count($html, 'Kimi Code') === 1 && str_contains($html, '8,13 %') && str_contains($html, '2,44 %'), 'Kimi monthly components without invalid share');
+    EngineCheck::storeReports(['gw' => ['k2' => $second]], $at + 1);
+    $snap = EngineCheck::states()['claude-kimi']['connections'];
+    $ok($snap['gw/k1']['status'] === 'failed' && $snap['gw/k1']['windows'][1]['resetsAt'] === $month['resetsAt']
+        && $snap['gw/k1']['windows'][1]['codePercent'] === 8.13 && $snap['gw/k2']['status'] === 'ok', 'Kimi keeps the last snapshot on failure of only one account');
     echo "OK: $checks checks\n";
 } catch (Throwable $e) {
     fwrite(STDERR, get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine() . "\n" . mb_substr($e->getTraceAsString(), 0, 1500) . "\n");

@@ -101,7 +101,8 @@ final class EngineLimitsView
                     $state = ['balance' => $balance, 'level' => $balance ? EngineCheck::level($balance) : 0, 'checkedAt' => $item['at'] ?? 0] + $item;
                     $windows = [];
                     foreach ($item['windows'] ?? [] as $w) {
-                        $windows[] = ['title' => EngineLimits::periodTitle($w['window']), 'receivedAt' => $w['at'], 'resetsAt' => $w['resetsAt'],
+                        $windows[] = ['title' => ($w['period'] ?? null) === 'month' ? 'Месяц' : EngineLimits::periodTitle($w['window']),
+                            'codePercent' => $w['codePercent'] ?? null, 'receivedAt' => $w['at'], 'resetsAt' => $w['resetsAt'],
                             'used' => $now >= ($w['resetsAt'] ?? $w['at'] + $w['window'] * 60) ? null : $w['usedPercent']];
                     }
                     $data = ['engine' => $engine, 'windows' => $windows];
@@ -209,10 +210,18 @@ final class EngineLimitsView
             return Html::tag('li', $name . Html::tag('span', 'Обновился, свежих данных ещё нет'));
         }
         $warn = EngineLimits::warnPercent();
+        $split = '';
+        if (isset($window['codePercent'])) {
+            $code = $window['codePercent'];
+            $other = round($window['used'] - $code, 2);
+            $split = Html::tag('small', 'Из месячного лимита на Kimi Code ушло ' . str_replace('.', ',', (string)$code)
+                . ' %, на остальное — ' . str_replace('.', ',', (string)$other) . ' %', ['class' => 'sx-text--muted']);
+        }
         $tone = $window['used'] >= 100 ? 'danger' : ($warn > 0 && $window['used'] >= $warn ? 'warning' : 'success');
         return Html::tag('li', $name
             . Html::tag('span', 'Израсходовано ' . str_replace('.', ',', (string)$window['used']) . ' %'
                 . Html::tag('span', Html::tag('i', '', ['style' => 'width:' . $window['used'] . '%']), ['class' => 'sx-ai-limits__bar is-' . $tone, 'aria-hidden' => 'true']))
+            . $split
             . Html::tag('small', $window['resetsAt'] === null ? ($window['used'] > 0 ? 'Когда обновится, неизвестно' : 'Не тронут') : 'Обновится ' . Html::encode(self::at($window['resetsAt'])), ['class' => 'sx-text--muted']));
     }
 

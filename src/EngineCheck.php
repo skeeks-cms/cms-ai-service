@@ -149,7 +149,14 @@ final class EngineCheck
         $windows = [];
         foreach (array_slice((array)($raw['windows'] ?? []), 0, 12) as $rawWindow) {
             if ($w = EngineLimits::window($rawWindow, $now)) {
-                $windows[$w['period']] = ['window' => $w['period'], 'usedPercent' => $w['used_percent'], 'resetsAt' => $w['resets_at'], 'at' => $w['received_at']];
+                $windows[$w['period']] = ['window' => $w['period'], 'usedPercent' => round((float)$rawWindow['usedPercent'], 2), 'resetsAt' => $w['resets_at'], 'at' => $w['received_at']];
+                if (($rawWindow['period'] ?? null) === 'month' && $w['period'] === 44640 && $w['resets_at'] !== null) {
+                    $windows[$w['period']]['period'] = 'month';
+                    $code = $rawWindow['codePercent'] ?? null;
+                    if ((is_float($code) || is_int($code)) && $code >= 0 && $code <= $rawWindow['usedPercent']) {
+                        $windows[$w['period']]['codePercent'] = round($code, 2);
+                    }
+                }
             }
         }
         ksort($windows);
